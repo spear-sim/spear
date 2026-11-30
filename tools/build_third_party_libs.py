@@ -80,7 +80,7 @@ if __name__ == "__main__":
 
         platform_dir = "Mac"
 
-        common_cxx_flags = f"-O3 -stdlib=libc++ -mmacosx-version-min={spear.tools.macos_deployment_target}"
+        common_cxx_flags = f"-O3 -stdlib=libc++ -mmacosx-version-min={spear.tools.get_macos_deployment_target()}"
         boost_cxx_flags = common_cxx_flags
         cmake_cxx_flags = common_cxx_flags
 
