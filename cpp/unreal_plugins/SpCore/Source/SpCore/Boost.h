@@ -150,16 +150,22 @@ SP_END_SUPPRESS_COMPILER_WARNINGS
 // <dbgeng.h>, which indirectly includes <rpcndr.h>, which defines a "small" macro that conflicts with our code.
 
 #if SP_PLATFORM_PURE
-    #define BOOST_STACKTRACE_GNU_SOURCE_NOT_REQUIRED
+    #if BOOST_OS_MACOS || BOOST_OS_LINUX
+        #define BOOST_STACKTRACE_GNU_SOURCE_NOT_REQUIRED
+    #endif
 
-    #pragma push_macro("small")
-    #undef small
+    #if BOOST_OS_WINDOWS
+        #pragma push_macro("small")
+        #undef small
+    #endif
 
     SP_BEGIN_SUPPRESS_COMPILER_WARNINGS
         #include <boost/stacktrace.hpp> // boost::stacktrace::stacktrace, boost::stacktrace::to_string
     SP_END_SUPPRESS_COMPILER_WARNINGS
 
-    #pragma pop_macro("small")
+    #if BOOST_OS_WINDOWS
+        #pragma pop_macro("small")
+    #endif
 #endif
 
 // ----------------------------------------------------------------------------------------------------------
