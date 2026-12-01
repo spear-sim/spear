@@ -122,7 +122,7 @@ Within each include group, `//` comments must be vertically aligned. The alignme
 
 If a new commented include becomes the longest in the group, update all other commented lines in the group to match the new column.
 
-Don't add include comments that only name the header's eponymous type (e.g., `#include <string> // std::string`). Leave such includes uncommented. Don't add include comments to SPEAR headers (e.g., `#include "SpCore/UnrealUtils.h"`), except to explain something non-obvious (e.g., `#include "SpCore/Windows.h" // On Windows, rpclib expects <windows.h> to have been included`).
+Don't add include comments that only name the header's eponymous type or namespace (e.g., `#include <string> // std::string` or `#include <boost/stacktrace.hpp> // boost::stacktrace::stacktrace`). Leave such includes uncommented. Don't add include comments to SPEAR headers (e.g., `#include "SpCore/UnrealUtils.h"`), except to explain something non-obvious (e.g., `#include "SpCore/Windows.h" // On Windows, rpclib expects <windows.h> to have been included`).
 
 The same alignment principle applies to inline comments on member variable declarations (see the bullet on thread-access pattern comments above).
 

@@ -160,7 +160,7 @@ SP_END_SUPPRESS_COMPILER_WARNINGS
     #endif
 
     SP_BEGIN_SUPPRESS_COMPILER_WARNINGS
-        #include <boost/stacktrace.hpp> // boost::stacktrace::stacktrace, boost::stacktrace::to_string
+        #include <boost/stacktrace.hpp>
     SP_END_SUPPRESS_COMPILER_WARNINGS
 
     #if BOOST_OS_WINDOWS
