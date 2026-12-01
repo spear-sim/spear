@@ -115,6 +115,7 @@ SP_END_SUPPRESS_COMPILER_WARNINGS
 // BOOST_INTERPROCESS_POSIX_SHARED_MEMORY_OBJECTS, because this forces Boost to use native posix shared
 // memory objects. spear_ext includes this header too, so both sides of every interprocess object are
 // guaranteed to use the same implementation.
+
 #if BOOST_OS_MACOS
     #define BOOST_INTERPROCESS_POSIX_SHARED_MEMORY_OBJECTS
 #endif
@@ -145,13 +146,20 @@ SP_END_SUPPRESS_COMPILER_WARNINGS
 // Unreal, we use FPlatformStackWalk instead, and we don't include Boost.Stacktrace at all, because on Windows it would
 // add a link dependency on Dbgeng.lib and ole32.lib to every module that includes this header. Boost.Stacktrace
 // requires _GNU_SOURCE or BOOST_STACKTRACE_GNU_SOURCE_NOT_REQUIRED to be defined on macOS and Linux, even though
-// _Unwind_Backtrace(...) is available on all of the platforms we support.
+// _Unwind_Backtrace(...) is available on all of the platforms we support. On Windows, Boost.Stacktrace includes
+// <dbgeng.h>, which indirectly includes <rpcndr.h>, which defines a "small" macro that conflicts with our code.
+
 #if SP_PLATFORM_PURE
     #define BOOST_STACKTRACE_GNU_SOURCE_NOT_REQUIRED
+
+    #pragma push_macro("small")
+    #undef small
 
     SP_BEGIN_SUPPRESS_COMPILER_WARNINGS
         #include <boost/stacktrace.hpp> // boost::stacktrace::stacktrace, boost::stacktrace::to_string
     SP_END_SUPPRESS_COMPILER_WARNINGS
+
+    #pragma pop_macro("small")
 #endif
 
 // ----------------------------------------------------------------------------------------------------------
