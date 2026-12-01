@@ -17,7 +17,6 @@ parser.add_argument("--skip-clone-github-repo", action="store_true")
 parser.add_argument("--skip-build-third-party-libs", action="store_true")
 parser.add_argument("--skip-copy-engine-content", action="store_true")
 parser.add_argument("--build-dir", default=spear.path.realpath(os.path.dirname(__file__), "BUILD"))
-parser.add_argument("--conda-env", default="spear-env")
 args = parser.parse_args()
 
 
@@ -62,21 +61,17 @@ if __name__ == "__main__":
             assert False
 
         # build third-party libs
-        cmd = [
-            "python",
-            spear.path.realpath(os.path.dirname(__file__), "build_third_party_libs.py"),
-            "--third-party-dir", third_party_dir] + \
-            build_third_party_libs_platform_args
-        spear.tools.run_conda_cmd(conda_env=args.conda_env, cmd=cmd)
+        script = spear.path.realpath(os.path.dirname(__file__), "build_third_party_libs.py")
+        script_args = ["--third-party-dir", third_party_dir] + build_third_party_libs_platform_args
+        spear.tools.run_python_script(script=script, args=script_args)
 
     if not args.skip_copy_engine_content:
 
         # copy starter content
-        cmd = [
-            "python",
-            spear.path.realpath(os.path.dirname(__file__), "copy_engine_content.py"),
+        script = spear.path.realpath(os.path.dirname(__file__), "copy_engine_content.py")
+        script_args = [
             "--unreal-engine-dir", args.unreal_engine_dir,
             "--unreal-project-dir", unreal_project_dir]
-        spear.tools.run_conda_cmd(conda_env=args.conda_env, cmd=cmd)
+        spear.tools.run_python_script(script=script, args=script_args)
 
     spear.log("Done.")

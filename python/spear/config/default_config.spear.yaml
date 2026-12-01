@@ -93,7 +93,9 @@ SPEAR:
 
     # Once a connection has been established, the client's watchdog thread checks every WATCHDOG_SLEEP_TIME_SECONDS
     # if the server has disconnected unexpectedly, and exits immediately if the server has been disconnected for
-    # longer than WATCHDOG_MAX_TIME_SECONDS.
+    # longer than WATCHDOG_MAX_TIME_SECONDS. While the server is connected, the client's watchdog thread also sends
+    # a heartbeat to the server every WATCHDOG_SLEEP_TIME_SECONDS, so WATCHDOG_SLEEP_TIME_SECONDS should be less
+    # than SP_SERVICES.ENGINE_SERVICE.WATCHDOG_MAX_TIME_SECONDS.
     WATCHDOG_SLEEP_TIME_SECONDS: 0.5
     WATCHDOG_MAX_TIME_SECONDS: 2.0
 

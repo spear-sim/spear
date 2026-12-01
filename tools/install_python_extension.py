@@ -15,7 +15,6 @@ parser.add_argument("--cxx-compiler")
 parser.add_argument("--unreal-engine-dir") # only required on Linux
 parser.add_argument("--debug", action="store_true")
 parser.add_argument("--wheel", action="store_true")
-parser.add_argument("--conda-env", default="spear-env")
 args = parser.parse_args()
 
 
@@ -120,10 +119,10 @@ if __name__ == "__main__":
 
     if args.wheel:
         spear.log("Building the spear_ext Python extension module...")
-        cmd = ["pip", "wheel", python_ext_dir, "-w", build_dir]
+        cmd = [sys.executable, "-m", "pip", "wheel", python_ext_dir, "-w", build_dir]
     else:
         spear.log("Building and installing the spear_ext Python extension module...")
-        cmd = ["pip", "install", "-e", python_ext_dir]
+        cmd = [sys.executable, "-m", "pip", "install", "-e", python_ext_dir]
 
     cmd = cmd + [
         "-C", f"cmake.define.CMAKE_CXX_COMPILER={cxx_compiler}",
@@ -138,7 +137,7 @@ if __name__ == "__main__":
     if args.debug:
         cmd = cmd + ["-C", "cmake.define.CMAKE_BUILD_TYPE=Debug"]
 
-    spear.tools.run_conda_cmd(conda_env=args.conda_env, cmd=cmd, env=os.environ | cmd_env_vars)
+    spear.tools.run_cmd(cmd=cmd, env=os.environ | cmd_env_vars)
 
     # generate dSYM debug symbols on macOS
     if args.debug and sys.platform == "darwin":

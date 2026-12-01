@@ -7,6 +7,7 @@ import glob
 import ntpath
 import os
 import posixpath
+import runpy
 import shlex
 import shutil
 import spear
@@ -111,10 +112,12 @@ import sys
 #        cmd = ["dsymutil", so_file, "-o", f"{so_file}.dSYM"]
 #        spear.tools.run_cmd(cmd=cmd)
 #
-# 2. Programs in a conda environment. Use spear.tools.run_conda_cmd(...).
+# 2. Python scripts that run in the same environment as the calling script. Use
+#    spear.tools.run_python_script(...), which runs the script in the current interpreter rather than in a
+#    subprocess, so exceptions raised by the script propagate to the caller.
 #
-#        cmd = ["python", script, "--input-file", input_file]
-#        spear.tools.run_conda_cmd(conda_env=conda_env, cmd=cmd)
+#        args = ["--input-file", input_file]
+#        spear.tools.run_python_script(script=script, args=args)
 #
 # 3. Unreal C++ programs (e.g., UnrealEditor, UnrealPak, or a standalone executable). Use
 #    spear.tools.run_unreal_cmd(...) or spear.tools.popen_unreal_cmd(...), and use
@@ -345,9 +348,9 @@ def run_generate_project_files(unreal_engine_dir, args):
 # 1. Non-Unreal programs. We pass our list to subprocess unmodified. In this case, subprocess handles quoting
 #    correctly on all platforms, so the program receives exactly the arguments in our list.
 #
-# 2. Programs in a conda environment. We prepend "conda run -n <env> --no-capture-output" to our list and
-#    then follow convention 1. We need --no-capture-output to see output as it is produced. We use the
-#    CONDA_EXE environment variable, rather than "conda", because "conda" refers to a .bat file on Windows.
+# 2. Python scripts that run in the same environment as the calling script. We set sys.argv to the script
+#    path followed by our list, so the script receives exactly the arguments in our list, and we log the
+#    command string as if we were running the script with sys.executable following convention 1.
 #
 # 3. Unreal C++ programs.
 #
@@ -424,11 +427,20 @@ def popen_cmd(cmd, **kwargs):
     spear.log("Executing: ", _get_cmd_string(cmd=cmd))
     return subprocess.Popen(cmd, **kwargs)
 
-def run_conda_cmd(conda_env, cmd, check=True, **kwargs):
-    # "conda" refers to a .bat file on Windows, so we use CONDA_EXE instead
-    conda_bin = os.environ["CONDA_EXE"]
-    assert os.path.exists(conda_bin)
-    return run_cmd(cmd=[conda_bin, "run", "-n", conda_env, "--no-capture-output"] + cmd, check=check, **kwargs)
+# Runs a Python script in the current interpreter as if it were invoked from the command-line with args. The
+# script shares all process-wide state with the caller (e.g., environment variables and already-imported
+# modules), except that sys.argv and the working directory are restored when the script finishes, so calls
+# can be nested. Exceptions raised by the script, including SystemExit, propagate to the caller.
+def run_python_script(script, args=[]):
+    spear.log("Executing: ", _get_cmd_string(cmd=[sys.executable, script] + args))
+    argv = sys.argv
+    cwd = os.getcwd()
+    sys.argv = [script] + args
+    try:
+        return runpy.run_path(script, run_name="__main__")
+    finally:
+        sys.argv = argv
+        os.chdir(cwd)
 
 def run_unreal_cmd(cmd, check=True, **kwargs):
     unreal_cmd = _get_unreal_cmd(cmd=cmd)

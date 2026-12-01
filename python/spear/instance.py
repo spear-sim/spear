@@ -52,8 +52,8 @@ class Instance():
         # Create EngineService but do not initialize yet.
         self._engine_service = spear.EngineService(client=self._client.client, config=self._config)
 
-        # Initialize the launcher, which will cache our client, and will immediately
-        # validate that the PID of the Unreal executable we launched matches the PID reported via the client.
+        # Initialize the launcher, which validates that the PID of the Unreal executable we launched matches
+        # the PID reported via the client.
         self._launcher.initialize(client=self._client)
 
         # Initialize EngineService. We do this after initializing the launcher because we want the launcher to

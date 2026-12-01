@@ -51,8 +51,8 @@ if __name__ == '__main__':
     p4.run_login()
     p4.disconnect()
 
-    # We use print(...) here because we want to be able to run this script in situations where the spear
-    # module hasn't been installed.
+    # We use print(...) here, and we don't use the spear module anywhere in this script, because we want to be
+    # able to run this script in situations where the spear module hasn't been installed.
 
     cmd = ["info"]
     print(f'[SPEAR | download_content_from_perforce.py] Executing: {" ".join(cmd)}')
@@ -89,7 +89,7 @@ if __name__ == '__main__':
         source_rel_path = posixpath.relpath(source_path, source_base_dir)
         source_rel_dir = posixpath.dirname(source_rel_path)
         source_rel_dir_tokens = pathlib.PurePosixPath(source_rel_dir).parts
-        destination_path = spear.path.realpath(destination_base_path, *source_rel_dir_tokens, source_file)
+        destination_path = os.path.realpath(os.path.join(destination_base_path, *source_rel_dir_tokens, source_file))
         destination_dir = os.path.dirname(destination_path)
 
         os.makedirs(destination_dir, exist_ok=True)

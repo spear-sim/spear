@@ -23,7 +23,6 @@ parser.add_argument("--skip-build-common-pak", action="store_true")
 parser.add_argument("--skip-build-scene-paks", action="store_true")
 parser.add_argument("--scene-ids", nargs="*")
 parser.add_argument("--build-dir", default=spear.path.realpath(os.path.dirname(__file__), "BUILD"))
-parser.add_argument("--conda-env", default="spear-env")
 args = parser.parse_args()
 
 assert args.build_config in ["Debug", "DebugGame", "Development", "Shipping", "Test"]
@@ -49,14 +48,13 @@ def get_assets_in_pak_files(unreal_pak_bin, pak_files):
     return sorted(list(set(assets)))
 
 def update_symlink(unreal_project_dir, content_dir, update_action):
-    cmd = [
-        "python",
-        spear.path.realpath(os.path.dirname(__file__), "update_symlink_for_external_content.py"),
+    script = spear.path.realpath(os.path.dirname(__file__), "update_symlink_for_external_content.py")
+    script_args = [
         "--external-content-dir", spear.path.realpath(args.external_content_dir, content_dir),
         "--unreal-project-dir", unreal_project_dir,
         "--unreal-project-content-dir", content_dir,
         f"--{update_action}"]
-    spear.tools.run_conda_cmd(conda_env=args.conda_env, cmd=cmd)
+    spear.tools.run_python_script(script=script, args=script_args)
 
 
 if __name__ == "__main__":
@@ -160,16 +158,15 @@ if __name__ == "__main__":
             df.to_csv(exclude_assets_file, index=False)
 
             pak_file = spear.path.realpath(args.paks_dir, args.version_tag, f"kujiale_common-{args.version_tag}-{platform}.pak")
-            cmd = [
-                "python",
-                spear.path.realpath(os.path.dirname(__file__), "build_pak.py"),
+            script = spear.path.realpath(os.path.dirname(__file__), "build_pak.py")
+            script_args = [
                 "--pak-file", pak_file,
                 "--cook-dirs-file", cook_dirs_file,
                 "--include-assets-file", include_assets_file,
                 "--exclude-assets-file", exclude_assets_file,
                 "--unreal-engine-dir", args.unreal_engine_dir,
                 "--unreal-project-dir", unreal_project_dir]
-            spear.tools.run_conda_cmd(conda_env=args.conda_env, cmd=cmd)
+            spear.tools.run_python_script(script=script, args=script_args)
 
         #
         # build scene-specific paks
@@ -244,9 +241,8 @@ if __name__ == "__main__":
                     df.to_csv(exclude_assets_file, index=False)
 
                     pak_file = spear.path.realpath(args.paks_dir, args.version_tag, f"{scene_id}-{args.version_tag}-{platform}.pak")
-                    cmd = [
-                        "python",
-                        spear.path.realpath(os.path.dirname(__file__), "build_pak.py"),
+                    script = spear.path.realpath(os.path.dirname(__file__), "build_pak.py")
+                    script_args = [
                         "--pak-file", pak_file,
                         "--cook-dirs-file", cook_dirs_file,
                         "--cook-maps-file", cook_maps_file,
@@ -254,7 +250,7 @@ if __name__ == "__main__":
                         "--exclude-assets-file", exclude_assets_file,
                         "--unreal-engine-dir", args.unreal_engine_dir,
                         "--unreal-project-dir", unreal_project_dir]
-                    spear.tools.run_conda_cmd(conda_env=args.conda_env, cmd=cmd)
+                    spear.tools.run_python_script(script=script, args=script_args)
 
                 finally:
 

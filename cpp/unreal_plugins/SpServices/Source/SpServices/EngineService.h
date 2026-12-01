@@ -167,9 +167,16 @@
 //
 // If the user's Python code exits in the middle of a transaction, the game thread can be stalled indefinitely, waiting
 // for work that will never arrive. To handle this case, a watchdog thread enters the error state and releases the game
-// thread if it has been waiting for too long. Additionally, "engine_service.initialize" and "engine_service.terminate"
-// enter the error state and release the game thread immediately, so a new instance can always connect to a stalled
-// server.
+// thread if it has been waiting for too long. Clients can call "engine_service.enable_heartbeats", and then
+// periodically call "engine_service.heartbeat" to indicate that they are still alive, e.g., while the user's Python
+// code is busy or paused in a debugger, in which case the watchdog doesn't treat the game thread as stalled until the
+// heartbeats stop or the client calls "engine_service.disable_heartbeats".
+//
+// A new instance doesn't need to wait for the watchdog before connecting to a stalled server. If a previous client
+// exited in the middle of a transaction, "engine_service.initialize" and "engine_service.terminate" begin by releasing
+// the game thread immediately. To do this, they enter the error state, just like the watchdog does, so any work that
+// is left over from the unfinished transaction is discarded rather than executed. "engine_service.initialize" then
+// resets the error state, so the new instance starts from a clean state.
 //
 
 template <CEntryPointBinder TEntryPointBinder>
@@ -291,6 +298,23 @@ public:
 
             // Indicate to the game thread that we want to terminate the application.
             request_terminate_ = true;
+        });
+
+        //
+        // Entry points for indicating that the client is still alive (see watchdog()).
+        //
+
+        bindFuncToExecuteOnWorkerThread("engine_service", "enable_heartbeats", [this]() -> void {
+            heartbeat_time_ = std::chrono::steady_clock::now();
+            heartbeats_enabled_ = true;
+        });
+
+        bindFuncToExecuteOnWorkerThread("engine_service", "heartbeat", [this]() -> void {
+            heartbeat_time_ = std::chrono::steady_clock::now();
+        });
+
+        bindFuncToExecuteOnWorkerThread("engine_service", "disable_heartbeats", [this]() -> void {
+            heartbeats_enabled_ = false;
         });
 
         //
@@ -608,9 +632,13 @@ public:
         if (Config::isInitialized()) {
             watchdog_sleep_time_seconds_ = Config::get<double>("SP_SERVICES.ENGINE_SERVICE.WATCHDOG_SLEEP_TIME_SECONDS");
             watchdog_max_time_seconds_ = Config::get<double>("SP_SERVICES.ENGINE_SERVICE.WATCHDOG_MAX_TIME_SECONDS");
+            watchdog_debugger_time_seconds_ = Config::get<double>("SP_SERVICES.ENGINE_SERVICE.WATCHDOG_DEBUGGER_TIME_SECONDS");
         }
 
-        watchdog_stop_requested_ = false;
+        {
+            std::lock_guard<std::mutex> lock(watchdog_mutex_);
+            watchdog_stop_requested_ = false;
+        }
         watchdog_thread_ = std::thread([this]() -> void { watchdog(); });
     }
 
@@ -1258,7 +1286,10 @@ private:
     // terminated in the middle of a transaction. Time spent executing work items doesn't count, because each
     // queue's idle ID is 0 while a work item is executing, and changes whenever a work item finishes executing.
     // The watchdog only needs each queue's idle ID, so it keeps track of when each idle ID last changed locally.
-    // If a queue has been stalled for too long, we set the error state and reset the stalled queue, mirroring
+    // If heartbeats are enabled and the client has sent a heartbeat within WATCHDOG_MAX_TIME_SECONDS, then the
+    // client is still alive, so we don't treat the game thread as stalled, even if the user's Python code has been
+    // busy for a long time. If heartbeats are not enabled, then we rely only on each queue's idle ID. If a queue has been stalled
+    // for too long, we set the error state and reset the stalled queue, mirroring
     // what we do when an exception is thrown in executeFuncInTryCatch(...). We set the error state before
     // resetting the queue, so beginFrame() and endFrame() will discard any remaining entries in the FIFO rather
     // than stalling the game thread again.
@@ -1269,6 +1300,7 @@ private:
         std::array<std::chrono::steady_clock::time_point, NUM_BATCHED_QUEUES> last_idle_id_change_times;
         last_idle_ids.fill(0);
         last_idle_id_change_times.fill(std::chrono::steady_clock::now());
+        std::chrono::steady_clock::time_point previous_time = std::chrono::steady_clock::now();
 
         std::chrono::duration<double> sleep_time(watchdog_sleep_time_seconds_);
 
@@ -1276,6 +1308,18 @@ private:
         while (!watchdog_condition_variable_.wait_for(watchdog_lock, sleep_time, [this]() -> bool { return watchdog_stop_requested_; })) {
             std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mutex_);
             std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
+            double seconds_since_previous_time = std::chrono::duration<double>(now - previous_time).count();
+            previous_time = now;
+
+            // If more than WATCHDOG_DEBUGGER_TIME_SECONDS has elapsed since the previous iteration, then this process
+            // was probably suspended, e.g., because all threads were stopped in a debugger or the computer was asleep,
+            // so we don't treat this as a stall. We restart the timeout for every queue, so the time spent
+            // suspended doesn't count, and so the RPC worker thread has time to process any heartbeats that
+            // arrived while this process was suspended.
+            if (seconds_since_previous_time > watchdog_debugger_time_seconds_) {
+                last_idle_id_change_times.fill(now);
+                continue;
+            }
 
             // If any thread is waiting for the user to respond to an interactive assert prompt, then the game
             // thread might be waiting for work that will arrive once the user responds, so we don't treat this as
@@ -1284,6 +1328,19 @@ private:
                 last_idle_id_change_times.fill(now);
                 continue;
             }
+
+            // If the client has sent a heartbeat recently, then the game thread might be waiting for work that
+            // will arrive once the user's Python code is finished doing other work, so we don't treat this as a
+            // stall. We restart the timeout for every queue, so the time since the most recent heartbeat is the
+            // only time that counts once the heartbeats stop.
+            if (heartbeats_enabled_) {
+                double seconds_since_heartbeat = std::chrono::duration<double>(now - heartbeat_time_.load()).count();
+                if (seconds_since_heartbeat <= watchdog_max_time_seconds_) {
+                    last_idle_id_change_times.fill(now);
+                    continue;
+                }
+            }
+
             for (int i = 0; i < NUM_BATCHED_QUEUES; i++) {
                 uint64_t idle_id = batched_work_queues_.at(i).getIdleId();
                 if (idle_id != last_idle_ids.at(i)) {
@@ -1301,7 +1358,7 @@ private:
                         #else
                             #error
                         #endif
-                        SP_LOG("watchdog_thread: ERROR: The game thread has been stalled for ", seconds_str, " seconds while executing the work queue \"", queue_name, "\". No new work has been scheduled on the queue in that time, and it has also not received a signal indicating that it is allowed to proceed. Attempting to un-stall the game thread by calling scheduleReset() on the queue...");
+                        SP_LOG("watchdog_thread: ERROR: The game thread has been stalled for ", seconds_str, " seconds while executing the work queue \"", queue_name, "\". No new work has been scheduled on the queue in that time, it has also not received a signal indicating that it is allowed to proceed, and the client has not sent a heartbeat. Attempting to un-stall the game thread by calling scheduleReset() on the queue...");
                         request_error_ = true;
                         batched_work_queues_.at(i).scheduleReset("engine_service.watchdog." + queue_name + ".reset");
                         last_idle_id_change_times.at(i) = now;
@@ -1418,6 +1475,15 @@ private:
     std::mutex watchdog_mutex_;
     std::condition_variable watchdog_condition_variable_;
     bool watchdog_stop_requested_ = false;
-    double watchdog_sleep_time_seconds_ = 1.0;
-    double watchdog_max_time_seconds_ = 10.0;
+    double watchdog_sleep_time_seconds_ = 0.5;
+    double watchdog_max_time_seconds_ = 2.0;
+    double watchdog_debugger_time_seconds_ = 1.0;
+
+    // Heartbeat state. Written by the worker thread in engine_service.enable_heartbeats, engine_service.heartbeat,
+    // and engine_service.disable_heartbeats. Read by the watchdog thread in watchdog(). If a client exits without
+    // calling engine_service.disable_heartbeats, e.g., because it crashed, then heartbeats_enabled_ remains true,
+    // but the heartbeats stop, so the watchdog behaves as if heartbeats were not enabled once
+    // WATCHDOG_MAX_TIME_SECONDS has elapsed since the most recent heartbeat.
+    std::atomic<bool> heartbeats_enabled_ = false;
+    std::atomic<std::chrono::steady_clock::time_point> heartbeat_time_ = std::chrono::steady_clock::time_point();
 };

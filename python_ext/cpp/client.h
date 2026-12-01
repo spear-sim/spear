@@ -49,12 +49,15 @@ public:
 
     ~Client()
     {
-        stopWatchdog();
+        requestStopWatchdog();
         client_ = nullptr;
     };
 
     //
     // Lifetime management
+    //
+    // During shutdown, either requestExit() or terminate() or both can be called. If both are called, then
+    // requestExit() must be called first. Both functions reset all state that was set in initialize().
     //
 
     std::string ping()
@@ -129,24 +132,26 @@ public:
     {
         // The server is expected to disconnect after we call request_exit, so we stop the watchdog first. We send
         // request_exit as a notification rather than a call, because the server can be destroyed before it sends
-        // its response, which would cause a call to time out. Since all previous entry points were called
-        // synchronously, request_exit is guaranteed to be the last entry point the server receives from us.
+        // its response, which would cause a call to time out. The logic of spear.Client guarantees that
+        // request_exit is the last entry point that gets called during normal shutdown.
 
         if (!suppress_default_logging_) { SP_LOG_CURRENT_FUNCTION(); }
         SP_ASSERT(client_);
         SP_ASSERT(is_initialized_);
-        stopWatchdog();
+        requestStopWatchdog();
         is_initialized_ = false;
         client_->send("engine_globals_service.call_sync_on_worker_thread.request_exit", force);
+        shared_memory_fence_ = nullptr;
+        entry_point_signature_descs_.clear();
+        entry_point_signature_type_names_.clear();
     }
 
     void terminate()
     {
         if (!suppress_default_logging_) { SP_LOG_CURRENT_FUNCTION(); }
         SP_ASSERT(client_);
-        stopWatchdog();
+        requestStopWatchdog();
         is_initialized_ = false;
-        client_ = nullptr;
         shared_memory_fence_ = nullptr;
         entry_point_signature_descs_.clear();
         entry_point_signature_type_names_.clear();
@@ -311,33 +316,50 @@ private:
         SP_ASSERT(success);
     }
 
+    // We send enable_heartbeats and disable_heartbeats as notifications rather than calls for the same reason we
+    // send heartbeats as notifications (see watchdog()).
+
     void startWatchdog()
     {
         SP_ASSERT(!watchdog_thread_.joinable());
-        watchdog_stop_requested_ = false;
+
+        {
+            std::lock_guard<std::mutex> lock(watchdog_mutex_);
+            watchdog_stop_requested_ = false;
+        }
+
+        client_->send("engine_service.call_sync_on_worker_thread.enable_heartbeats");
         watchdog_thread_ = std::thread([this]() -> void { watchdog(); });
     }
 
     // Request the watchdog thread to stop, and wake it up so it stops immediately rather than after its current
-    // sleep time. The watchdog thread might not be running, e.g., if initialize() was never called, or if
-    // requestExit() already stopped it.
+    // sleep time. The watchdog thread is running if and only if is_initialized_ is true, so this function does
+    // nothing if initialize() was never called, or if requestExit() or terminate() already stopped the watchdog,
+    // e.g., when the destructor calls this function after terminate().
 
-    void stopWatchdog()
+    void requestStopWatchdog()
     {
-        if (!watchdog_thread_.joinable()) {
+        if (!is_initialized_) {
             return;
         }
+
+        SP_ASSERT(watchdog_thread_.joinable());
 
         {
             std::lock_guard<std::mutex> lock(watchdog_mutex_);
             watchdog_stop_requested_ = true;
         }
+
         watchdog_condition_variable_.notify_one();
         watchdog_thread_.join();
+        client_->send("engine_service.call_sync_on_worker_thread.disable_heartbeats");
     }
 
-    // Executes on the watchdog thread. Periodically checks if the server has been disconnected for longer than
-    // max_time_seconds. rpclib doesn't fail in-flight calls when the server disconnects, so if the server
+    // Executes on the watchdog thread. Periodically sends a heartbeat to the server, so the server's watchdog knows
+    // we're still alive even if the user's Python code is busy or paused in a debugger (see the server's
+    // EngineService::watchdog()). We send heartbeats as notifications rather than calls, so the watchdog thread
+    // never blocks waiting for a response. Also periodically checks if the server has been disconnected for longer
+    // than max_time_seconds. rpclib doesn't fail in-flight calls when the server disconnects, so if the server
     // disconnects in the middle of a call, e.g., because the server process crashed or was terminated
     // externally, then the call won't return until it times out. Additionally, the Python interpreter can't
     // respond to signals (e.g., Ctrl+C) until the call returns. There is no way to un-stall an in-flight rpclib
@@ -364,6 +386,8 @@ private:
                     if (!suppress_default_logging_) { SP_LOG("watchdog_thread: ERROR: The server disconnected unexpectedly. Exiting immediately..."); }
                     std::_Exit(1);
                 }
+            } else {
+                client_->send("engine_service.call_sync_on_worker_thread.heartbeat");
             }
         }
     }
@@ -376,11 +400,11 @@ private:
 
     // Watchdog state.
 
-    // The watchdog thread is started in initialize() and stopped in requestExit() or terminate(). The mutex and
-    // condition variable are used to wake up the watchdog thread immediately when stopWatchdog() requests it to
-    // stop. The mutex also protects the watchdog's sleep and max times, which can be set from Python while the
-    // watchdog thread is running. The watchdog thread reads client_, so it must be stopped before client_ is
-    // destroyed.
+    // The watchdog thread is started in initialize() and stopped in requestExit(), terminate(), or the destructor,
+    // so it is running if and only if is_initialized_ is true. The mutex and condition variable are used to wake up
+    // the watchdog thread immediately when requestStopWatchdog() requests it to stop. The mutex also protects the
+    // watchdog's sleep and max times, which can be set from Python while the watchdog thread is running. The
+    // watchdog thread reads client_, so it must be stopped before client_ is destroyed.
     std::thread watchdog_thread_;
     std::mutex watchdog_mutex_;
     std::condition_variable watchdog_condition_variable_;
