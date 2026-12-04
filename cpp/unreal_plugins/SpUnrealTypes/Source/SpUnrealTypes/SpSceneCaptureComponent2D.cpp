@@ -405,7 +405,7 @@ void USpSceneCaptureComponent2D::Initialize()
     request_override_is_offline_render_ = false;
     request_is_offline_render_ = false;
 
-    is_initialized_ = true;
+    initialized_ = true;
     bIsInitialized = true;
 
     SetVisibility(true); // enable rendering to texture
@@ -419,7 +419,7 @@ void USpSceneCaptureComponent2D::Terminate()
 
     SetVisibility(false); // disable rendering to texture
 
-    is_initialized_ = false;
+    initialized_ = false;
     bIsInitialized = false;
 
     request_path_tracer_reset_ = false;
@@ -509,7 +509,7 @@ void USpSceneCaptureComponent2D::Terminate()
 
 bool USpSceneCaptureComponent2D::IsInitialized() const
 {
-    return is_initialized_;
+    return initialized_;
 }
 
 TArray<uint64> USpSceneCaptureComponent2D::GetViewStates() // can't be const because GetViewState(...) is non-const

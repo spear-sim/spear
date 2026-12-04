@@ -78,7 +78,7 @@ public:
     {
         if (!suppress_default_logging_) { SP_LOG_CURRENT_FUNCTION(); }
         SP_ASSERT(client_);
-        SP_ASSERT(!is_initialized_);
+        SP_ASSERT(!initialized_);
 
         clmdep_msgpack::object_handle object_handle;
 
@@ -125,7 +125,7 @@ public:
         }
 
         startWatchdog();
-        is_initialized_ = true;
+        initialized_ = true;
     };
 
     void requestExit(bool force)
@@ -137,9 +137,9 @@ public:
 
         if (!suppress_default_logging_) { SP_LOG_CURRENT_FUNCTION(); }
         SP_ASSERT(client_);
-        SP_ASSERT(is_initialized_);
+        SP_ASSERT(initialized_);
         requestStopWatchdog();
-        is_initialized_ = false;
+        initialized_ = false;
         client_->send("engine_globals_service.call_sync_on_worker_thread.request_exit", force);
         shared_memory_fence_ = nullptr;
         entry_point_signature_descs_.clear();
@@ -151,7 +151,7 @@ public:
         if (!suppress_default_logging_) { SP_LOG_CURRENT_FUNCTION(); }
         SP_ASSERT(client_);
         requestStopWatchdog();
-        is_initialized_ = false;
+        initialized_ = false;
         shared_memory_fence_ = nullptr;
         entry_point_signature_descs_.clear();
         entry_point_signature_type_names_.clear();
@@ -166,7 +166,7 @@ public:
         if (!suppress_default_logging_ && verbose_rpc_calls_) { SP_LOG("Calling entry point: ", func_name); }
 
         SP_ASSERT(client_);
-        SP_ASSERT(is_initialized_);
+        SP_ASSERT(initialized_);
 
         const SpFuncSignatureDesc& desc = entry_point_signature_descs_.at(func_name);
         int return_type_id = desc.type_ids_[0];
@@ -269,19 +269,19 @@ public:
 
     bool isServerLocal() const
     {
-        SP_ASSERT(is_initialized_);
+        SP_ASSERT(initialized_);
         return shared_memory_fence_ != nullptr;
     }
 
     std::map<std::string, SpFuncSignatureDesc> getEntryPointSignatureDescs() const
     {
-        SP_ASSERT(is_initialized_);
+        SP_ASSERT(initialized_);
         return entry_point_signature_descs_;
     }
 
     std::vector<std::string> getEntryPointSignatureTypeNames() const
     {
-        SP_ASSERT(is_initialized_);
+        SP_ASSERT(initialized_);
         return entry_point_signature_type_names_;
     }
 
@@ -333,13 +333,13 @@ private:
     }
 
     // Request the watchdog thread to stop, and wake it up so it stops immediately rather than after its current
-    // sleep time. The watchdog thread is running if and only if is_initialized_ is true, so this function does
+    // sleep time. The watchdog thread is running if and only if initialized_ is true, so this function does
     // nothing if initialize() was never called, or if requestExit() or terminate() already stopped the watchdog,
     // e.g., when the destructor calls this function after terminate().
 
     void requestStopWatchdog()
     {
-        if (!is_initialized_) {
+        if (!initialized_) {
             return;
         }
 
@@ -393,7 +393,7 @@ private:
     }
 
     std::unique_ptr<rpc::client> client_ = nullptr;
-    bool is_initialized_ = false; // true after initialize() and before requestExit() or terminate()
+    bool initialized_ = false; // true after initialize() and before requestExit() or terminate()
     std::unique_ptr<SharedMemoryFence> shared_memory_fence_ = nullptr;
     std::map<std::string, SpFuncSignatureDesc> entry_point_signature_descs_;
     std::vector<std::string> entry_point_signature_type_names_;
@@ -401,7 +401,7 @@ private:
     // Watchdog state.
 
     // The watchdog thread is started in initialize() and stopped in requestExit(), terminate(), or the destructor,
-    // so it is running if and only if is_initialized_ is true. The mutex and condition variable are used to wake up
+    // so it is running if and only if initialized_ is true. The mutex and condition variable are used to wake up
     // the watchdog thread immediately when requestStopWatchdog() requests it to stop. The mutex also protects the
     // watchdog's sleep and max times, which can be set from Python while the watchdog thread is running. The
     // watchdog thread reads client_, so it must be stopped before client_ is destroyed.

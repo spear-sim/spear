@@ -525,7 +525,7 @@ private:
     UPROPERTY(Transient)
     bool bSavedAlwaysPersistRenderingState = false;
 
-    bool is_initialized_ = false;
+    bool initialized_ = false;
 
     // Scene view extension
     TSharedPtr<FSpSceneViewExtension, ESPMode::ThreadSafe> scene_view_extension_ = nullptr;

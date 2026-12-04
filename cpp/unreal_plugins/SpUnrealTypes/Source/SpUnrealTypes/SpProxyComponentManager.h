@@ -179,14 +179,14 @@ public:
     }
 
     UFUNCTION(BlueprintCallable, Category="SPEAR")
-    bool IsInitialized() const { return is_initialized_; }
+    bool IsInitialized() const { return initialized_; }
 
 protected:
 
     // Called from Initialize()
     virtual void initializeImpl()
     {
-        is_initialized_ = true;
+        initialized_ = true;
         bIsInitialized = true;
         getProxyComponentManager()->initialize();
     }
@@ -195,7 +195,7 @@ protected:
     virtual void terminateImpl()
     {
         getProxyComponentManager()->terminate();
-        is_initialized_ = false;
+        initialized_ = false;
         bIsInitialized = false;
     }
 
@@ -237,5 +237,5 @@ private:
     bool bUpdateProxyComponentsEveryTick = true;
 
     bool request_reinitialize_ = false;
-    bool is_initialized_ = false;
+    bool initialized_ = false;
 };
