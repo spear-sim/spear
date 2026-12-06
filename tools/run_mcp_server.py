@@ -269,11 +269,17 @@ def _tool_suffix(world_desc):
     _update_exec_namespace(world_desc=world_desc, key="after_execute")
 
     _terminate_actors(world_desc=world_desc)
-    _log_status()
+    _log_status() # call before _terminate_instance() because _log_status() needs a valid instance
+    _terminate_instance()
 
 
 def _initialize_instance():
     global _instance, _game, _editor, _world_descs, _exec_namespace
+
+    # if a previous tool call failed before reaching _tool_suffix(), it will not have terminated its instance
+    if _instance is not None:
+        _log("Terminating instance from previous tool call...")
+        _terminate_instance()
 
     config = spear.get_config()
     config.defrost()
@@ -323,6 +329,19 @@ def _initialize_instance():
         _log("Editor obtained.")
 
     return True
+
+
+def _terminate_instance():
+    global _instance, _game, _editor
+
+    try:
+        _instance.close()
+    except Exception:
+        _log(f"ERROR: Failed to close instance:\n{traceback.format_exc()}")
+
+    _instance = None
+    _game = None
+    _editor = None
 
 
 def _initialize_namespace():

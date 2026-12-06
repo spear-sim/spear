@@ -87,6 +87,8 @@ class FuncSignatureRegistry
             /* 29 */ "sp_static_struct_desc",
             /* 30 */ "sp_static_class_desc",
             /* 31 */ "sp_world_desc" };
+    #else
+        #error
     #endif
 
     #if SP_PLATFORM_SERVER
@@ -197,6 +199,8 @@ public:
         {
             return s_type_names_;
         }
+    #else
+        #error
     #endif
 
     #if SP_PLATFORM_SERVER

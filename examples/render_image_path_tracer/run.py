@@ -207,8 +207,6 @@ if __name__ == "__main__":
     with instance.end_frame(single_step=True):
         data_bundle = component.read_pixels()
 
-    instance.step() # needed to get out of single_step=True mode
-
     for name, data in data_bundle["arrays"].items():
         image_file = spear.path.realpath(images_dir, f"{component_name}.{name}.png")
         image = visualize_funcs[name](data=data)

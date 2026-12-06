@@ -8,7 +8,6 @@ import os
 import psutil
 import spear
 import sys
-import time
 
 
 #
@@ -154,9 +153,7 @@ class Launcher():
             popen = spear.tools.popen_unreal_cmd(cmd=cmd)
             self.process = psutil.Process(popen.pid)
 
-            status = self.process.status()
-            if status not in Launcher.expected_process_status_values:
-                spear.log("ERROR: Unrecognized process status: ", status)
+            if not self.check_process_status():
                 spear.log(f"ERROR: Killing process {self.process.pid}...")
                 self.kill()
                 assert False
@@ -207,24 +204,14 @@ class Launcher():
             # EngineService has already been terminated, so we call request_exit directly through the inner client
             client.client.request_exit(False)
 
-            start_time_seconds = time.time()
-            elapsed_time_seconds = time.time() - start_time_seconds
+            # Calling wait() reaps the process, so it doesn't linger as a zombie on macOS and Linux.
             try:
-                status = self.process.status()
-            except psutil.NoSuchProcess:
-                status = None
-            while status in Launcher.expected_process_status_values and elapsed_time_seconds < self._config.SPEAR.LAUNCHER.TERMINATE_MAX_TIME_SECONDS:
-                time.sleep(self._config.SPEAR.LAUNCHER.TERMINATE_SLEEP_TIME_SECONDS)
-                try:
-                    status = self.process.status()
-                except psutil.NoSuchProcess:
-                    status = None
-                    break
-                elapsed_time_seconds = time.time() - start_time_seconds
-
-            if status in Launcher.expected_process_status_values:
+                self.process.wait(timeout=self._config.SPEAR.LAUNCHER.TERMINATE_MAX_TIME_SECONDS)
+            except psutil.TimeoutExpired:
                 spear.log("ERROR: Unreal process did not terminate successfully, forcefully killing...")
+                client.terminate()
                 self.kill()
+                assert False
         else:
             assert False
 
@@ -240,14 +227,32 @@ class Launcher():
         elif self._config.SPEAR.LAUNCH_MODE in ["editor", "game"]:
             try:
                 self.process.kill()
+                self.process.wait(timeout=self._config.SPEAR.LAUNCHER.KILL_MAX_TIME_SECONDS)
             except psutil.NoSuchProcess:
                 spear.log("Process already terminated.")
+            except psutil.TimeoutExpired:
+                spear.log("ERROR: Unreal process did not exit after being killed.")
             except Exception as e:
                 spear.log("Exception: ", e)
         else:
             assert False
 
         spear.log("Finished forcefully killing Unreal executable.")
+
+    def check_process_status(self):
+        if self._config.SPEAR.LAUNCH_MODE == "none":
+            return True
+        elif self._config.SPEAR.LAUNCH_MODE in ["editor", "game"]:
+            try:
+                status = self.process.status()
+            except psutil.NoSuchProcess:
+                return False
+            if status not in Launcher.expected_process_status_values:
+                spear.log("ERROR: Unexpected process status: ", status)
+                return False
+            return True
+        else:
+            assert False
 
     def __repr__(self):
         return f"Launcher(process={self.process})"

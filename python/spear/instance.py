@@ -40,27 +40,7 @@ class Instance():
         else:
             assert False
 
-        # Launch the Unreal executable.
-        self._launcher = spear.Launcher(config=self._config)
-        self._launcher.launch()
-
-        # Initialize the client. We do this after launching the Unreal executable because initializing the
-        # client will not proceed until it is able to form an RPC connection with the Unreal executable.
-        self._client = spear.Client(config=self._config)
-        self._client.initialize(launcher=self._launcher)
-
-        # Create EngineService but do not initialize yet.
-        self._engine_service = spear.EngineService(client=self._client.client, config=self._config)
-
-        # Initialize the launcher, which validates that the PID of the Unreal executable we launched matches
-        # the PID reported via the client.
-        self._launcher.initialize(client=self._client)
-
-        # Initialize EngineService. We do this after initializing the launcher because we want the launcher to
-        # perform its PID validation as soon as possible, but we want to initialize EngineService as soon as
-        # possible after that, so we can begin calling other entry points through EngineService and its
-        # higher-level helper functionality instead of directly through the client.
-        self._engine_service.initialize()
+        self._startup()
 
         if spear.__can_import_unreal__:
             entry_point_caller_type = spear.EditorCallSyncEntryPointCaller
@@ -743,33 +723,8 @@ class Instance():
         return False
 
     def close(self, force=False):
-
         spear.log_current_function()
-
-        # Note that in the constructor, we launch the Unreal executable first and then initialize the client.
-        # Normally, we would do things in the reverse order here. But if we terminate the client first, then
-        # we can't call the "terminate" and "request_exit" entry points to shut down the Unreal executable. So
-        # we terminate the Unreal executable first, and then terminate the client afterwards. If we're killing
-        # the Unreal executable, we don't need to call any entry points, so we terminate the client first,
-        # because otherwise the client's watchdog would exit as soon as the Unreal executable terminates.
-
-        if force:
-            self._client.terminate()
-            self._launcher.kill()
-
-        else:
-
-            # terminate EngineService
-            if self._config.SPEAR.LAUNCH_MODE == "none":
-                pass
-            elif self._config.SPEAR.LAUNCH_MODE in ["editor", "game"]:
-                self._engine_service.step()      # make sure we're not in single-step mode any more
-                self._engine_service.terminate() # EngineService must be explicitly terminated before requesting to exit
-            else:
-                assert False
-
-            self._launcher.terminate(client=self._client)
-            self._client.terminate()
+        self._shutdown(force=force)
 
     #
     # calling flush() inside a begin_frame() or end_frame() block ensures that there is no work pending on the game thread
@@ -777,6 +732,65 @@ class Instance():
 
     def flush(self):
         self._engine_service.flush()
+
+    #
+    # _startup / _shutdown
+    #
+
+    def _startup(self):
+
+        # Launch the Unreal executable.
+        self._launcher = spear.Launcher(config=self._config)
+        self._launcher.launch()
+
+        # Initialize the client. We do this after launching the Unreal executable because initializing the
+        # client will not proceed until it is able to form an RPC connection with the Unreal executable.
+        self._client = spear.Client(config=self._config)
+        success = self._client.initialize(validate_func=self._launcher.check_process_status)
+
+        if not success:
+            if self._config.SPEAR.LAUNCH_MODE == "none":
+                assert False
+            elif self._config.SPEAR.LAUNCH_MODE in ["editor", "game"]:
+                self._launcher.kill()
+                assert False
+            else:
+                assert False
+
+        # Initialize the launcher, which validates that the PID of the Unreal executable we launched matches
+        # the PID reported via the client.
+        self._launcher.initialize(client=self._client)
+
+        # At this point, we have completed our handshake with the Unreal executable. Before this point, we kill
+        # the Unreal executable if anything goes wrong to avoid accumulating phantom processes. After this point,
+        # we leave the Unreal executable running if anything goes wrong, consistent with how we handle all other
+        # errors, e.g., so the user can inspect its state.
+
+        # Initialize EngineService. We do this after initializing the launcher because we want the launcher
+        # to perform its PID validation as soon as possible, but we want to initialize EngineService as soon
+        # as possible after that, so we can begin calling other entry points through EngineService and its
+        # higher-level helper functionality instead of directly through the client.
+        self._engine_service = spear.EngineService(client=self._client.client, config=self._config)
+        self._engine_service.initialize()
+
+    def _shutdown(self, force=False):
+
+        if force:
+
+            # Note that in _startup(), we initialize the client first and then initialize the launcher.
+            # Normally, we would do things in the reverse order here. But if we're forcefully killing the
+            # Unreal executable, then we must terminate the client first, because otherwise the client's
+            # watchdog would exit as soon as the Unreal executable terminates.
+
+            self._client.terminate()
+            self._launcher.kill()
+
+        else:
+            self._engine_service.step() # make sure we're not in single-step mode any more
+            self._engine_service.terminate()
+
+            self._launcher.terminate(client=self._client)
+            self._client.terminate()
 
     #
     # _wait_for

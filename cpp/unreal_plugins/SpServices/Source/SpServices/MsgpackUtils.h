@@ -68,6 +68,8 @@ public:
             }
             return objects;
         }
+    #else
+        #error
     #endif
 
     #if SP_PLATFORM_SERVER || SP_PLATFORM_CLIENT
@@ -78,6 +80,8 @@ public:
             object.convert(t);
             return t;
         }
+    #else
+        #error
     #endif
 
     #if SP_PLATFORM_SERVER

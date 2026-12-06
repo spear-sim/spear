@@ -8,6 +8,7 @@ See `README.md` for a full introduction with code examples.
 - UFUNCTIONs are called with keyword arguments using exact Unreal casing (e.g., `actor.SetActorScale3D(NewScale3D=...)`). UPROPERTYs are read via `.get()` (e.g., `actor.RootComponent.get()`) and written via direct assignment (e.g., `component.Width = 1024`).
 - Scoped services (`game`/`editor`) provide `unreal_service` for spawning, finding, and destroying actors, `get_unreal_object()` for obtaining Python wrappers around UE objects, and `cdo` for calling functions on cached class default objects (e.g., `game.cdo.UGameplayStatics.GetPlayerController(PlayerIndex=0)`).
 - `instance.step(num_frames=N)` advances N frames (useful for letting rendering, physics, or temporal effects settle).
+- At most one `spear.Instance` should be connected to a given UE application at a time. Creating an `Instance` resets server-side frame state, and `instance.close()` terminates it (in all `LAUNCH_MODE`s, including `"none"`), so any other `Instance` connected to the same application becomes unusable and must be recreated. (The MCP server creates a new `Instance` at the start of every tool call and closes it at the end, so other `Instance`s should not be connected to the same application while an MCP tool call is in progress.) A closed `Instance` cannot be reused.
 
 # Design Principles
 

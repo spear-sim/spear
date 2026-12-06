@@ -42,6 +42,8 @@
         std::vector<std::string> messages_;
         int32_t num_evicted_ = 0;
     };
+#else
+    #error
 #endif
 
 //
@@ -78,6 +80,8 @@
     {
         inline static constexpr uint64_t s_key_num_bytes_ = 1024;
     };
+#else
+    #error
 #endif
 
 //
@@ -208,6 +212,7 @@
         std::string info_;
     };
 #endif
+
 //
 // SpHandle is an opaque reference to an object that can be passed back and forth between Python and C++.
 // For UObjects, object_index_ and object_serial_number_ store the same data as a TWeakObjectPtr, so we can
@@ -224,6 +229,8 @@
 
         bool operator==(const SpHandle& other) const = default; // needed by SpPropertyDesc::operator==
     };
+#else
+    #error
 #endif
 
 //
@@ -272,4 +279,6 @@
         std::string value_;
         std::string type_id_;
     };
+#else
+    #error
 #endif

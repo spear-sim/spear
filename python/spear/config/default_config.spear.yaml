@@ -74,7 +74,10 @@ SPEAR:
     # during shutdown, even if the entire SPEAR shutdown sequence executes successfully, after it has loaded
     # a lot of scenes.
     TERMINATE_MAX_TIME_SECONDS: 120.0
-    TERMINATE_SLEEP_TIME_SECONDS: 1.0
+
+    # Wait for this amount of time for the Unreal executable to exit after forcefully killing it. A killed
+    # process can remain alive if it is stuck inside the OS kernel (e.g., in a hung GPU driver call).
+    KILL_MAX_TIME_SECONDS: 1.0
 
   CLIENT:
     # The client will connect to the RPC server at this address. The port is specified separately in

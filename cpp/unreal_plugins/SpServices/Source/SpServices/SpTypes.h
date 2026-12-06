@@ -50,6 +50,8 @@
         std::vector<int> type_ids_;
         std::vector<std::string> type_names_;
     };
+#else
+    #error
 #endif
 
 //
@@ -85,6 +87,8 @@
         SpHandle static_class_;
         std::string static_class_name_;
     };
+#else
+    #error
 #endif
 
 //
@@ -97,6 +101,8 @@
         SpHandle static_struct_;
         std::string name_;
     };
+#else
+    #error
 #endif
 
 //
@@ -112,6 +118,8 @@
         std::vector<std::string> derived_to_base_class_names_;
         std::map<std::string, SpFunctionDesc> function_descs_;
     };
+#else
+    #error
 #endif
 
 //

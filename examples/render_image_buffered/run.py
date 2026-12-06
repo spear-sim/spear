@@ -34,13 +34,6 @@ def terminate_camera(game, bp_camera_sensor, component):
     game.unreal_service.destroy_actor(actor=bp_camera_sensor)
 
 
-def show_images(image_descs):
-    for image_desc in image_descs:
-        cv2.imshow(image_desc["title"], image_desc["image"])
-        cv2.waitKey(0)
-    cv2.destroyAllWindows()
-
-
 if __name__ == "__main__":
 
     config = spear.get_config(user_config_files=[spear.path.realpath(os.path.dirname(__file__), "user_config.yaml")])
@@ -75,7 +68,6 @@ if __name__ == "__main__":
     #
 
     sb_objects = []
-    sb_image_descs = []
 
     for i, y in enumerate(spawn_y_positions):
         spear.log(f"Executing single-buffered frame: spawn object {i + 1}")
@@ -87,16 +79,14 @@ if __name__ == "__main__":
         with instance.end_frame(single_step=True):
             data_bundle = sb_component.read_pixels()
 
-        sb_image_descs.append({"title": f"Single-buffered frame: expecting {i + 1} object(s)", "image": data_bundle["arrays"]["data"].copy()})
+        cv2.imshow(f"Single-buffered frame: expecting {i + 1} object(s)", data_bundle["arrays"]["data"])
+        cv2.waitKey(0)
 
     with instance.begin_frame():
         for obj in sb_objects:
             game.unreal_service.destroy_actor(actor=obj)
-    with instance.end_frame():
+    with instance.end_frame(single_step=True):
         pass
-
-    # show images now that we're out of single_step=True mode
-    show_images(image_descs=sb_image_descs)
 
     #
     # double-buffered: spawn one object per frame, enqueue_read_pixels + read_pixels each frame (1 frame of latency)
@@ -109,7 +99,6 @@ if __name__ == "__main__":
         pass
 
     db_objects = []
-    db_image_descs = []
 
     for i, y in enumerate(spawn_y_positions):
         spear.log(f"Executing double-buffered frame: spawn object {i + 1}")
@@ -122,7 +111,8 @@ if __name__ == "__main__":
         with instance.end_frame(single_step=True):
             data_bundle = db_component.read_pixels()
 
-        db_image_descs.append({"title": f"Double-buffered frame: expecting {i} object(s)", "image": data_bundle["arrays"]["data"].copy()})
+        cv2.imshow(f"Double-buffered frame: expecting {i} object(s)", data_bundle["arrays"]["data"])
+        cv2.waitKey(0)
 
     spear.log("Executing double-buffered frame: no spawn (trailing frame 1)")
 
@@ -131,16 +121,14 @@ if __name__ == "__main__":
     with instance.end_frame(single_step=True):
         data_bundle = db_component.read_pixels()
 
-    db_image_descs.append({"title": f"Double-buffered frame: expecting {len(spawn_y_positions)} object(s)", "image": data_bundle["arrays"]["data"].copy()})
+    cv2.imshow(f"Double-buffered frame: expecting {len(spawn_y_positions)} object(s)", data_bundle["arrays"]["data"])
+    cv2.waitKey(0)
 
     with instance.begin_frame():
         for obj in db_objects:
             game.unreal_service.destroy_actor(actor=obj)
-    with instance.end_frame():
+    with instance.end_frame(single_step=True):
         pass
-
-    # show images now that we're out of single_step=True mode
-    show_images(image_descs=db_image_descs)
 
     #
     # triple-buffered: spawn one object per frame, enqueue_read_pixels + read_pixels each frame (2 frames of latency)
@@ -159,7 +147,6 @@ if __name__ == "__main__":
         pass
 
     tb_objects = []
-    tb_image_descs = []
 
     for i, y in enumerate(spawn_y_positions):
         spear.log(f"Executing triple-buffered frame: spawn object {i + 1}")
@@ -172,7 +159,8 @@ if __name__ == "__main__":
         with instance.end_frame(single_step=True):
             data_bundle = tb_component.read_pixels()
 
-        tb_image_descs.append({"title": f"Triple-buffered frame: expecting {max(i - 1, 0)} object(s)", "image": data_bundle["arrays"]["data"].copy()})
+        cv2.imshow(f"Triple-buffered frame: expecting {max(i - 1, 0)} object(s)", data_bundle["arrays"]["data"])
+        cv2.waitKey(0)
 
     spear.log("Executing triple-buffered frame: no spawn (trailing frame 1)")
 
@@ -181,7 +169,8 @@ if __name__ == "__main__":
     with instance.end_frame(single_step=True):
         data_bundle = tb_component.read_pixels()
 
-    tb_image_descs.append({"title": f"Triple-buffered frame: expecting {len(spawn_y_positions) - 1} object(s)", "image": data_bundle["arrays"]["data"].copy()})
+    cv2.imshow(f"Triple-buffered frame: expecting {len(spawn_y_positions) - 1} object(s)", data_bundle["arrays"]["data"])
+    cv2.waitKey(0)
 
     spear.log("Executing triple-buffered frame: no spawn (trailing frame 2)")
 
@@ -190,16 +179,15 @@ if __name__ == "__main__":
     with instance.end_frame(single_step=True):
         data_bundle = tb_component.read_pixels()
 
-    tb_image_descs.append({"title": f"Triple-buffered frame: expecting {len(spawn_y_positions)} object(s)", "image": data_bundle["arrays"]["data"].copy()})
+    cv2.imshow(f"Triple-buffered frame: expecting {len(spawn_y_positions)} object(s)", data_bundle["arrays"]["data"])
+    cv2.waitKey(0)
+    cv2.destroyAllWindows()
 
     with instance.begin_frame():
         for obj in tb_objects:
             game.unreal_service.destroy_actor(actor=obj)
-    with instance.end_frame():
+    with instance.end_frame(single_step=True):
         pass
-
-    # show images now that we're out of single_step=True mode
-    show_images(image_descs=tb_image_descs)
 
     # terminate
     with instance.begin_frame():
