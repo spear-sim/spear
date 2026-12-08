@@ -9,10 +9,10 @@ import spear
 #
 # The UnrealObject class provides a Pythonic interface to UObjects. UnrealObject is a thin layer on top of
 # UnrealService and SpFuncService, and is only responsible for resolving Python attribute names to UFUNCTIONs,
-# SpFuncs, and properties. UnrealObject doesn't perform any type conversions itself. Instead, it forwards args and
-# as_* args unchanged to UnrealService (e.g., UnrealService.call_function(...) and
-# UnrealService.get_property_value_for_object(...)) or SpFuncService, which perform all type conversions (see the
-# comment above the UnrealService class in python/spear/services/unreal_service.py).
+# SpFuncs, and properties. UnrealObject doesn't perform any type conversions itself. Instead, it forwards args
+# and as_* args unchanged to UnrealService (e.g., UnrealService.call_function(...) and
+# UnrealService.get_property_value_for_object(...)) or SpFuncService, which perform all type conversions (see
+# the comment above the UnrealService class in python/spear/services/unreal_service.py).
 #
 
 class UnrealObject:

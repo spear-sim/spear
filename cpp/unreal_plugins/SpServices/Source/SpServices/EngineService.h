@@ -566,60 +566,56 @@ public:
     template <typename TFunc, typename TReturn, typename... TArgs>
     void bindFuncToExecuteOnGameThread(const std::string& service_name, const std::string& func_name, UnrealEntryPointBindFlags bind_flags, const TFunc& func, const FuncInfo<TReturn, TArgs...>& fi)
     {
-        // Each gt_func lambda is typically executed on the game thread after it has been scheduled by the
-        // worker thread.
+        // Each gt_*_func lambda below is typically executed on the game thread after it has been scheduled
+        // by its corresponding wt_*_func lambda.
 
         std::string gt_thread_name = "game_thread";
         bool gt_return_early_if_error = true;
 
         if (Std::toBool(bind_flags & UnrealEntryPointBindFlags::CallSync)) {
             std::string gt_call_sync_long_func_name = service_name + ".call_sync_on_game_thread." + func_name;
-            auto gt_func = wrapFuncToExecuteInTryCatch(gt_thread_name, gt_call_sync_long_func_name, gt_return_early_if_error, func);
+            auto gt_call_sync_func = wrapFuncToExecuteInTryCatch(gt_thread_name, gt_call_sync_long_func_name, gt_return_early_if_error, func);
+            auto wt_call_sync_func = wrapFuncToExecuteInWorkQueueBlocking(gt_call_sync_long_func_name, gt_call_sync_func);
+
             SP_ASSERT(!func_signature_registry_.isFuncSignatureRegistered(gt_call_sync_long_func_name));
             func_signature_registry_.registerFuncSignature<TReturn, TArgs...>(gt_call_sync_long_func_name);
-            entry_point_binder_->bind(gt_call_sync_long_func_name, wrapFuncToExecuteInWorkQueueBlocking(gt_call_sync_long_func_name, gt_func));
+            entry_point_binder_->bind(gt_call_sync_long_func_name, wt_call_sync_func);
         }
 
         if (Std::toBool(bind_flags & UnrealEntryPointBindFlags::CallAsync)) {
             std::string gt_call_async_long_func_name = service_name + ".call_async_on_game_thread." + func_name;
-            auto gt_func = wrapFuncToExecuteInTryCatch(gt_thread_name, gt_call_async_long_func_name, gt_return_early_if_error, func);
+            auto gt_call_async_func = wrapFuncToExecuteInTryCatch(gt_thread_name, gt_call_async_long_func_name, gt_return_early_if_error, func);
+            auto wt_call_async_func = wrapFuncToExecuteInWorkQueueNonBlocking(gt_call_async_long_func_name, gt_call_async_func); // wt_call_async_func calls createFuture
+
             SP_ASSERT(!func_signature_registry_.isFuncSignatureRegistered(gt_call_async_long_func_name));
             func_signature_registry_.registerFuncSignature<SpFuture, TArgs...>(gt_call_async_long_func_name);
-            entry_point_binder_->bind(gt_call_async_long_func_name, wrapFuncToExecuteInWorkQueueNonBlocking(gt_call_async_long_func_name, gt_func)); // bound function calls createFuture
+            entry_point_binder_->bind(gt_call_async_long_func_name, wt_call_async_func);
 
-            // if we're binding a call_async function, then we also need to bind a corresponding
-            // engine_service.get_future_result_as_return_type function if we haven't already
+            // If we're binding a call_async function, then we also need to bind a corresponding
+            // engine_service.get_future_result_from_game_thread_as_* function if we haven't already.
 
-            std::string wt_thread_name = "worker_thread";
             std::string wt_get_future_result_long_func_name = "engine_service.get_future_result_from_game_thread_as_" + FuncSignatureRegistry::getTypeName<TReturn>();
-            bool wt_return_early_if_error = false;
-            auto wt_func = wrapFuncToExecuteInTryCatch(wt_thread_name, wt_get_future_result_long_func_name, wt_return_early_if_error,
-                [this, wt_get_future_result_long_func_name](SpFuture& future) -> TReturn {
-
-                    // If we're in an error state and the future isn't ready, then the corresponding work item
-                    // might never execute, e.g., because its work queue will be skipped by beginFrame() or
-                    // endFrame(), so calling get() could block forever. In this case, we return a
-                    // default-constructed object and intentionally leak the future.
-                    if (request_error_ && !isFutureReady<TReturn>(future)) {
-                        SP_LOG("worker_thread: ERROR: In an error state when attempting to execute ", wt_get_future_result_long_func_name, " and the future isn't ready. Attempting to wait for the future could deadlock because its corresponding task might never execute. Intentionally leaking the future object and returning a default-constructed return value...");
-                        return TReturn();
-                    }
-
-                    return destroyFuture<TReturn>(future); // bound function calls destroyFuture
-                });
 
             if (!func_signature_registry_.isFuncSignatureRegistered(wt_get_future_result_long_func_name)) {
+                std::string wt_thread_name = "worker_thread";
+                bool wt_return_early_if_error = false;
+
+                auto wt_get_future_result_inner_func = getGetFutureResultFromGameThreadAsFunc<TReturn>();
+                auto wt_get_future_result_func = wrapFuncToExecuteInTryCatch(wt_thread_name, wt_get_future_result_long_func_name, wt_return_early_if_error, wt_get_future_result_inner_func); // wt_get_future_result_func calls destroyFuture
+
                 func_signature_registry_.registerFuncSignature<TReturn, SpFuture&>(wt_get_future_result_long_func_name);
-                entry_point_binder_->bind(wt_get_future_result_long_func_name, wt_func);
+                entry_point_binder_->bind(wt_get_future_result_long_func_name, wt_get_future_result_func);
             }
         }
 
         if (Std::toBool(bind_flags & UnrealEntryPointBindFlags::SendAsync)) {
             std::string gt_send_async_long_func_name = service_name + ".send_async_on_game_thread." + func_name;
-            auto gt_func = wrapFuncToExecuteInTryCatch(gt_thread_name, gt_send_async_long_func_name, gt_return_early_if_error, func);
+            auto gt_send_async_func = wrapFuncToExecuteInTryCatch(gt_thread_name, gt_send_async_long_func_name, gt_return_early_if_error, func);
+            auto wt_send_async_func = wrapFuncToExecuteInWorkQueueNonBlockingDiscardReturnValue(gt_send_async_long_func_name, gt_send_async_func);
+
             SP_ASSERT(!func_signature_registry_.isFuncSignatureRegistered(gt_send_async_long_func_name));
             func_signature_registry_.registerFuncSignature<void, TArgs...>(gt_send_async_long_func_name);
-            entry_point_binder_->bind(gt_send_async_long_func_name, wrapFuncToExecuteInWorkQueueNonBlockingDiscardReturnValue(gt_send_async_long_func_name, gt_func));
+            entry_point_binder_->bind(gt_send_async_long_func_name, wt_send_async_func);
         }
     }
 
@@ -1137,34 +1133,6 @@ private:
         return TReturn();
     }
 
-    // Called from the worker thread in engine_service.begin_frame, engine_service.execute_frame, and
-    // engine_service.end_frame (if in single-step mode) while holding batched_work_queue_mutex_, to create a new
-    // promise and future for a queue and push the queue to the FIFO. If shutdown() has already been called, the
-    // game thread will never drain the FIFO or set the new promise, so we set the promise immediately and don't
-    // push the queue. Otherwise, a subsequent call to releaseGameThread() would wait on the corresponding future
-    // forever, and the FIFO might overflow, e.g., if the engine exited before the game thread drained the queues
-    // for the previous frame. shutdown() sets shutdown_ while holding batched_work_queue_mutex_, so either we
-    // push the queue before shutdown() sets the unset promises, or we observe that shutdown_ is true here.
-
-    void pushBatchedWorkQueue(int queue_id, BatchedQueueType queue_type)
-    {
-        batched_work_queue_ready_promises_.at(queue_id) = std::promise<void>();
-        batched_work_queue_ready_futures_.at(queue_id) = batched_work_queue_ready_promises_.at(queue_id).get_future();
-
-        if (shutdown_) {
-            SP_LOG("worker_thread: ERROR: Attempting to push batched work queue ", queue_id, " after EngineService::shutdown(), returning without pushing...");
-            batched_work_queue_ready_promises_.at(queue_id).set_value();
-            batched_work_queue_ready_promises_set_.at(queue_id) = true;
-            return;
-        }
-
-        batched_work_queue_ready_promises_set_.at(queue_id) = false;
-
-        SP_ASSERT(batched_work_queue_fifo_.size() < batched_work_queue_fifo_size_);
-        SP_ASSERT(batched_work_queue_fifo_.empty() || batched_work_queue_fifo_.back().second != queue_type);
-        batched_work_queue_fifo_.push_back(std::make_pair(queue_id, queue_type));
-    }
-
     // Called from the worker thread at the start of engine_service.initialize and engine_service.terminate, so it's
     // safe for those entry points to re-initialize or terminate the batched work queues, promises, and futures. If a
     // previous client exited in the middle of a transaction, the game thread might be stalled in run() waiting for a
@@ -1207,6 +1175,76 @@ private:
             batched_work_queue_ready_futures_.at(i).wait();
             SP_LOG("worker_thread: Releasing game thread, finished waiting for work queue ", batched_work_queues_.at(i).getName(), ".");
         }
+    }
+
+    // Called from the worker thread in engine_service.begin_frame, engine_service.execute_frame, and
+    // engine_service.end_frame (if in single-step mode) while holding batched_work_queue_mutex_, to create a new
+    // promise and future for a queue and push the queue to the FIFO. If shutdown() has already been called, the
+    // game thread will never drain the FIFO or set the new promise, so we set the promise immediately and don't
+    // push the queue. Otherwise, a subsequent call to releaseGameThread() would wait on the corresponding future
+    // forever, and the FIFO might overflow, e.g., if the engine exited before the game thread drained the queues
+    // for the previous frame. shutdown() sets shutdown_ while holding batched_work_queue_mutex_, so either we
+    // push the queue before shutdown() sets the unset promises, or we observe that shutdown_ is true here.
+
+    void pushBatchedWorkQueue(int queue_id, BatchedQueueType queue_type)
+    {
+        batched_work_queue_ready_promises_.at(queue_id) = std::promise<void>();
+        batched_work_queue_ready_futures_.at(queue_id) = batched_work_queue_ready_promises_.at(queue_id).get_future();
+
+        if (shutdown_) {
+            SP_LOG("worker_thread: ERROR: Attempting to push batched work queue ", queue_id, " after EngineService::shutdown(), returning without pushing...");
+            batched_work_queue_ready_promises_.at(queue_id).set_value();
+            batched_work_queue_ready_promises_set_.at(queue_id) = true;
+            return;
+        }
+
+        batched_work_queue_ready_promises_set_.at(queue_id) = false;
+
+        SP_ASSERT(batched_work_queue_fifo_.size() < batched_work_queue_fifo_size_);
+        SP_ASSERT(batched_work_queue_fifo_.empty() || batched_work_queue_fifo_.back().second != queue_type);
+        batched_work_queue_fifo_.push_back(std::make_pair(queue_id, queue_type));
+    }
+
+    WorkQueue* getCurrentWorkQueue() const
+    {
+        SP_ASSERT(current_queuing_modes_.size() == current_batched_work_queues_.size() + current_incremental_work_queues_.size());
+        SP_ASSERT(!current_queuing_modes_.empty());
+
+        switch (current_queuing_modes_.back()) {
+            case QueuingMode::Batched:
+                SP_ASSERT(!current_batched_work_queues_.empty());
+                return current_batched_work_queues_.back();
+            case QueuingMode::Incremental:
+                SP_ASSERT(!current_incremental_work_queues_.empty());
+                return current_incremental_work_queues_.back();
+            default:
+                SP_ASSERT(false);
+                return nullptr;
+        }
+    }
+
+    // Called from the game thread in EngineService::bindFuncToExecuteOnGameThread(...) to get the inner func for
+    // engine_service.get_future_result_from_game_thread_as_*, which is executed on the worker thread.
+
+    template <typename TReturn>
+    auto getGetFutureResultFromGameThreadAsFunc()
+    {
+        std::string long_func_name = "engine_service.get_future_result_from_game_thread_as_" + FuncSignatureRegistry::getTypeName<TReturn>();
+
+        return [this, long_func_name](SpFuture& future) -> TReturn {
+
+            // If we're in an error state and the future isn't ready, then the corresponding work item might never
+            // execute, e.g., because its work queue will be skipped by beginFrame() or endFrame(), so calling get()
+            // could block forever. In this case, we return a default-constructed object and intentionally leak the
+            // future.
+
+            if (request_error_ && !isFutureReady<TReturn>(future)) {
+                SP_LOG("worker_thread: ERROR: In an error state when attempting to execute ", long_func_name, " and the future isn't ready. Attempting to wait for the future could deadlock because its corresponding task might never execute. Intentionally leaking the future object and returning a default-constructed return value...");
+                return TReturn();
+            }
+
+            return destroyFuture<TReturn>(future);
+        };
     }
 
     // Functions for creating and destroying futures
@@ -1260,24 +1298,6 @@ private:
             future.future_ptr_ = nullptr;
         } else {
             SP_LOG("ERROR: Attempting to destroy a default-constructed SpFuture, returning...");
-        }
-    }
-
-    WorkQueue* getCurrentWorkQueue() const
-    {
-        SP_ASSERT(current_queuing_modes_.size() == current_batched_work_queues_.size() + current_incremental_work_queues_.size());
-        SP_ASSERT(!current_queuing_modes_.empty());
-
-        switch (current_queuing_modes_.back()) {
-            case QueuingMode::Batched:
-                SP_ASSERT(!current_batched_work_queues_.empty());
-                return current_batched_work_queues_.back();
-            case QueuingMode::Incremental:
-                SP_ASSERT(!current_incremental_work_queues_.empty());
-                return current_incremental_work_queues_.back();
-            default:
-                SP_ASSERT(false);
-                return nullptr;
         }
     }
 

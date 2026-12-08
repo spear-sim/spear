@@ -757,8 +757,8 @@ class Instance():
             else:
                 assert False
 
-        # Initialize the launcher, which validates that the PID of the Unreal executable we launched matches
-        # the PID reported via the client.
+        # Initialize the launcher. Uses the client to validate that the PID of the Unreal executable managed
+        # by the launcher matches the PID reported by the client.
         self._launcher.initialize(client=self._client)
 
         # At this point, we have completed our handshake with the Unreal executable. Before this point, we kill
@@ -789,7 +789,9 @@ class Instance():
             self._engine_service.step() # make sure we're not in single-step mode any more
             self._engine_service.terminate()
 
+            # Terminate the launcher. Uses the client to cooperatively shut down the executable.
             self._launcher.terminate(client=self._client)
+
             self._client.terminate()
 
     #
