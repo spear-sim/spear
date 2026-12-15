@@ -257,13 +257,12 @@ class Instance():
             else:
                 entry_point_caller_type = spear.CallSyncEntryPointCaller
 
-            # Initialize services that require a reference to EngineService, SpFuncService, UnrealService, EngineGlobalsService, and ClassDefaultObjectService.
+            # Initialize services that require a reference to EngineService, SpFuncService, UnrealService, and ClassDefaultObjectService.
 
             self.viewport_service = spear.GameViewportService(
                 entry_point_caller=entry_point_caller_type(service_name="viewport_service", engine_service=engine_service),
                 sp_func_service=sp_func_service,
                 unreal_service=self.unreal_service,
-                engine_globals_service=engine_globals_service,
                 cdo=self.class_default_object_service,
                 config=config)
 

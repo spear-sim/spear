@@ -853,109 +853,25 @@ SpPropertyDesc UnrealUtils::resolveProperty(const SpPropertyDesc& parent, const 
     return resolveProperty(parent.value_ptr_, ustruct, property_name, nullptr, parent);
 }
 
-bool UnrealUtils::supportsEditChangeNotify(const SpPropertyDesc& property_desc)
+SpPropertyValue UnrealUtils::getPropertyValueAsString(const SpPropertyDesc& property_desc)
 {
-    validatePropertyDesc(property_desc);
-    // We can send an edit-change notification directly only if the resolved path stays within one object,
-    // has at most one array entry (its index is conveyed via the FPropertyChangedEvent array index map),
-    // and has no map entries (a map key can't be conveyed).
+    SpPropertyValue property_value = getPropertyValueAsUnquotedString(property_desc);
 
-    SP_ASSERT(!property_desc.notify_objects_.empty());
-    SP_ASSERT(property_desc.property_);
+    // If our property is an entire fixed-size array, then getPropertyValueAsUnquotedString(...) already returns a
+    // well-formed JSON array, so we don't add any quotes or escape any characters.
 
-    const SpHandle& notify_object = property_desc.notify_objects_.back();
-    bool single_object            = Std::all(property_desc.notify_objects_ | std::views::transform([&notify_object](const auto& object) { return object == notify_object; }));
-    int num_array_indices         = Std::countNonzero(property_desc.notify_array_indices_ | std::views::transform([](auto array_index) { return array_index != -1; }));
-    int num_map_keys              = Std::countNonzero(property_desc.notify_map_keys_ | std::views::transform([](auto& map_key) { return map_key != ""; }));
-
-    return single_object && num_array_indices <= 1 && num_map_keys == 0;
-}
-
-void UnrealUtils::preEditChange(const SpPropertyDesc& property_desc)
-{
-    #if WITH_EDITOR // defined in an auto-generated header
-        SP_ASSERT(supportsEditChangeNotify(property_desc));
-
-        UObject* notify_object = toPtr<UObject>(property_desc.notify_objects_.back());
-        SP_ASSERT(notify_object);
-
-        FEditPropertyChain property_chain;
-        setEditPropertyChain(property_desc, property_chain);
-
-        notify_object->PreEditChange(property_chain);
-    #endif
-}
-
-void UnrealUtils::postEditChange(const SpPropertyDesc& property_desc)
-{
-    #if WITH_EDITOR // defined in an auto-generated header
-        SP_ASSERT(supportsEditChangeNotify(property_desc));
-
-        UObject* notify_object = toPtr<UObject>(property_desc.notify_objects_.back());
-        SP_ASSERT(notify_object);
-
-        FEditPropertyChain property_chain;
-        setEditPropertyChain(property_desc, property_chain);
-
-        TArray<TMap<FString, int32>> array_indices_per_object;
-        FPropertyChangedChainEvent property_changed_chain_event = getPropertyChangedChainEvent(property_desc, property_chain, array_indices_per_object);
-        notify_object->PostEditChangeChainProperty(property_changed_chain_event);
-    #endif
-}
-
-void UnrealUtils::setEditPropertyChain(const SpPropertyDesc& property_desc, FEditPropertyChain& property_chain)
-{
-    #if WITH_EDITOR // defined in an auto-generated header
-        // supportsEditChangeNotify guarantees every notify_objects_ entry is the same object, so the chain
-        // is simply every member property in order from root to leaf
-        for (auto member_property : property_desc.notify_member_properties_) {
-            property_chain.AddTail(member_property);
+    bool fixed_size_array = isFixedSizeArray(property_desc, true); // allow_element_to_recurse
+    if (!fixed_size_array) {
+        std::string quote_string = getQuoteStringForProperty(property_desc.property_);
+        if (!quote_string.empty()) {
+            property_value.value_ = quote_string + getJsonString(property_value.value_) + quote_string;
         }
+    }
 
-        SP_ASSERT(property_chain.GetHead());
-        SP_ASSERT(property_chain.GetTail());
-        property_chain.SetActiveMemberPropertyNode(property_chain.GetHead()->GetValue());
-        property_chain.SetActivePropertyNode(property_chain.GetTail()->GetValue());
-    #endif
+    return property_value;
 }
 
-FPropertyChangedChainEvent UnrealUtils::getPropertyChangedChainEvent(const SpPropertyDesc& property_desc, FEditPropertyChain& property_chain, TArray<TMap<FString, int32>>& array_indices_per_object)
-{
-    // property_chain must already be populated by setEditPropertyChain. property_chain and array_indices_per_object
-    // are caller-owned backing storage: the returned FPropertyChangedChainEvent references property_chain by non-owning
-    // reference, and its FPropertyChangedEvent base references array_indices_per_object through a non-owning TArrayView
-    // (see SetArrayIndexPerObject), so both must outlive the returned event.
-
-    FPropertyChangedEvent property_changed_event(property_desc.property_);
-
-    #if WITH_EDITOR // defined in an auto-generated header
-        // The active member property is the top-level member (Head of the edit property chain), which under the
-        // single-object invariant guaranteed by supportsEditChangeNotify is notify_member_properties_.front().
-        property_changed_event.SetActiveMemberProperty(property_desc.notify_member_properties_.front());
-
-        // Convey array indices for array entries, keyed by the array property name (matching the editor's
-        // convention in GenerateArrayIndexMapToObjectNode). The single-object invariant means every entry belongs
-        // to the notify object, so there is exactly one object node and no need to filter by object.
-        array_indices_per_object.AddDefaulted();
-        for (int i = 0; i < property_desc.notify_member_properties_.size(); i++) {
-            int array_index = property_desc.notify_array_indices_.at(i);
-            if (array_index != -1) {
-                FProperty* member_property = property_desc.notify_member_properties_.at(i);
-                SP_ASSERT(member_property);
-                array_indices_per_object.Last().Add(member_property->GetName(), array_index); // passed to UE, so use GetName() instead of Unreal::getUnrealName(...)
-            }
-        }
-
-        if (array_indices_per_object.Last().Num() > 0) {
-            property_changed_event.ObjectIteratorIndex = 0;
-            property_changed_event.SetArrayIndexPerObject(array_indices_per_object);
-        }
-    #endif
-
-    return FPropertyChangedChainEvent(property_chain, property_changed_event);
-}
-
-SpPropertyValue UnrealUtils::getPropertyValueAsString(const SpPropertyDesc& property_desc, bool allow_element_to_recurse)
+SpPropertyValue UnrealUtils::getPropertyValueAsUnquotedString(const SpPropertyDesc& property_desc, bool allow_element_to_recurse)
 {
     validatePropertyDesc(property_desc);
     SP_ASSERT(property_desc.property_);
@@ -993,7 +909,7 @@ SpPropertyValue UnrealUtils::getPropertyValueAsString(const SpPropertyDesc& prop
             SP_ASSERT(element_property_desc.type_id_ != "");
             element_property_desc.value_ptr_ = static_cast<uint8*>(property_desc.value_ptr_) + i * property_desc.property_->GetElementSize();
             SP_ASSERT(element_property_desc.value_ptr_);
-            std::string element_string = getPropertyValueAsString(element_property_desc, false).value_; // allow_element_to_recurse
+            std::string element_string = getPropertyValueAsUnquotedString(element_property_desc, false).value_; // allow_element_to_recurse
             element_strings.push_back(element_string);
         }
 
@@ -1099,7 +1015,7 @@ SpPropertyValue UnrealUtils::getPropertyValueAsString(const SpPropertyDesc& prop
             SP_ASSERT(inner_property_desc.type_id_ != "");
             inner_property_desc.value_ptr_ = array_helper.GetRawPtr(i);
             SP_ASSERT(inner_property_desc.value_ptr_);
-            std::string inner_string = getPropertyValueAsString(inner_property_desc).value_;
+            std::string inner_string = getPropertyValueAsUnquotedString(inner_property_desc).value_;
             inner_strings.push_back(inner_string);
         }
 
@@ -1121,7 +1037,7 @@ SpPropertyValue UnrealUtils::getPropertyValueAsString(const SpPropertyDesc& prop
             SP_ASSERT(inner_property_desc.type_id_ != "");
             inner_property_desc.value_ptr_ = set_helper.GetElementPtr(itr);
             SP_ASSERT(inner_property_desc.value_ptr_);
-            std::string inner_string = getPropertyValueAsString(inner_property_desc).value_;
+            std::string inner_string = getPropertyValueAsUnquotedString(inner_property_desc).value_;
             inner_strings.push_back(inner_string);
         }
 
@@ -1146,7 +1062,7 @@ SpPropertyValue UnrealUtils::getPropertyValueAsString(const SpPropertyDesc& prop
             SP_ASSERT(inner_key_property_desc.type_id_ != "");
             inner_key_property_desc.value_ptr_ = map_helper.GetKeyPtr(itr);
             SP_ASSERT(inner_key_property_desc.value_ptr_);
-            std::string inner_key_string = getPropertyValueAsString(inner_key_property_desc).value_;
+            std::string inner_key_string = getPropertyValueAsUnquotedString(inner_key_property_desc).value_;
             inner_key_strings.push_back(inner_key_string);
 
             SpPropertyDesc inner_value_property_desc;
@@ -1155,7 +1071,7 @@ SpPropertyValue UnrealUtils::getPropertyValueAsString(const SpPropertyDesc& prop
             SP_ASSERT(inner_value_property_desc.type_id_ != "");
             inner_value_property_desc.value_ptr_ = map_helper.GetValuePtr(itr);
             SP_ASSERT(inner_value_property_desc.value_ptr_);
-            std::string inner_value_string = getPropertyValueAsString(inner_value_property_desc).value_;
+            std::string inner_value_string = getPropertyValueAsUnquotedString(inner_value_property_desc).value_;
             inner_value_strings.push_back(inner_value_string);
         }
 
@@ -1163,7 +1079,7 @@ SpPropertyValue UnrealUtils::getPropertyValueAsString(const SpPropertyDesc& prop
         // or FName). So most TMaps can't have two keys that differ only by case. An exception to this rule is
         // when the key type is a UENUM, and the enum has two distinct values where the C++ names of those
         // values differ only by case. In this setting, the keys in the TMap are the underlying numerical enum
-        // values, so the two keys are distinct. But getPropertyValueAsString(...) converts each key to its
+        // values, so the two keys are distinct. But getPropertyValueAsUnquotedString(...) converts each key to its
         // enum name, and enum names are stored as FNames, so the two enum names have identical strings. The
         // formatted JSON string would then contain duplicate keys, which json.loads(...) would silently
         // collapse in Python, so we detect this case here.
@@ -1280,7 +1196,7 @@ void UnrealUtils::setPropertyValueFromJsonValue(const SpPropertyDesc& property_d
         }
     #endif
 
-    // We don't need a special case for FStructProperty in this code block, but we do in getPropertyValueAsString(...).
+    // We don't need a special case for FStructProperty in this code block, but we do in getPropertyValueAsUnquotedString(...).
     // See the discussion above for details.
 
     // See Engine/Source/Editor/Kismet/Internal/Reflection/FunctionUtilsPrivate.h for an exhaustive
@@ -1292,7 +1208,7 @@ void UnrealUtils::setPropertyValueFromJsonValue(const SpPropertyDesc& property_d
 
     if (fixed_size_array) {
 
-        // See the corresponding comment in getPropertyValueAsString(...).
+        // See the corresponding comment in getPropertyValueAsUnquotedString(...).
 
         bool success = false;
         TArray<TSharedPtr<FJsonValue>>* json_values;
@@ -1339,7 +1255,7 @@ void UnrealUtils::setPropertyValueFromJsonValue(const SpPropertyDesc& property_d
 
         if (fixed_size_array_element) {
 
-            // See the corresponding comment in getPropertyValueAsString(...). FJsonObjectConverter::JsonValueToUProperty(...)
+            // See the corresponding comment in getPropertyValueAsUnquotedString(...). FJsonObjectConverter::JsonValueToUProperty(...)
             // always writes to a fixed-size array when ArrayDim > 1, so we can't pass it a pointer to a single element.
             // Instead, we convert a single-element JSON array into the first element of a temporary fixed-size array, and
             // then copy the first element into our element. We pass a single-element JSON array, rather than a scalar JSON
@@ -1372,7 +1288,7 @@ void UnrealUtils::setPropertyValueFromJsonValue(const SpPropertyDesc& property_d
 
     } else if (property_desc.property_->IsA(FInt64Property::StaticClass())) {
 
-        // See the corresponding comment in getPropertyValueAsString(...). setPropertyValueFromString(...) deserializes
+        // See the corresponding comment in getPropertyValueAsUnquotedString(...). setPropertyValueFromString(...) deserializes
         // with StoreNumbersAsStrings, so json_value is a string-backed number and TryGetString(...) returns the exact
         // decimal digits, which we parse directly rather than casting through a double. Note that uint64 must use the
         // unsigned parse and the unsigned SetIntPropertyValue(...) overload to represent values above INT64_MAX correctly.
@@ -1574,6 +1490,108 @@ void UnrealUtils::setPropertyValueFromJsonValue(const SpPropertyDesc& property_d
             postEditChange(property_desc);
         }
     #endif
+}
+
+bool UnrealUtils::supportsEditChangeNotify(const SpPropertyDesc& property_desc)
+{
+    validatePropertyDesc(property_desc);
+    // We can send an edit-change notification directly only if the resolved path stays within one object,
+    // has at most one array entry (its index is conveyed via the FPropertyChangedEvent array index map),
+    // and has no map entries (a map key can't be conveyed).
+
+    SP_ASSERT(!property_desc.notify_objects_.empty());
+    SP_ASSERT(property_desc.property_);
+
+    const SpHandle& notify_object = property_desc.notify_objects_.back();
+    bool single_object            = Std::all(property_desc.notify_objects_ | std::views::transform([&notify_object](const auto& object) { return object == notify_object; }));
+    int num_array_indices         = Std::countNonzero(property_desc.notify_array_indices_ | std::views::transform([](auto array_index) { return array_index != -1; }));
+    int num_map_keys              = Std::countNonzero(property_desc.notify_map_keys_ | std::views::transform([](auto& map_key) { return map_key != ""; }));
+
+    return single_object && num_array_indices <= 1 && num_map_keys == 0;
+}
+
+void UnrealUtils::preEditChange(const SpPropertyDesc& property_desc)
+{
+    #if WITH_EDITOR // defined in an auto-generated header
+        SP_ASSERT(supportsEditChangeNotify(property_desc));
+
+        UObject* notify_object = toPtr<UObject>(property_desc.notify_objects_.back());
+        SP_ASSERT(notify_object);
+
+        FEditPropertyChain property_chain;
+        setEditPropertyChain(property_desc, property_chain);
+
+        notify_object->PreEditChange(property_chain);
+    #endif
+}
+
+void UnrealUtils::postEditChange(const SpPropertyDesc& property_desc)
+{
+    #if WITH_EDITOR // defined in an auto-generated header
+        SP_ASSERT(supportsEditChangeNotify(property_desc));
+
+        UObject* notify_object = toPtr<UObject>(property_desc.notify_objects_.back());
+        SP_ASSERT(notify_object);
+
+        FEditPropertyChain property_chain;
+        setEditPropertyChain(property_desc, property_chain);
+
+        TArray<TMap<FString, int32>> array_indices_per_object;
+        FPropertyChangedChainEvent property_changed_chain_event = getPropertyChangedChainEvent(property_desc, property_chain, array_indices_per_object);
+        notify_object->PostEditChangeChainProperty(property_changed_chain_event);
+    #endif
+}
+
+void UnrealUtils::setEditPropertyChain(const SpPropertyDesc& property_desc, FEditPropertyChain& property_chain)
+{
+    #if WITH_EDITOR // defined in an auto-generated header
+        // supportsEditChangeNotify guarantees every notify_objects_ entry is the same object, so the chain
+        // is simply every member property in order from root to leaf
+        for (auto member_property : property_desc.notify_member_properties_) {
+            property_chain.AddTail(member_property);
+        }
+
+        SP_ASSERT(property_chain.GetHead());
+        SP_ASSERT(property_chain.GetTail());
+        property_chain.SetActiveMemberPropertyNode(property_chain.GetHead()->GetValue());
+        property_chain.SetActivePropertyNode(property_chain.GetTail()->GetValue());
+    #endif
+}
+
+FPropertyChangedChainEvent UnrealUtils::getPropertyChangedChainEvent(const SpPropertyDesc& property_desc, FEditPropertyChain& property_chain, TArray<TMap<FString, int32>>& array_indices_per_object)
+{
+    // property_chain must already be populated by setEditPropertyChain. property_chain and array_indices_per_object
+    // are caller-owned backing storage: the returned FPropertyChangedChainEvent references property_chain by non-owning
+    // reference, and its FPropertyChangedEvent base references array_indices_per_object through a non-owning TArrayView
+    // (see SetArrayIndexPerObject), so both must outlive the returned event.
+
+    FPropertyChangedEvent property_changed_event(property_desc.property_);
+
+    #if WITH_EDITOR // defined in an auto-generated header
+        // The active member property is the top-level member (Head of the edit property chain), which under the
+        // single-object invariant guaranteed by supportsEditChangeNotify is notify_member_properties_.front().
+        property_changed_event.SetActiveMemberProperty(property_desc.notify_member_properties_.front());
+
+        // Convey array indices for array entries, keyed by the array property name (matching the editor's
+        // convention in GenerateArrayIndexMapToObjectNode). The single-object invariant means every entry belongs
+        // to the notify object, so there is exactly one object node and no need to filter by object.
+        array_indices_per_object.AddDefaulted();
+        for (int i = 0; i < property_desc.notify_member_properties_.size(); i++) {
+            int array_index = property_desc.notify_array_indices_.at(i);
+            if (array_index != -1) {
+                FProperty* member_property = property_desc.notify_member_properties_.at(i);
+                SP_ASSERT(member_property);
+                array_indices_per_object.Last().Add(member_property->GetName(), array_index); // passed to UE, so use GetName() instead of Unreal::getUnrealName(...)
+            }
+        }
+
+        if (array_indices_per_object.Last().Num() > 0) {
+            property_changed_event.ObjectIteratorIndex = 0;
+            property_changed_event.SetArrayIndexPerObject(array_indices_per_object);
+        }
+    #endif
+
+    return FPropertyChangedChainEvent(property_chain, property_changed_event);
 }
 
 //
@@ -2144,7 +2162,7 @@ std::string UnrealUtils::getQuoteStringForProperty(const FProperty* property)
     //
     // On the other hand, if our property is a {enum, string, name, text, object, interface, soft reference,
     // field path}, then we expect an input string to contain a string with no quotes because this is the
-    // formatting convention of getPropertyValueAsString(...), and in this case we need to add quotes to
+    // formatting convention of getPropertyValueAsUnquotedString(...), and in this case we need to add quotes to
     // construct a well-formed JSON string.
     //
     // If our property is an enum byte, treat it like a string. If it is a non-enum byte, treat it like

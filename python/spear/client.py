@@ -40,7 +40,7 @@ class Client():
                 spear.log("Attempting to connect to server...")
                 if spear.__can_import_spear_ext__:
                     self.client = spear_ext.Client(self._config.SPEAR.CLIENT.RPC_SERVER_ADDRESS, self._config.SP_SERVICES.RPC_SERVICE.RPC_SERVER_PORT, self._config.SPEAR.CLIENT.SUPPRESS_DEFAULT_LOGGING)
-                    self.client.set_timeout(int(self._config.SPEAR.CLIENT.INTERNAL_TIMEOUT_SECONDS)*1000)
+                    self.client.set_timeout(int(self._config.SPEAR.CLIENT.INTERNAL_TIMEOUT_SECONDS*1000))
                 elif spear.__can_import_unreal__:
                     self.client = spear.editor.Client(
                         address=self._config.SPEAR.CLIENT.RPC_SERVER_ADDRESS,
@@ -76,7 +76,7 @@ class Client():
                     # throwing when calling a server function.
                     spear.log("Attempting to connect to server...")
                     self.client = spear_ext.Client(self._config.SPEAR.CLIENT.RPC_SERVER_ADDRESS, self._config.SP_SERVICES.RPC_SERVICE.RPC_SERVER_PORT, self._config.SPEAR.CLIENT.SUPPRESS_DEFAULT_LOGGING)
-                    self.client.set_timeout(int(self._config.SPEAR.CLIENT.INTERNAL_TIMEOUT_SECONDS)*1000)
+                    self.client.set_timeout(int(self._config.SPEAR.CLIENT.INTERNAL_TIMEOUT_SECONDS*1000))
                     connected = self.client.ping() == "ping"
                     break
 

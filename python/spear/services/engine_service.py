@@ -296,7 +296,7 @@ class EngineService():
             self._editor_transaction_state = "error"
             assert False
 
-        unreal.SpEngineService.execute_editor_post_transaction()
+        unreal.SpEngineServiceUtils.execute_editor_post_transaction()
 
         assert self._editor_transaction_state == "executing_editor_post_transaction"
         self._editor_transaction_state = "idle"

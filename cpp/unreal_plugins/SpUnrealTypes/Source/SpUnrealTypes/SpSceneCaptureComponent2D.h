@@ -21,6 +21,7 @@
 #include <Containers/Map.h>
 #include <Containers/UnrealString.h>
 #include <Delegates/IDelegateInstance.h>  // FDelegateHandle
+#include <Engine/EngineBaseTypes.h>       // ELevelTick
 #include <Engine/EngineTypes.h>           // EEndPlayReason
 #include <Engine/TextureRenderTarget2D.h> // ETextureRenderTargetFormat
 #include <HAL/Platform.h>                 // int32, uint32
@@ -50,6 +51,7 @@ class FRDGBuilder;
 class FRHICommandListImmediate;
 class FRHITexture;
 class UMaterialInterface;
+class UWorld;
 
 //
 // USpSceneCaptureComponent2D is the component that SPEAR uses to render images and return them to Python. The purpose
@@ -464,6 +466,7 @@ private:
     };
 
     // callbacks
+    void worldTickEndHandler(UWorld* world, ELevelTick level_tick, float delta_seconds);
     void beginFrameHandler();
     void endFrameHandler();
 
@@ -539,7 +542,10 @@ private:
     bool request_override_is_offline_render_ = false;
     bool request_is_offline_render_ = false;
 
-    // Additional state for measuring "standalone" and "standalone + extra work" frame rates.
+    // State for capturing explicitly when world rendering is disabled
+    FDelegateHandle world_tick_end_handle_;
+
+    // Additional state for measuring "standalone" and "standalone + extra work" frame rates
     FDelegateHandle begin_frame_handle_;
     FDelegateHandle end_frame_handle_;
     SpFuncDataBundle scratchpad_data_bundle_;

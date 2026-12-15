@@ -151,7 +151,7 @@ void SpServices::terminate()
     // After RpcService has been terminated, there are no more RPC handlers that could access EngineService or our other
     // services, so it is safe to terminate them. We terminate EngineService immediately after RpcService. Services are
     // given a pointer to EngineService when they are constructed, but they are not allowed to cache it, because
-    // services in other modules (e.g., SpServicesEditor) might outlive EngineService.
+    // services in other modules might outlive EngineService.
 
     SP_ASSERT(engine_service_);
     engine_service_->shutdown();

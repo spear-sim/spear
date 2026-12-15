@@ -138,7 +138,8 @@ public:
     static UFunction* findFunctionByFlagsAll(const UClass* uclass, EFunctionFlags function_flags, EFieldIterationFlags field_iteration_flags = EFieldIterationFlags::Default);
 
     //
-    // Call function
+    // Call function. Each returned SpPropertyValue is formatted as a well-formed JSON string (see
+    // getPropertyValueAsString(...)).
     //
 
     static std::map<std::string, SpPropertyValue> callFunction(
@@ -193,11 +194,25 @@ public:
     static SpPropertyDesc resolveProperty(const SpPropertyDesc& parent, FProperty* property);
     static SpPropertyDesc resolveProperty(const SpPropertyDesc& parent, const std::string& property_name);
 
-    // If property_desc refers to an entire fixed-size array (e.g., float Foo[4]), then getPropertyValueAsString(...)
+    //
+    // getPropertyValueAsString(...) always returns a well-formed JSON string, so a caller can decode the returned
+    // value as JSON without knowing the property's type.
+    //
+    // getPropertyValueAsUnquotedString(...) is identical, except that if the property is an {enum, string, name,
+    // text, object, interface, soft reference, field path}, then the top-level value is returned without quotes or
+    // escaping, to match the input convention of setPropertyValueFromString(...). Nested values (e.g., the elements
+    // of an array) are always quoted. A caller that needs to decode the returned value as JSON should not use this
+    // function, because it can't reliably distinguish an unquoted string from other JSON values (e.g., an FString
+    // whose value is "42" would decode as an int).
+    //
+    // If property_desc refers to an entire fixed-size array (e.g., float Foo[4]), then getPropertyValueAsUnquotedString(...)
     // and setPropertyValueFromJsonValue(...) recurse into each element. Recursive calls pass
     // allow_element_to_recurse=false to indicate that property_desc refers to a single element.
+    //
 
-    static SpPropertyValue getPropertyValueAsString(const SpPropertyDesc& property_desc, bool allow_element_to_recurse = true);
+    static SpPropertyValue getPropertyValueAsString(const SpPropertyDesc& property_desc);
+    static SpPropertyValue getPropertyValueAsUnquotedString(const SpPropertyDesc& property_desc, bool allow_element_to_recurse = true);
+
     static void setPropertyValueFromString(const SpPropertyDesc& property_desc, const std::string& string, bool notify_editor = false);
     static void setPropertyValueFromJsonValue(const SpPropertyDesc& property_desc, TSharedPtr<FJsonValue> json_value, bool notify_editor = false, bool allow_element_to_recurse = true);
 

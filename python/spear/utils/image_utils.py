@@ -3,7 +3,6 @@
 # Copyright (c) 2022 Intel. Licensed under the MIT License <http://opensource.org/licenses/MIT>.
 #
 
-import cv2
 import numpy as np
 import spear
 
@@ -74,6 +73,8 @@ def normalize_depth(depth, max_depth_range):
 # Save an image to disk. We require the image to have 1 or 3 channels, so callers explicitly drop any alpha channel
 # before saving, rather than accidentally saving an alpha channel that might make the image look transparent.
 def save_image(image, image_file):
+    import cv2 # imported lazily because importing cv2 is slow and our usage is confined to a few functions
+
     assert image.ndim == 2 or (image.ndim == 3 and image.shape[2] == 3)
     spear.log("Saving image: ", image_file)
     success = cv2.imwrite(image_file, image)

@@ -45,7 +45,7 @@ The `Actor`, `NonProxyComponent`, and `NonProxyMaterial` fields in each `segment
 
 **Do not** create a new `spear.Instance()`, call `instance.get_game()`, or `instance.get_editor()`. All `import` and `from ... import ...` statements are banned.
 
-Both `execute_code` and `execute_editor_code` reject the following names and attribute names, as defined by `_BANNED_NAMES` in [`tools/run_mcp_server.py`](../tools/run_mcp_server.py):
+Both `execute_code` and `execute_editor_code` reject the following names and attribute names, as defined by `_banned_names` in [`tools/run_mcp_server.py`](../tools/run_mcp_server.py):
 
 ```text
 __bases__, __builtins__, __class__, __code__, __dict__, __func__, __getattr__,
@@ -63,7 +63,7 @@ Agent-defined variables persist across calls. If the world changes (e.g., user o
 
 ## Saved images
 
-Each tool call saves visualization images to `tools/tmp/spear-mcp/before_execute/` and `tools/tmp/spear-mcp/after_execute/`. View them with the Read tool.
+Each tool call saves visualization images to `tools/tmp/spear_mcp/before_execute/` and `tools/tmp/spear_mcp/after_execute/`. View them with the Read tool.
 
 | File | Description |
 |---|---|
@@ -109,7 +109,7 @@ Scene metadata from Unreal is unreliable for spatial/visual tasks. Treat the ren
 
 ## Logging
 
-- Log file: `tools/tmp/spear-mcp/mcp_server.log` (previous session rotated to `mcp_server.prev.log`).
+- Log file: `tools/tmp/spear_mcp/mcp_server.log` (previous session rotated to `mcp_server.prev.log`).
 - If something goes wrong and the tool returns an unhelpful error, check the log file for the full traceback.
 
 # SPEAR API Patterns

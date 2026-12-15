@@ -24,16 +24,6 @@
             [
                 "SpCore"
             ]
-        },
-        {
-            "Name": "SpServicesEditor",
-            "Type": "Editor",
-            "LoadingPhase": "Default",
-            "AdditionalDependencies":
-            [
-                "SpCore",
-                "SpServices"
-            ]
         }
     ],
     "Plugins":

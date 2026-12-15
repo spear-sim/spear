@@ -4,6 +4,7 @@
 #
 
 import argparse
+import getpass
 import os
 import P4
 import pathlib
@@ -17,7 +18,6 @@ parser.add_argument("--source-path", required=True)
 parser.add_argument("--destination-path", required=True)
 parser.add_argument("--p4-port")
 parser.add_argument("--p4-user")
-parser.add_argument("--p4-password")
 parser.add_argument("--p4-revision")
 args = parser.parse_args()
 
@@ -30,8 +30,12 @@ if __name__ == '__main__':
         p4.port = args.p4_port
     if args.p4_user is not None:
         p4.user = args.p4_user
-    if args.p4_password is not None:
-        p4.password = args.p4_password
+
+    # We prompt for the password rather than accepting it as an arg, so it doesn't appear in the shell history. If
+    # --p4-user isn't specified, or if P4PASSWD is set, then p4 uses its own defaults (e.g., P4PASSWD, P4CONFIG, or a
+    # login ticket).
+    if args.p4_user is not None and "P4PASSWD" not in os.environ:
+        p4.password = getpass.getpass(f"Perforce password for {args.p4_user}: ")
 
     revision_str = ""
     if args.p4_revision is not None:

@@ -11,6 +11,7 @@
 #include <HAL/IConsoleManager.h>  // EConsoleVariableFlags
 #include <HAL/Platform.h>         // uint64
 #include <Misc/EnumClassFlags.h>  // ENUM_CLASS_FLAGS
+#include <Misc/Guid.h>            // FGuid
 #include <UObject/Class.h>        // EIncludeSuperFlag, EStructFlags
 #include <UObject/ObjectMacros.h> // ELoadFlags, EObjectFlags, EPropertyFlags, GENERATED_BODY, UENUM, UPROPERTY, USTRUCT
 #include <UObject/Script.h>       // EFunctionFlags
@@ -23,6 +24,7 @@
 class APawn;
 class UChildActorComponent;
 class ULevel;
+class UPackage;
 
 //
 // Each UENUM below is intended to mirror a particular Unreal enum type that isn't itself a UENUM. Mirroring
@@ -395,6 +397,11 @@ enum class ESpSpawnActorNameMode
 
 //
 // This struct is intended to be identical to Unreal's FActorSpawnParameters struct, see Engine/Source/Runtime/Engine/Classes/Engine/World.h
+// Some FActorSpawnParameters members are only defined if WITH_EDITOR, and others are only defined if !WITH_EDITOR.
+// But UPROPERTYs can't be conditionally compiled, so we always define all of them, and ignore the ones that aren't
+// defined in the current build configuration. We don't mirror bRemoteOwned because it is private, ObjectFlags
+// because UnrealService::spawnActor(...) receives it as a separate argument, or CustomPreSpawnInitalization because
+// it is a function object.
 //
 
 USTRUCT() // not intended to be Blueprint-accessible
@@ -418,6 +425,12 @@ struct FSpActorSpawnParameters
     ULevel* OverrideLevel = nullptr;
 
     UPROPERTY()
+    UPackage* OverridePackage = nullptr; // WITH_EDITOR only
+
+    UPROPERTY()
+    FGuid OverrideActorGuid; // WITH_EDITOR only
+
+    UPROPERTY()
     UChildActorComponent* OverrideParentComponent = nullptr;
 
     UPROPERTY()
@@ -434,6 +447,18 @@ struct FSpActorSpawnParameters
 
     UPROPERTY()
     bool bAllowDuringConstructionScript = false;
+
+    UPROPERTY()
+    bool bForceGloballyUniqueName = false; // !WITH_EDITOR only
+
+    UPROPERTY()
+    bool bTemporaryEditorActor = false; // WITH_EDITOR only
+
+    UPROPERTY()
+    bool bHideFromSceneOutliner = false; // WITH_EDITOR only
+
+    UPROPERTY()
+    bool bCreateActorPackage = true; // WITH_EDITOR only
 
     UPROPERTY()
     ESpSpawnActorNameMode NameMode = ESpSpawnActorNameMode::Required_Fatal;

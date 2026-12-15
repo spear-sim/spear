@@ -532,7 +532,7 @@ class UnrealService(spear.Service):
         uobject = spear.to_handle(obj=uobject)
         check_property_flags = check_property_flags if check_property_flags is not None else ["CPF_None"]
         skip_property_flags = skip_property_flags if skip_property_flags is not None else ["CPF_Deprecated", "CPF_Transient"]
-        convert_func = lambda result: spear.to_case_insensitive(obj=spear.to_dict(json_string=result, default_value={}))
+        convert_func = lambda result: spear.to_case_insensitive(obj=spear.to_dict(json_string=result))
         return self.entry_point_caller.call_on_game_thread("get_properties_for_object_as_string", convert_func, uobject, check_property_flags, skip_property_flags, force_no_skip)
 
     def get_properties_for_struct(self, value_ptr, ustruct, check_property_flags=None, skip_property_flags=None, force_no_skip=False):
@@ -542,7 +542,7 @@ class UnrealService(spear.Service):
         ustruct = self.to_ustruct(ustruct=ustruct)
         check_property_flags = check_property_flags if check_property_flags is not None else ["CPF_None"]
         skip_property_flags = skip_property_flags if skip_property_flags is not None else ["CPF_Deprecated", "CPF_Transient"]
-        convert_func = lambda result: spear.to_case_insensitive(obj=spear.to_dict(json_string=result, default_value={}))
+        convert_func = lambda result: spear.to_case_insensitive(obj=spear.to_dict(json_string=result))
         return self.entry_point_caller.call_on_game_thread("get_properties_for_struct_as_string", convert_func, value_ptr, ustruct, check_property_flags, skip_property_flags, force_no_skip)
 
     def get_properties_for_class(self, value_ptr, uclass, check_property_flags=None, skip_property_flags=None, force_no_skip=False):
@@ -552,7 +552,7 @@ class UnrealService(spear.Service):
         uclass = self.to_uclass(uclass=uclass)
         check_property_flags = check_property_flags if check_property_flags is not None else ["CPF_None"]
         skip_property_flags = skip_property_flags if skip_property_flags is not None else ["CPF_Deprecated", "CPF_Transient"]
-        convert_func = lambda result: spear.to_case_insensitive(obj=spear.to_dict(json_string=result, default_value={}))
+        convert_func = lambda result: spear.to_case_insensitive(obj=spear.to_dict(json_string=result))
         return self.entry_point_caller.call_on_game_thread("get_properties_for_struct_as_string", convert_func, value_ptr, uclass, check_property_flags, skip_property_flags, force_no_skip) # UClass inherits from UStruct, so we use the _for_struct entry point
 
     def set_properties_for_object(self, uobject, properties, notify_editor=False, check_property_flags=None, skip_property_flags=None, force_no_skip=False):

@@ -26,6 +26,10 @@ class AsyncLoadingService(spear.Service):
         self._landscape_subsystem = None
         self._world_partition_subsystem = None
 
+        # Some functions depend on objects that are obtained in initialize(), so these functions assert that
+        # initialize() has been called.
+        self._initialized = False
+
     def initialize(self):
         asset_registry_uclass = self.unreal_service.get_static_class(uclass="IAssetRegistry")
         asset_registry_handle = self.cdo.UAssetRegistryHelpers.GetAssetRegistry(as_handle=True)
@@ -33,6 +37,8 @@ class AsyncLoadingService(spear.Service):
 
         self._landscape_subsystem = self.unreal_service.get_subsystem(subsystem_provider_class_name="UWorld", subsystem_uclass="ULandscapeSubsystem")
         self._world_partition_subsystem = self.unreal_service.get_subsystem(subsystem_provider_class_name="UWorld", subsystem_uclass="UWorldPartitionSubsystem")
+
+        self._initialized = True
 
     #
     # Catch-all functions
@@ -95,9 +101,11 @@ class AsyncLoadingService(spear.Service):
             return engine_idle
 
     def wait_for_engine_idle(self, max_time_seconds=1000.0, log_interval_seconds=1.0):
+        assert self._initialized
         self._wait_for(func=self.is_engine_idle, max_time_seconds=max_time_seconds, log_interval_seconds=log_interval_seconds)
 
     def wait_for_engine_idle_in_editor_script(self, max_time_seconds=1000.0, log_interval_seconds=1.0):
+        assert self._initialized
         yield from self._wait_for_in_editor_script(func=self.is_engine_idle, max_time_seconds=max_time_seconds, log_interval_seconds=log_interval_seconds)
 
     #
@@ -116,6 +124,7 @@ class AsyncLoadingService(spear.Service):
             return asset_compiling_manager_idle
 
     def is_asset_registry_idle(self, verbose=False, return_detailed_info=False):
+        assert self._initialized
         asset_registry_idle = not self._asset_registry.IsLoadingAssets()
         if verbose:
             spear.log(f"asset_registry_idle = {asset_registry_idle}")
@@ -212,6 +221,7 @@ class AsyncLoadingService(spear.Service):
             return streaming_manager_idle
 
     def is_world_partition_streaming_idle(self, verbose=False, return_detailed_info=False):
+        assert self._initialized
         world_partition_streaming_idle = self._world_partition_subsystem.IsAllStreamingCompleted()
         if verbose:
             spear.log(f"world_partition_streaming_idle = {world_partition_streaming_idle}")
@@ -222,57 +232,75 @@ class AsyncLoadingService(spear.Service):
             return world_partition_streaming_idle
 
     def wait_for_asset_compiling_manager_idle(self, max_time_seconds=1000.0, log_interval_seconds=1.0):
+        assert self._initialized
         self._wait_for(func=self.is_asset_compiling_manager_idle, max_time_seconds=max_time_seconds, log_interval_seconds=log_interval_seconds)
 
     def wait_for_asset_compiling_manager_idle_in_editor_script(self, max_time_seconds=1000.0, log_interval_seconds=1.0):
+        assert self._initialized
         yield from self._wait_for_in_editor_script(func=self.is_asset_compiling_manager_idle, max_time_seconds=max_time_seconds, log_interval_seconds=log_interval_seconds)
 
     def wait_for_asset_registry_idle(self, max_time_seconds=1000.0, log_interval_seconds=1.0):
+        assert self._initialized
         self._wait_for(func=self.is_asset_registry_idle, max_time_seconds=max_time_seconds, log_interval_seconds=log_interval_seconds)
 
     def wait_for_asset_registry_idle_in_editor_script(self, max_time_seconds=1000.0, log_interval_seconds=1.0):
+        assert self._initialized
         yield from self._wait_for_in_editor_script(func=self.is_asset_registry_idle, max_time_seconds=max_time_seconds, log_interval_seconds=log_interval_seconds)
 
     def wait_for_async_loading_idle(self, max_time_seconds=1000.0, log_interval_seconds=1.0):
+        assert self._initialized
         self._wait_for(func=self.is_async_loading_idle, max_time_seconds=max_time_seconds, log_interval_seconds=log_interval_seconds)
 
     def wait_for_async_loading_idle_in_editor_script(self, max_time_seconds=1000.0, log_interval_seconds=1.0):
+        assert self._initialized
         yield from self._wait_for_in_editor_script(func=self.is_async_loading_idle, max_time_seconds=max_time_seconds, log_interval_seconds=log_interval_seconds)
 
     def wait_for_distance_field_async_queue_idle(self, max_time_seconds=1000.0, log_interval_seconds=1.0):
+        assert self._initialized
         self._wait_for(func=self.is_distance_field_async_queue_idle, max_time_seconds=max_time_seconds, log_interval_seconds=log_interval_seconds)
 
     def wait_for_distance_field_async_queue_idle_in_editor_script(self, max_time_seconds=1000.0, log_interval_seconds=1.0):
+        assert self._initialized
         yield from self._wait_for_in_editor_script(func=self.is_distance_field_async_queue_idle, max_time_seconds=max_time_seconds, log_interval_seconds=log_interval_seconds)
 
     def wait_for_pipeline_state_cache_idle(self, max_time_seconds=1000.0, log_interval_seconds=1.0):
+        assert self._initialized
         self._wait_for(func=self.is_pipeline_state_cache_idle, max_time_seconds=max_time_seconds, log_interval_seconds=log_interval_seconds)
 
     def wait_for_pipeline_state_cache_idle_in_editor_script(self, max_time_seconds=1000.0, log_interval_seconds=1.0):
+        assert self._initialized
         yield from self._wait_for_in_editor_script(func=self.is_pipeline_state_cache_idle, max_time_seconds=max_time_seconds, log_interval_seconds=log_interval_seconds)
 
     def wait_for_shader_compiling_manager_idle(self, max_time_seconds=1000.0, log_interval_seconds=1.0):
+        assert self._initialized
         self._wait_for(func=self.is_shader_compiling_manager_idle, max_time_seconds=max_time_seconds, log_interval_seconds=log_interval_seconds)
 
     def wait_for_shader_compiling_manager_idle_in_editor_script(self, max_time_seconds=1000.0, log_interval_seconds=1.0):
+        assert self._initialized
         yield from self._wait_for_in_editor_script(func=self.is_shader_compiling_manager_idle, max_time_seconds=max_time_seconds, log_interval_seconds=log_interval_seconds)
 
     def wait_for_streaming_levels_idle(self, max_time_seconds=1000.0, log_interval_seconds=1.0):
+        assert self._initialized
         self._wait_for(func=self.are_streaming_levels_idle, max_time_seconds=max_time_seconds, log_interval_seconds=log_interval_seconds)
 
     def wait_for_streaming_levels_idle_in_editor_script(self, max_time_seconds=1000.0, log_interval_seconds=1.0):
+        assert self._initialized
         yield from self._wait_for_in_editor_script(func=self.are_streaming_levels_idle, max_time_seconds=max_time_seconds, log_interval_seconds=log_interval_seconds)
 
     def wait_for_streaming_manager_idle(self, max_time_seconds=1000.0, log_interval_seconds=1.0):
+        assert self._initialized
         self._wait_for(func=self.is_streaming_manager_idle, max_time_seconds=max_time_seconds, log_interval_seconds=log_interval_seconds)
 
     def wait_for_streaming_manager_idle_in_editor_script(self, max_time_seconds=1000.0, log_interval_seconds=1.0):
+        assert self._initialized
         yield from self._wait_for_in_editor_script(func=self.is_streaming_manager_idle, max_time_seconds=max_time_seconds, log_interval_seconds=log_interval_seconds)
 
     def wait_for_world_partition_streaming_idle(self, max_time_seconds=1000.0, log_interval_seconds=1.0):
+        assert self._initialized
         self._wait_for(func=self.is_world_partition_streaming_idle, max_time_seconds=max_time_seconds, log_interval_seconds=log_interval_seconds)
 
     def wait_for_world_partition_streaming_idle_in_editor_script(self, max_time_seconds=1000.0, log_interval_seconds=1.0):
+        assert self._initialized
         yield from self._wait_for_in_editor_script(func=self.is_world_partition_streaming_idle, max_time_seconds=max_time_seconds, log_interval_seconds=log_interval_seconds)
 
     #

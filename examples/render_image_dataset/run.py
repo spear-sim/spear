@@ -22,8 +22,9 @@ import time
 # appropriate CPU buffer by the time we call read_pixels(). Third, we use our general-purpose send_async API to enqueue
 # work on the game thread without waiting for it to execute, which is possible because our Python code doesn't need to
 # wait for the return value of K2_SetActorLocationAndRotation(...) before advancing in the code below. Fourth, we
-# overlap saving each image to disk with executing each Unreal frame. In this example, both optimized and non-optimized
-# modes use interprocess shared memory to avoid unnecessary data copying between the Unreal application and Python.
+# overlap saving each image to disk with executing each Unreal frame. Fifth, we disable rendering in the game viewport,
+# since all of our images are rendered by our camera sensor. In this example, both optimized and non-optimized modes
+# use interprocess shared memory to avoid unnecessary data copying between the Unreal application and Python.
 #
 
 #
@@ -71,9 +72,14 @@ scene_desc = \
 # In non-optimized mode, each image comes from a separate component on BP_CameraSensor (component_name). In optimized
 # mode, each UST image comes from one of the UserSceneTextures (read_pixels_array_name) on a component on
 # BP_CameraSensor_UST (ust_source_component_name), and each non-UST image (ust_source_component_name is None) comes from
-# the primary pixel data of the component with the same name on BP_CameraSensor_UST (component_name). If save_raw_data
-# is True, we save the raw floating-point data as a float16 .npy file in addition to the visualized .png file. We only
-# keep the meaningful channels of each array (channels), so the raw data has the same shape in both modes.
+# the primary pixel data of the component with the same name on BP_CameraSensor_UST (component_name). We don't extract
+# any USTs from final_tone_curve_hdr, because it uses temporal anti-aliasing, which applies a different sub-pixel jitter
+# to the scene's projection matrix every frame, and therefore to every UST. Instead, we extract all USTs from
+# diffuse_and_specular, which has temporal anti-aliasing disabled, and which we need to render anyway for
+# PostProcessInput2. We only read primary pixel data from components that are the source of at least one non-UST
+# image. If save_raw_data is True, we save the raw floating-point data as a float16 .npy file in addition to the
+# visualized .png file. We only keep the meaningful channels of each array (channels), so the raw data has the same
+# shape in both modes.
 #
 
 image_descs = \
@@ -90,7 +96,7 @@ image_descs = \
     {
         "name": "camera_normal",
         "component_name": "DefaultSceneRoot.world_normal",
-        "ust_source_component_name": "DefaultSceneRoot.final_tone_curve_hdr",
+        "ust_source_component_name": "DefaultSceneRoot.diffuse_and_specular",
         "read_pixels_array_name": "WorldNormal",
         "save_raw_data": True,
         "channels": [0,1,2], # RGB (drop A)
@@ -99,7 +105,7 @@ image_descs = \
     {
         "name": "diffuse_color",
         "component_name": "DefaultSceneRoot.diffuse_color",
-        "ust_source_component_name": "DefaultSceneRoot.final_tone_curve_hdr",
+        "ust_source_component_name": "DefaultSceneRoot.diffuse_and_specular",
         "read_pixels_array_name": "DiffuseColor",
         "save_raw_data": True,
         "channels": [0,1,2], # RGB (drop A)
@@ -108,7 +114,7 @@ image_descs = \
     {
         "name": "post_process_input_2",
         "component_name": "DefaultSceneRoot.diffuse_and_specular_post_process_input_2",
-        "ust_source_component_name": "DefaultSceneRoot.final_tone_curve_hdr",
+        "ust_source_component_name": "DefaultSceneRoot.diffuse_and_specular",
         "read_pixels_array_name": "PostProcessInput2",
         "save_raw_data": True,
         "channels": [0,1,2], # RGB (drop A)
@@ -117,7 +123,7 @@ image_descs = \
     {
         "name": "sp_depth_meters",
         "component_name": "DefaultSceneRoot.sp_depth_meters",
-        "ust_source_component_name": "DefaultSceneRoot.final_tone_curve_hdr",
+        "ust_source_component_name": "DefaultSceneRoot.diffuse_and_specular",
         "read_pixels_array_name": "SpDepthMeters",
         "save_raw_data": True,
         "channels": [0], # R (drop GBA if present)
@@ -199,6 +205,9 @@ if __name__ == "__main__":
 
         else:
 
+            # disable viewport rendering
+            game.viewport_service.set_viewport_rendering_enabled(enabled=False)
+
             # spawn camera sensor
             bp_camera_sensor_uclass = game.unreal_service.load_class(uclass="AActor", name="/SpContent/Blueprints/BP_CameraSensor_UST.BP_CameraSensor_UST_C")
             bp_camera_sensor = game.unreal_service.spawn_actor(uclass=bp_camera_sensor_uclass)
@@ -212,6 +221,7 @@ if __name__ == "__main__":
                     components[source_component_name] = game.unreal_service.get_component_by_name(uclass="USpSceneCaptureComponent2D", actor=bp_camera_sensor, component_name=source_component_name)
             for component_name, component in components.items():
                 component.UserSceneTextureNames = [ image_desc["read_pixels_array_name"] for image_desc in image_descs if component_name == image_desc["ust_source_component_name"] ]
+                component.bReadPrimaryPixelData = any([ component_name == image_desc["component_name"] for image_desc in image_descs if image_desc["ust_source_component_name"] is None ])
                 component.BufferingMode = "TripleBuffered"
                 component.Width = width
                 component.Height = height
@@ -380,6 +390,10 @@ if __name__ == "__main__":
 
         # restore rendering quality
         game.rendering_quality_service.restore_rendering_quality()
+
+        # restore viewport rendering
+        if args.optimized:
+            game.viewport_service.set_viewport_rendering_enabled(enabled=True)
 
     instance.close()
 

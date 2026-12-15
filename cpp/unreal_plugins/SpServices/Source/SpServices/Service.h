@@ -20,7 +20,7 @@
 #include "SpCore/Log.h"
 #include "SpCore/SpArray.h"
 
-class SPSERVICES_API Service // SPSERVICES_API is needed here because the SpServicesEditor module needs to link against this class
+class SPSERVICES_API Service // SPSERVICES_API is needed here so other modules can implement their own services
 {
 public:
     Service()

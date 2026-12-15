@@ -26,7 +26,7 @@ class SegmentationService(spear.Service):
         proxy_component_managers = self.unreal_service.find_actors_by_class_as_dict(uclass="ASpObjectIdsProxyComponentManager")
         if len(proxy_component_managers) == 0:
             spear.log("No proxy component manager detected, spawning...")
-            self.proxy_component_manager = self.unreal_service.spawn_actor(uclass="ASpObjectIdsProxyComponentManager", spawn_parameters={"ObjectFlags": ["RF_Transient"]})
+            self.proxy_component_manager = self.unreal_service.spawn_actor(uclass="ASpObjectIdsProxyComponentManager", spawn_parameters={"ObjectFlags": ["RF_Transient"], "bHideFromSceneOutliner": True})
             self.unreal_service.try_set_stable_name_for_actor(actor=self.proxy_component_manager, stable_name=_sp_object_ids_proxy_component_manager_name)
             self.proxy_component_manager.Initialize()
             spear.log("Finished spawning.")

@@ -16,28 +16,35 @@
 #include <vector>
 
 #include <Components/ActorComponent.h>
+#include <Components/SceneCaptureComponent.h> // FEngineShowFlagsSetting
 #include <Components/SceneComponent.h>
 #include <Containers/Array.h>
 #include <Containers/Map.h>
-#include <Containers/UnrealString.h>        // FString::operator*
-#include <Engine/Engine.h>                  // GEngine
+#include <Containers/UnrealString.h>          // FString::operator*
+#include <Engine/Engine.h>                    // GEngine
 #include <Engine/LocalPlayer.h>
 #include <Engine/World.h>
 #include <GameFramework/Actor.h>
 #include <GameFramework/PlayerController.h>
-#include <HAL/Platform.h>                   // int32, int64, SPCORE_API, TCHAR
-#include <Internationalization/Text.h>      // FText
+#include <HAL/Platform.h>                     // int32, int64, SPCORE_API, TCHAR, uint32
+#include <Internationalization/Text.h>        // FText
+#include <ShowFlags.h>                        // FEngineShowFlags
 #include <StructUtils/UserDefinedStruct.h>
 #include <Subsystems/EngineSubsystem.h>
 #include <Subsystems/Subsystem.h>
-#include <UObject/Class.h>                  // EGetByNameFlags, TBaseStructure, UClass, UEnum, UFunction, UScriptStruct, UStruct
-#include <UObject/NameTypes.h>              // FName
-#include <UObject/Object.h>                 // UObject
-#include <UObject/Package.h>                // UPackage
-#include <UObject/ReflectedTypeAccessors.h> // StaticEnum
-#include <UObject/SoftObjectPath.h>         // FSoftObjectPath
-#include <UObject/UnrealType.h>             // FProperty
-#include <UObject/WeakObjectPtrTemplates.h> // TWeakObjectPtr
+#include <UObject/Class.h>                    // EGetByNameFlags, TBaseStructure, UClass, UEnum, UFunction, UScriptStruct, UStruct
+#include <UObject/NameTypes.h>                // FName
+#include <UObject/Object.h>                   // UObject
+#include <UObject/Package.h>                  // UPackage
+#include <UObject/ReflectedTypeAccessors.h>   // StaticEnum
+#include <UObject/SoftObjectPath.h>           // FSoftObjectPath
+#include <UObject/UnrealType.h>               // FProperty
+#include <UObject/WeakObjectPtrTemplates.h>   // TWeakObjectPtr
+
+#if WITH_EDITOR // defined in an auto-generated header
+    #include <Editor.h> // GEditor
+    #include <EditorSubsystem.h>
+#endif
 
 #include "SpCore/Assert.h"
 #include "SpCore/Std.h"
@@ -174,6 +181,13 @@ template <typename TEngineSubsystem>
 concept CEngineSubsystem =
     CSubsystem<TEngineSubsystem> &&
     std::derived_from<TEngineSubsystem, UEngineSubsystem>;
+
+#if WITH_EDITOR // defined in an auto-generated header
+    template <typename TEditorSubsystem>
+    concept CEditorSubsystem =
+        CSubsystem<TEditorSubsystem> &&
+        std::derived_from<TEditorSubsystem, UEditorSubsystem>;
+#endif
 
 template <typename TSubsystemProvider>
 concept CSubsystemProvider =
@@ -471,6 +485,25 @@ public:
     }
 
     //
+    // Get editor subsystem, uclass can't be const because we need to pass it to GetEditorSubsystemBase(...)
+    //
+
+    #if WITH_EDITOR // defined in an auto-generated header
+        template <CEditorSubsystem TEditorSubsystem>
+        static TEditorSubsystem* getEditorSubsystemByType()
+        {
+            SP_ASSERT(GEditor);
+            return GEditor->GetEditorSubsystem<TEditorSubsystem>();
+        }
+
+        static UEditorSubsystem* getEditorSubsystemByClass(UClass* uclass)
+        {
+            SP_ASSERT(GEditor);
+            return GEditor->GetEditorSubsystemBase(uclass);
+        }
+    #endif
+
+    //
     // Get subsystem, world can't be const because we need to return it directly in some specializations, and
     // uclass can't be const because we need to pass it to GetSubsystemBase(...)
     //
@@ -561,6 +594,47 @@ public:
     {
         SP_ASSERT(component);
         return Std::toVector<std::string>(toStdVector(component->ComponentTags) | std::views::transform([](const auto& tag) { return toStdString(tag); }));
+    }
+
+    //
+    // Helper functions for engine show flags
+    //
+
+    static TArray<FEngineShowFlagsSetting> getEngineShowFlagsSettings(const FEngineShowFlags& engine_show_flags)
+    {
+        struct EngineShowFlagsSink
+        {
+            const FEngineShowFlags& engine_show_flags_;
+            TArray<FEngineShowFlagsSetting>& engine_show_flags_settings_;
+
+            bool OnEngineShowFlag(uint32 index, const FString& name)
+            {
+                FEngineShowFlagsSetting engine_show_flags_setting;
+                engine_show_flags_setting.ShowFlagName = name;
+                engine_show_flags_setting.Enabled = engine_show_flags_.GetSingleFlag(index);
+                engine_show_flags_settings_.Add(engine_show_flags_setting);
+                return true;
+            }
+
+            bool OnCustomShowFlag(uint32 index, const FString& name)
+            {
+                return OnEngineShowFlag(index, name);
+            }
+        };
+
+        TArray<FEngineShowFlagsSetting> engine_show_flags_settings;
+        EngineShowFlagsSink engine_show_flags_sink{engine_show_flags, engine_show_flags_settings};
+        FEngineShowFlags::IterateAllFlags(engine_show_flags_sink);
+        return engine_show_flags_settings;
+    }
+
+    static void setEngineShowFlags(FEngineShowFlags& engine_show_flags, const TArray<FEngineShowFlagsSetting>& engine_show_flags_settings)
+    {
+        for (auto& engine_show_flags_setting : engine_show_flags_settings) {
+            int32 index = FEngineShowFlags::FindIndexByName(toTCharPtr(engine_show_flags_setting.ShowFlagName));
+            SP_ASSERT(index != INDEX_NONE);
+            engine_show_flags.SetSingleFlag(index, engine_show_flags_setting.Enabled);
+        }
     }
 
     //
@@ -657,9 +731,20 @@ public:
         return FString(UTF8_TO_TCHAR(str.c_str()));
     }
 
+    static FText toFText(const FString& str)
+    {
+        return FText::FromString(str);
+    }
+
     static FText toFText(const std::string& str)
     {
-        return FText::FromString(toFString(str));
+        return toFText(toFString(str));
+    }
+
+    static FText toFText(const char* str)
+    {
+        SP_ASSERT(str);
+        return toFText(std::string(str));
     }
 
     struct FStringContainer

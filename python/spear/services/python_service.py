@@ -5,6 +5,7 @@
 import ast
 import json
 import spear
+import time
 
 
 class PythonService(spear.Service):
@@ -19,13 +20,29 @@ class PythonService(spear.Service):
             cdo=cdo,
             config=config)
 
+        # Some functions generate Python code that depends on the spear module being imported in the editor, so
+        # these functions assert that initialize() has been called.
+        self._initialized = False
+
     def initialize(self):
         assert self.cdo.UPythonScriptLibrary.IsPythonAvailable()
 
-        # make it so the spear namespace can be used more easily
-        self.execute_statement(statement="import numpy as np")
-        self.execute_statement(statement="import spear")
-        self.execute_statement(statement="import unreal")
+        spear.log(f"Initializing the Unreal Editor Python environment...")
+
+        statements = [
+            "import numpy as np",
+            "import spear",
+            "import unreal"]
+
+        for statement in statements:
+            start_time_seconds = time.time()
+            self.execute_statement(statement=statement)
+            elapsed_time_seconds = time.time() - start_time_seconds
+            spear.log(f"Executed Python statement in the Unreal Editor: {statement} (executed in {elapsed_time_seconds:.2f} seconds)")
+
+        self._initialized = True
+
+        spear.log(f"Finished initializing the editor Python environment.")
 
     #
     # Functions for executing long-running editor scripts that span multiple frames.
@@ -34,6 +51,7 @@ class PythonService(spear.Service):
     # Execute file with command-line arguments across multiple frames. Note that inputs and outputs are not
     # supported because the file might execute in the Private scope.
     def execute_file_across_frames(self, file, args_string, execution_scope="Private"):
+        assert self._initialized
         python_command = f"{file} {args_string}"
         assert self._get_file_from_python_command(python_command=python_command) == file
 
@@ -72,6 +90,7 @@ class PythonService(spear.Service):
             raise RuntimeError(exception_text)
 
     def execute_file_across_frames_in_editor_script(self, file, args_string, execution_scope="Private"):
+        assert self._initialized
         python_command = f"{file} {args_string}"
         assert self._get_file_from_python_command(python_command=python_command) == file
 
@@ -118,6 +137,7 @@ class PythonService(spear.Service):
     # Execute a string with optional strongly typed inputs and outputs across multiple frames. Literal code
     # always executes in the Public scope, so inputs and outputs are always supported.
     def execute_string_across_frames(self, string, inputs=None, outputs=None):
+        assert self._initialized
         assert self._get_file_from_python_command(python_command=string) is None
 
         engine_service = self.entry_point_caller.engine_service
@@ -171,6 +191,7 @@ class PythonService(spear.Service):
         return result
 
     def execute_string_across_frames_in_editor_script(self, string, inputs=None, outputs=None):
+        assert self._initialized
         assert self._get_file_from_python_command(python_command=string) is None
 
         engine_service = self.entry_point_caller.engine_service
@@ -239,6 +260,7 @@ class PythonService(spear.Service):
             as_handle=as_handle, as_unreal_struct=as_unreal_struct, as_unreal_class=as_unreal_class, as_unreal_object=as_unreal_object, with_sp_funcs=with_sp_funcs)
 
     def set(self, name, value):
+        assert self._initialized
         return self.execute_statement(
             statement=f"{name} = {spear.to_script_expr(obj=value)}")
 
@@ -318,6 +340,7 @@ class PythonService(spear.Service):
     # Evaluate a single expression. If called synchronously, returns a strongly typed result. If called
     # asynchronously, returns a spear.Future.
     def evaluate_expression(self, expression, as_handle=None, as_unreal_struct=None, as_unreal_class=None, as_unreal_object=None, with_sp_funcs=None):
+        assert self._initialized
         python_command = f"spear.editor.to_script_result(obj={expression})"
         result = self.execute_python_command_ex(python_command=python_command, execution_mode="EvaluateStatement")
 

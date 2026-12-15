@@ -12,8 +12,8 @@ import time
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--pipeline-dir", required=True)
-parser.add_argument("--config-files", nargs="*", default=[])
 parser.add_argument("--preview", action="store_true")
+parser.add_argument("--config-files", nargs="*", default=[])
 args = parser.parse_args()
 
 assert os.path.exists(args.pipeline_dir)

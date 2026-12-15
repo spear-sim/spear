@@ -63,7 +63,7 @@ TArray<FSpActorHitDesc> ASpActorHitManager::GetActorHitDescs(bool bIncludeDebugI
         }
 
         actor_hit_desc.NormalImpulse = desc.normal_impulse_;
-        actor_hit_desc.HitResult = desc.hit_result_;
+        actor_hit_desc.HitResult     = desc.hit_result_;
 
         actor_hit_descs.Add(actor_hit_desc);
     }

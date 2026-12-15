@@ -38,15 +38,15 @@ class WorldRegistryService;
 class NavigationService;
 class SpFuncService;
 
-class SPSERVICES_API SpServices : public IModuleInterface // SPSERVICES_API is needed here because the SpServicesEditor module needs to link against this class
+class SPSERVICES_API SpServices : public IModuleInterface // SPSERVICES_API is needed here so other modules can access our services
 {
 public:
     void StartupModule() override;
     void ShutdownModule() override;
 
-    // SpServicesEditor also needs engine_service_ (and our other services) to be valid, but we can't guarantee
-    // whether SpServices's or SpServicesEditor's OnPostEngineInit handler will run first. So SpServicesEditor
-    // also calls requestInitialize() before accessing engine_service_, and whichever handler runs first is the
+    // Other modules that implement their own services also need engine_service_ (and our other services) to be
+    // valid, but we can't guarantee whether our OnPostEngineInit handler or theirs will run first. So other modules
+    // should also call requestInitialize() before accessing engine_service_, and whichever handler runs first is the
     // one that actually performs the initialization.
 
     void requestInitialize();

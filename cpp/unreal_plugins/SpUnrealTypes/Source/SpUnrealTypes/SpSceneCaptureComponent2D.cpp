@@ -17,6 +17,9 @@
 #include <Components/SceneCaptureComponent2D.h>
 #include <Containers/Array.h>
 #include <Delegates/IDelegateInstance.h> // FDelegateHandle
+#include <Engine/EngineBaseTypes.h>      // ELevelTick
+#include <Engine/GameViewportClient.h>   // UGameViewportClient
+#include <Engine/World.h>                // FWorldDelegates, UWorld
 #include <Math/Color.h>                  // FLinearColor
 #include <Math/UnrealMathUtility.h>      // FMath
 #include <RenderGraphBuilder.h>          // FRDGTextureRef
@@ -354,6 +357,12 @@ void USpSceneCaptureComponent2D::Initialize()
         }
     }
 
+    // initialize state for capturing explicitly when world rendering is disabled
+
+    if (bCaptureEveryFrame) {
+        world_tick_end_handle_ = FWorldDelegates::OnWorldTickEnd.AddUObject(this, &USpSceneCaptureComponent2D::worldTickEndHandler);
+    }
+
     // initialize state for measuring "standalone" and "standalone + extra work" frame rates
 
     if (bPrintFrameTimeEveryFrame || bReadPixelsEveryFrame) {
@@ -438,6 +447,12 @@ void USpSceneCaptureComponent2D::Terminate()
     if (bReadPixelsEveryFrame) {
         FCoreDelegates::OnEndFrame.Remove(end_frame_handle_);
         end_frame_handle_.Reset();
+    }
+
+    // terminate state for capturing explicitly when world rendering is disabled
+    if (bCaptureEveryFrame) {
+        FWorldDelegates::OnWorldTickEnd.Remove(world_tick_end_handle_);
+        world_tick_end_handle_.Reset();
     }
 
     // The render thread can still be accessing our state if we registered a scene view extension (whose render-thread
@@ -714,6 +729,38 @@ bool USpSceneCaptureComponent2D::showFlagsNeedSceneViewExtension() const
 //
 // callbacks
 //
+
+void USpSceneCaptureComponent2D::worldTickEndHandler(UWorld* world, ELevelTick level_tick, float delta_seconds)
+{
+    // When bCaptureEveryFrame is true, TickComponent() queues a deferred capture, which is normally rendered when
+    // the game viewport begins rendering its view family. But if the game viewport has bDisableWorldRendering set,
+    // then the game viewport never begins rendering its view family, so the deferred capture is never rendered. So
+    // in this case, we render the capture explicitly. We do this after the world has finished ticking (i.e., after
+    // the game thread state for this frame is final), and before any OnEndFrame handlers execute (i.e., before any
+    // readback for this frame is enqueued), so data visibility matches the case where world rendering is enabled. We
+    // use OnWorldTickEnd rather than OnWorldPostActorTick because the latter isn't broadcast when the game is paused,
+    // but our TickComponent() still executes when the game is paused (see bTickEvenWhenPaused above). We don't call
+    // CaptureScene() because it emits a warning when bCaptureEveryFrame is true, so we replicate its implementation
+    // here. Note that don't set bSuppressGpuCaptureOrDump = false like CaptureScene() does, because this isn't an
+    // explicit capture request. See here:
+    //     Engine/Source/Runtime/Engine/Private/Components/SceneCaptureComponent.cpp.
+
+    SP_ASSERT(bCaptureEveryFrame);
+
+    if (world != GetWorld()) {
+        return;
+    }
+
+    UGameViewportClient* game_viewport_client = world->GetGameViewport();
+    if (!game_viewport_client || !game_viewport_client->bDisableWorldRendering) {
+        return;
+    }
+
+    if (world->Scene && IsVisible() && !IsCulledByDetailMode()) {
+        world->SendAllEndOfFrameUpdates();
+        UpdateSceneCaptureContents(world->Scene);
+    }
+}
 
 void USpSceneCaptureComponent2D::beginFrameHandler()
 {

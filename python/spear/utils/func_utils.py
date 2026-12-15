@@ -1014,7 +1014,7 @@ def to_scalar(obj):
 # Unreal collapses JSON object keys that differ only by case (e.g., "a" and "A"), so we assert that the JSON keys are
 # still unique, ignoring case, after converting them to strings. This also detects distinct keys that convert to the
 # same string (e.g., an SpHandle and an UnrealObject that refer to the same UObject). This assert is the set-side equivalent
-# of the assert in UnrealUtils::getPropertyValueAsString(...) for TMap keys.
+# of the assert in UnrealUtils::getPropertyValueAsUnquotedString(...) for TMap keys.
 def _to_json_validated_dict(dict_):
     assert all(isinstance(k, str) for k in dict_.keys()) or not any(isinstance(k, str) for k in dict_.keys()) # keys must not mix strings and non-strings
     json_dict = { to_json_string(obj=k, stringify=True): to_json_string(obj=v, stringify=False) for k, v in dict_.items() }
@@ -1062,26 +1062,21 @@ def to_array(packed_array, src_byte_order, usage_flags, shared_memory_handles):
     else:
         assert False
 
-# Convert to a collection of dicts from a collection of JSON strings returned by a service. If a string isn't valid JSON,
-# return default_value in its place if default_value is not None, otherwise return the string unchanged.
-def to_dicts(json_strings, default_value=None):
+# Convert to a collection of dicts from a collection of JSON strings returned by a service.
+def to_dicts(json_strings):
     if isinstance(json_strings, list):
-        return [ to_dict(json_string=s, default_value=default_value) for s in json_strings ]
+        return [ to_dict(json_string=s) for s in json_strings ]
     elif isinstance(json_strings, dict):
-        return { k: to_dict(json_string=v, default_value=default_value) for k, v in json_strings.items() }
+        return { k: to_dict(json_string=v) for k, v in json_strings.items() }
     else:
         assert False
 
-# Convert to a dict from a JSON string returned by a service. If the string isn't valid JSON, return default_value if
-# default_value is not None, otherwise return the string unchanged.
-def to_dict(json_string, default_value=None):
-    try:
-        return json.loads(json_string)
-    except json.JSONDecodeError:
-        if default_value is None:
-            return json_string
-        else:
-            return default_value
+# Convert to a dict from a JSON string returned by a service. Services always return well-formed JSON strings (see
+# UnrealUtils::getPropertyValueAsString(...)), so we don't attempt to recover from a decoding error. Instead, we
+# let json.loads(...) raise an exception, because a malformed JSON string indicates a bug (e.g., a struct that
+# contains a NaN float, which Unreal formats as an invalid JSON value).
+def to_dict(json_string):
+    return json.loads(json_string)
 
 
 #

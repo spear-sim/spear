@@ -56,6 +56,11 @@ public class SpModuleRules : ModuleRules
             PublicDependencyModuleNames.Add("MessageLog");
             PublicIncludePaths.Add(Path.GetFullPath(Path.Combine(readOnlyTargetRules.RelativeEnginePath, "Source", "Developer", "MessageLog", "Private")));
         }
+
+        // Editor modules are only available in editor builds.
+        if (readOnlyTargetRules.bBuildEditor) {
+            PublicDependencyModuleNames.AddRange(new string[] {"BlueprintGraph", "EditorSubsystem", "UnrealEd"});
+        }
     }
 
     protected void SP_LOG(string message, [CallerFilePath] string filePath="", [CallerLineNumber] int lineNumber=0)

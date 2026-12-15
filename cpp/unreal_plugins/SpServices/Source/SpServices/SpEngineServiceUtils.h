@@ -19,7 +19,7 @@
 #include "SpEngineService.generated.h"
 
 UCLASS()
-class USpEngineService : public UBlueprintFunctionLibrary
+class USpEngineServiceUtils : public UBlueprintFunctionLibrary
 {
     GENERATED_BODY()
 public:

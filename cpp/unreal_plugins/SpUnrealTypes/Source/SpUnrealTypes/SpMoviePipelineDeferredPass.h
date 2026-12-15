@@ -58,12 +58,7 @@ public:
     void GetViewShowFlags(FEngineShowFlags& out_show_flag, EViewModeIndex& out_view_mode_index) const override
     {
         UMoviePipelineDeferredPassBase::GetViewShowFlags(out_show_flag, out_view_mode_index);
-
-        for (auto& engine_show_flag_setting : EngineShowFlagSettings) {
-            int32 index = out_show_flag.FindIndexByName(Unreal::toTCharPtr(engine_show_flag_setting.ShowFlagName));
-            SP_ASSERT(index != -1);
-            out_show_flag.SetSingleFlag(index, engine_show_flag_setting.Enabled);
-        }
+        Unreal::setEngineShowFlags(out_show_flag, EngineShowFlagSettings);
 
         if (bOverrideViewModeIndex) {
             out_view_mode_index = ViewModeIndex;

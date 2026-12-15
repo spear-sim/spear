@@ -13,12 +13,12 @@ import spear
 parser = argparse.ArgumentParser()
 parser.add_argument("--unreal-engine-dir", required=True)
 parser.add_argument("--build-target")
-parser.add_argument("--unreal-project-dir", default=spear.path.realpath(os.path.dirname(__file__), "..", "cpp", "unreal_projects", "SpearSim"))
 parser.add_argument("--clean-archive-dir", action="store_true")
 parser.add_argument("--skip-cook-default-maps", action="store_true")
 parser.add_argument("--cook-dirs", nargs="*")
 parser.add_argument("--cook-maps", nargs="*")
 parser.add_argument("--build-config", default="Development")
+parser.add_argument("--unreal-project-dir", default=spear.path.realpath(os.path.dirname(__file__), "..", "cpp", "unreal_projects", "SpearSim"))
 args, unknown_args = parser.parse_known_args() # get unknown args to pass to RunUAT
 
 assert os.path.exists(args.unreal_engine_dir)

@@ -161,15 +161,17 @@ public:
             });
 
         //
-        // Get editor subsystem, WITH_EDITOR implementations in SpServicesEditor/UnrealServiceEditor.h
+        // Get editor subsystem
         //
 
-        #if !WITH_EDITOR // defined in an auto-generated header
-            unreal_entry_point_binder->bindFuncToExecuteOnGameThread("unreal_service", "get_editor_subsystem_by_class",
-                [this](SpHandle& uclass) -> SpHandle {
+        unreal_entry_point_binder->bindFuncToExecuteOnGameThread("unreal_service", "get_editor_subsystem_by_class",
+            [this](SpHandle& uclass) -> SpHandle {
+                #if WITH_EDITOR // defined in an auto-generated header
+                    return UnrealUtils::toHandle(Unreal::getEditorSubsystemByClass(UnrealUtils::toPtr<UClass>(uclass)));
+                #else
                     return SpHandle();
-                });
-        #endif
+                #endif
+            });
 
         //
         // Get subsystem
@@ -682,17 +684,32 @@ public:
                 UnrealUtils::setObjectPropertiesFromString(&sp_actor_spawn_parameters, FSpActorSpawnParameters::StaticStruct(), spawn_parameters_string);
 
                 FActorSpawnParameters actor_spawn_parameters;
-                actor_spawn_parameters.Name = sp_actor_spawn_parameters.Name;
-                actor_spawn_parameters.Template = sp_actor_spawn_parameters.Template;
-                actor_spawn_parameters.Owner = sp_actor_spawn_parameters.Owner;
-                actor_spawn_parameters.Instigator = sp_actor_spawn_parameters.Instigator;
+                actor_spawn_parameters.Name          = sp_actor_spawn_parameters.Name;
+                actor_spawn_parameters.Template      = sp_actor_spawn_parameters.Template;
+                actor_spawn_parameters.Owner         = sp_actor_spawn_parameters.Owner;
+                actor_spawn_parameters.Instigator    = sp_actor_spawn_parameters.Instigator;
                 actor_spawn_parameters.OverrideLevel = sp_actor_spawn_parameters.OverrideLevel;
-                actor_spawn_parameters.OverrideParentComponent = sp_actor_spawn_parameters.OverrideParentComponent;
+
+                #if WITH_EDITOR // defined in an auto-generated header
+                    actor_spawn_parameters.OverridePackage   = sp_actor_spawn_parameters.OverridePackage;
+                    actor_spawn_parameters.OverrideActorGuid = sp_actor_spawn_parameters.OverrideActorGuid;
+                #endif
+
+                actor_spawn_parameters.OverrideParentComponent        = sp_actor_spawn_parameters.OverrideParentComponent;
                 actor_spawn_parameters.SpawnCollisionHandlingOverride = sp_actor_spawn_parameters.SpawnCollisionHandlingOverride;
-                actor_spawn_parameters.TransformScaleMethod = sp_actor_spawn_parameters.TransformScaleMethod;
-                actor_spawn_parameters.bNoFail = sp_actor_spawn_parameters.bNoFail;
-                actor_spawn_parameters.bDeferConstruction = sp_actor_spawn_parameters.bDeferConstruction;
+                actor_spawn_parameters.TransformScaleMethod           = sp_actor_spawn_parameters.TransformScaleMethod;
+                actor_spawn_parameters.bNoFail                        = sp_actor_spawn_parameters.bNoFail;
+                actor_spawn_parameters.bDeferConstruction             = sp_actor_spawn_parameters.bDeferConstruction;
                 actor_spawn_parameters.bAllowDuringConstructionScript = sp_actor_spawn_parameters.bAllowDuringConstructionScript;
+
+                #if WITH_EDITOR // defined in an auto-generated header
+                    actor_spawn_parameters.bTemporaryEditorActor  = sp_actor_spawn_parameters.bTemporaryEditorActor;
+                    actor_spawn_parameters.bHideFromSceneOutliner = sp_actor_spawn_parameters.bHideFromSceneOutliner;
+                    actor_spawn_parameters.bCreateActorPackage    = sp_actor_spawn_parameters.bCreateActorPackage;
+                #else
+                    actor_spawn_parameters.bForceGloballyUniqueName = sp_actor_spawn_parameters.bForceGloballyUniqueName;
+                #endif
+
                 actor_spawn_parameters.NameMode = Unreal::getEnumValueAs<FActorSpawnParameters::ESpawnActorNameMode>(sp_actor_spawn_parameters.NameMode);
                 actor_spawn_parameters.ObjectFlags = Unreal::getCombinedEnumFlagValueFromStringsAs<EObjectFlags, ESpObjectFlags>(object_flag_strings);
 

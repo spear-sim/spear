@@ -33,12 +33,12 @@ visualize_funcs = {
 }
 
 parser = argparse.ArgumentParser()
+parser.add_argument("--teaser", action="store_true")
 parser.add_argument("--denoiser", default="")
+parser.add_argument("--filter-width", type=float, default=3.0)
 parser.add_argument("--num-bounces", type=int, default=8)
 parser.add_argument("--num-frames", type=int, default=256)
 parser.add_argument("--num-warmup-frames", type=int, default=4)
-parser.add_argument("--filter-width", type=float, default=3.0)
-parser.add_argument("--teaser", action="store_true")
 args = parser.parse_args()
 
 assert args.denoiser in ["", "nne", "oidn"]

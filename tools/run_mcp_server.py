@@ -42,7 +42,7 @@ _banned_names = {
 _exec_namespace_names = [
     "after_execute", "before_execute", "copy", "datetime", "editor", "game", "instance", "json", "math", "np", "re", "spear", "time", "viewport_desc"]
 
-_save_dir = spear.path.realpath(os.path.dirname(__file__), "tmp", "spear-mcp")
+_save_dir = spear.path.realpath(os.path.dirname(__file__), "tmp", "spear_mcp")
 _max_image_dim = 512
 
 _stable_name_camera_sensor = "__SP_CAMERA_SENSOR__"
@@ -146,7 +146,7 @@ def get_viewport_data():
         return _get_log()
 
     except Exception:
-        _log(f"INTERNAL EXCEPTION:\n{traceback.format_exc()}")
+        log(f"INTERNAL EXCEPTION:\n{traceback.format_exc()}")
         return _get_log()
 
 
@@ -168,36 +168,36 @@ def execute_code(code):
             return _get_log()
 
         # execute code
-        _log(f"Executing code:\n\n\n{code}\n\n")
+        log(f"Executing code:\n\n\n{code}\n\n")
         try:
             exec(code, _exec_namespace)
         except Exception:
-            _log(f"EXCEPTION:\n{traceback.format_exc()}")
+            log(f"EXCEPTION:\n{traceback.format_exc()}")
 
         # attempt to clean up bad frame state
         if _instance._engine_service._frame_state == "idle":
             pass
         elif _instance._engine_service._frame_state == "executing_frame":
-            _log("ERROR: Agent code executed a begin_frame block without a matching end_frame block, executing empty end_frame block...")
+            log("ERROR: Agent code executed a begin_frame block without a matching end_frame block, executing empty end_frame block...")
             with _instance.end_frame():
                 pass
         elif _instance._engine_service._frame_state == "error":
-            _log("ERROR: Instance is in an error state after executing agent code, attempting to re-initialize the instance in order to clean up...")
+            log("ERROR: Instance is in an error state after executing agent code, attempting to re-initialize the instance in order to clean up...")
             _instance._engine_service.initialize()
         else:
-            _log(f'ERROR: Instance is in an unexpected frame state ("{_instance._engine_service._frame_state}"), attempting to re-initialize the instance in order to clean up...')
+            log(f'ERROR: Instance is in an unexpected frame state ("{_instance._engine_service._frame_state}"), attempting to re-initialize the instance in order to clean up...')
             _instance._engine_service.initialize()
 
         # this should always be true at this point, but we avoid asserting since the MCP server needs to keep running even if this assumption is ever violated
         if _instance._engine_service._frame_state == "idle":
             _tool_suffix(world_desc=world_desc)
         else:
-            _log(f'ERROR: Instance is still in an unexpected frame state ("{_instance._engine_service._frame_state}"), giving up...')
+            log(f'ERROR: Instance is still in an unexpected frame state ("{_instance._engine_service._frame_state}"), giving up...')
 
         return _get_log()
 
     except Exception:
-        _log(f"INTERNAL EXCEPTION:\n{traceback.format_exc()}")
+        log(f"INTERNAL EXCEPTION:\n{traceback.format_exc()}")
         return _get_log()
 
 
@@ -219,17 +219,17 @@ def execute_editor_code(code):
             return _get_log()
 
         if _editor is None:
-            _log("ERROR: Editor not available.")
+            log("ERROR: Editor not available.")
             _tool_suffix(world_desc=world_desc)
             return _get_log()
 
         # execute code
-        _log(f"Executing editor code:\n\n\n{code}\n\n")
+        log(f"Executing editor code:\n\n\n{code}\n\n")
         with _instance.begin_frame():
             try:
                 _editor.python_service.execute_string(string=f"exec({code!r}, _exec_namespace)")
             except RuntimeError:
-                _log(f"EXCEPTION:\n{traceback.format_exc()}")
+                log(f"EXCEPTION:\n{traceback.format_exc()}")
         with _instance.end_frame():
             pass
 
@@ -237,7 +237,7 @@ def execute_editor_code(code):
         return _get_log()
 
     except Exception:
-        _log(f"INTERNAL EXCEPTION:\n{traceback.format_exc()}")
+        log(f"INTERNAL EXCEPTION:\n{traceback.format_exc()}")
         return _get_log()
 
 
@@ -278,7 +278,7 @@ def _initialize_instance():
 
     # if a previous tool call failed before reaching _tool_suffix(), it will not have terminated its instance
     if _instance is not None:
-        _log("Terminating instance from previous tool call...")
+        log("Terminating instance from previous tool call...")
         _terminate_instance()
 
     config = spear.get_config()
@@ -287,7 +287,7 @@ def _initialize_instance():
     config.SPEAR.CLIENT.SUPPRESS_DEFAULT_LOGGING = True # need to disable default logging to reserve stdout for MCP communication
     config.freeze()
     _instance = spear.Instance(config=config)
-    _log("Instance created.")
+    log("Instance created.")
 
     # register all worlds in case a previous session was interrupted inside an invalidate() block, see Instance.get_game()
     with _instance.begin_frame():
@@ -299,7 +299,7 @@ def _initialize_instance():
     game_available = any(desc.is_game_world for desc in world_descs.values())
 
     if not editor_available and not game_available:
-        _log("ERROR: No editor or game available.")
+        log("ERROR: No editor or game available.")
         return False
 
     # detect world changes and invalidate agent variables if needed
@@ -313,7 +313,7 @@ def _initialize_instance():
                     world_changed = True
                     break
         if world_changed:
-            _log("World state changed since last call. Clearing agent variables.")
+            log("World state changed since last call. Clearing agent variables.")
             _exec_namespace.clear()
     _world_descs = world_descs
 
@@ -322,11 +322,11 @@ def _initialize_instance():
 
     if game_available:
         _game = _instance.get_game()
-        _log("Game obtained.")
+        log("Game obtained.")
 
     if editor_available:
         _editor = _instance.get_editor()
-        _log("Editor obtained.")
+        log("Editor obtained.")
 
     return True
 
@@ -337,7 +337,7 @@ def _terminate_instance():
     try:
         _instance.close()
     except Exception:
-        _log(f"ERROR: Failed to close instance:\n{traceback.format_exc()}")
+        log(f"ERROR: Failed to close instance:\n{traceback.format_exc()}")
 
     _instance = None
     _game = None
@@ -368,7 +368,7 @@ def _initialize_actors():
     elif _editor is not None:
         world_scoped_services = _editor
     else:
-        _log("ERROR: No editor or game available.")
+        log("ERROR: No editor or game available.")
         return False, None
 
     world_desc = {"world_scoped_services": world_scoped_services, "viewport_desc": None, "camera_sensor": None, "camera_components": {}}
@@ -430,7 +430,7 @@ def _initialize_actors():
     # needed in case the segmentation service is still loading its materials (advances a minimum of 4 frames)
     world_scoped_services.async_loading_service.wait_for_engine_idle()
 
-    _log(f"Actors initialized: {image_width}x{image_height} camera, {'perspective' if viewport_desc['is_perspective'] else 'orthographic'} projection.")
+    log(f"Actors initialized: {image_width}x{image_height} camera, {'perspective' if viewport_desc['is_perspective'] else 'orthographic'} projection.")
 
     return True, world_desc
 
@@ -452,7 +452,7 @@ def _terminate_actors(world_desc):
     with _instance.end_frame():
         pass
 
-    _log("Actors terminated.")
+    log("Actors terminated.")
 
 
 def _get_image_data(world_desc, key):
@@ -512,7 +512,7 @@ def _get_image_data(world_desc, key):
         "segmentation_id_image": segmentation_id_image,
         "segmentation_id_descs": segmentation_id_descs}
 
-    _log(f"Image data captured ({key}): {len(segmentation_id_descs)} segmentation descs.")
+    log(f"Image data captured ({key}): {len(segmentation_id_descs)} segmentation descs.")
 
 
 def _save_images(world_desc, key):
@@ -574,21 +574,21 @@ def _validate_code(code):
     try:
         tree = ast.parse(code)
     except SyntaxError as e:
-        _log(f"ERROR: SyntaxError: {e}")
+        log(f"ERROR: SyntaxError: {e}")
         return False
 
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
-            _log(f"ERROR: Import statement not allowed: import {', '.join(alias.name for alias in node.names)}")
+            log(f"ERROR: Import statement not allowed: import {', '.join(alias.name for alias in node.names)}")
             return False
         if isinstance(node, ast.ImportFrom):
-            _log(f"ERROR: Import statement not allowed: from {node.module} import ...")
+            log(f"ERROR: Import statement not allowed: from {node.module} import ...")
             return False
         if isinstance(node, ast.Name) and node.id in _banned_names:
-            _log(f"ERROR: Name not allowed: {node.id}")
+            log(f"ERROR: Name not allowed: {node.id}")
             return False
         if isinstance(node, ast.Attribute) and node.attr in _banned_names:
-            _log(f"ERROR: Attribute access not allowed: .{node.attr}")
+            log(f"ERROR: Attribute access not allowed: .{node.attr}")
             return False
 
     return True
@@ -596,28 +596,28 @@ def _validate_code(code):
 
 def _log_status():
 
-    _log(f"Instance: {'not ' if _instance is None else ''}available.")
+    log(f"Instance: {'not ' if _instance is None else ''}available.")
 
     if _instance is None:
         return
 
     frame_state = _instance._engine_service._frame_state
     if frame_state != "idle":
-        _log(f'ERROR: Unexpected frame state: "{frame_state}".')
+        log(f'ERROR: Unexpected frame state: "{frame_state}".')
 
     if _game is None and _editor is None:
-        _log("ERROR: No editor or game available.")
+        log("ERROR: No editor or game available.")
     else:
-        _log(f"Game: {'not ' if _game is None else ''}available.")
-        _log(f"Editor: {'not ' if _editor is None else ''}available.")
+        log(f"Game: {'not ' if _game is None else ''}available.")
+        log(f"Editor: {'not ' if _editor is None else ''}available.")
 
     # available namespace variables
     names = [ name for name in _exec_namespace_names if name in _exec_namespace ]
-    _log(f"Available variables: {', '.join(names)}")
+    log(f"Available variables: {', '.join(names)}")
 
     for key, populated in [("before_execute", _before_execute_populated), ("after_execute", _after_execute_populated)]:
         state = "up-to-date" if populated else "stale"
-        _log(f"Available images: {_save_dir}/{key}/*.png ({state})")
+        log(f"Available images: {_save_dir}/{key}/*.png ({state})")
 
 
 #
@@ -628,15 +628,15 @@ _log_lines = []
 _log_file = spear.path.realpath(_save_dir, "mcp_server.log")
 _log_file_prev = spear.path.realpath(_save_dir, "mcp_server.prev.log")
 
-def _rotate_log_file():
+def rotate_log_file():
     os.makedirs(os.path.dirname(_log_file), exist_ok=True)
     if os.path.exists(_log_file_prev):
         os.remove(_log_file_prev)
     if os.path.exists(_log_file):
         os.rename(_log_file, _log_file_prev)
-        _log(f"Rotated previous log file to: {_log_file_prev}")
+        log(f"Rotated previous log file to: {_log_file_prev}")
 
-def _log(*args):
+def log(*args):
     caller_frame = inspect.currentframe().f_back
     filename = os.path.basename(caller_frame.f_code.co_filename)
     lineno = f"{caller_frame.f_lineno:04}"
@@ -659,17 +659,17 @@ if __name__ == "__main__":
 
     # need to disable default logging because we use transport="stdio" in our MCP server,
     # and therefore stdout in this process should be reserved for MCP communication
-    spear.register_log_func(func=_log)
+    spear.register_log_func(func=log)
     spear.set_default_log_enabled(enabled=False)
 
-    _rotate_log_file()
+    rotate_log_file()
 
-    _log("Server starting...")
+    log("Server starting...")
     try:
         _mcp.run(transport="stdio")
     except Exception:
-        _log(f"INTERNAL EXCEPTION:\n{traceback.format_exc()}")
+        log(f"INTERNAL EXCEPTION:\n{traceback.format_exc()}")
         raise
     finally:
         spear.set_default_log_enabled(enabled=True)
-        spear.unregister_log_func(func=_log)
+        spear.unregister_log_func(func=log)

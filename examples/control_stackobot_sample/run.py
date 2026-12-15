@@ -12,8 +12,8 @@ import spear
 
 
 parser = argparse.ArgumentParser()
-parser.add_argument("--skip-save-images", action="store_true")
 parser.add_argument("--skip-read-pixels", action="store_true")
+parser.add_argument("--skip-save-images", action="store_true")
 args = parser.parse_args()
 
 num_frames_per_trajectory_segment = 30

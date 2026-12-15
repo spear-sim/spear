@@ -13,8 +13,8 @@ import sys
 
 
 parser = argparse.ArgumentParser()
-parser.add_argument("--destination-content-path", required=True)
 parser.add_argument("--source-content-path", required=True)
+parser.add_argument("--destination-content-path", required=True)
 parser.add_argument("--source-unreal-project-dir", required=True)
 parser.add_argument("--unreal-engine-dir", required=True)
 parser.add_argument("--destination-unreal-project-dir", default=spear.path.realpath(os.path.dirname(__file__), "..", "cpp", "unreal_projects", "SpearSim"))

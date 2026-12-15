@@ -17,9 +17,9 @@ parser.add_argument("--benchmark", action="store_true")
 parser.add_argument("--double-buffered-readback", action="store_true")
 parser.add_argument("--triple-buffered-readback", action="store_true")
 parser.add_argument("--no-shared-memory", action="store_true")
-parser.add_argument("--print-frame-time-every-frame", action="store_true")
 parser.add_argument("--print-readback-spin-wait-info", action="store_true")
-parser.add_argument("--read-pixels-every-frame", action="store_true")
+parser.add_argument("--standalone", action="store_true")
+parser.add_argument("--standalone-with-extra-work", action="store_true")
 args = parser.parse_args()
 
 if args.benchmark:
@@ -33,6 +33,7 @@ else:
 if __name__ == "__main__":
 
     assert args.double_buffered_readback + args.triple_buffered_readback <= 1
+    assert args.standalone + args.standalone_with_extra_work <= 1
     shared_memory = not args.no_shared_memory
     buffered_readback = args.double_buffered_readback or args.triple_buffered_readback
     if args.triple_buffered_readback:
@@ -76,9 +77,10 @@ if __name__ == "__main__":
             final_tone_curve_hdr_component.bPrintReadbackSpinWaitInfo = True
 
         # update state for measuring "standalone" and "standalone + extra work" frame rates
-        if args.print_frame_time_every_frame:
+        if args.standalone:
             final_tone_curve_hdr_component.bPrintFrameTimeEveryFrame = True
-        if args.read_pixels_every_frame:
+        elif args.standalone_with_extra_work:
+            final_tone_curve_hdr_component.bPrintFrameTimeEveryFrame = True
             final_tone_curve_hdr_component.bReadPixelsEveryFrame = True
 
         # need to call initialize_sp_funcs() after calling Initialize() because read_pixels() is registered during Initialize()
@@ -117,30 +119,52 @@ if __name__ == "__main__":
     # optional benchmarking
     if args.benchmark:
 
-        # update state for measuring "standalone" and "standalone + extra work" frame rates
+        # Before measuring "standalone" and "standalone + extra work" frame rates. When measuring "standalone"
+        # performance, we turn our camera sensor off and render the scene to the viewport. When measuring "standalone +
+        # extra work" performance, we turn the viewport off and render the scene to our camera sensor.
 
-        if args.print_frame_time_every_frame and not args.read_pixels_every_frame:
+        if args.standalone:
             with instance.begin_frame():
-                # if we're not reading pixels every frame, turn rendering off so we're only measuring "standalone" performance
                 final_tone_curve_hdr_component.SetVisibility(bNewVisibility=False)
             with instance.end_frame():
                 pass
+        elif args.standalone_with_extra_work:
+            with instance.begin_frame():
+                game.viewport_service.set_viewport_rendering_enabled(enabled=False)
+            with instance.end_frame():
+                pass
+        else:
+            pass
 
-        if args.print_frame_time_every_frame or args.read_pixels_every_frame:
-            time.sleep(30.0) # sleep for a few seconds so we can benchmark "standalone" and "standalone + extra work" frame rates
+        # sleep for a few seconds so we can benchmark "standalone" and "standalone + extra work" frame rates
+        if args.standalone or args.standalone_with_extra_work:
+
+            time.sleep(30.0)
 
             with instance.begin_frame():
                 final_tone_curve_hdr_component.terminate_sp_funcs()
                 final_tone_curve_hdr_component.Terminate()
-
-                # now that we're finished measuring "standalone" and "standalone + extra work", turn this extra functionality off
-                if args.print_frame_time_every_frame:
-                    final_tone_curve_hdr_component.bPrintFrameTimeEveryFrame = False
-                if args.read_pixels_every_frame:
-                    final_tone_curve_hdr_component.bReadPixelsEveryFrame = False
-
+                final_tone_curve_hdr_component.bPrintFrameTimeEveryFrame = False
+                final_tone_curve_hdr_component.bReadPixelsEveryFrame = False
                 final_tone_curve_hdr_component.Initialize()
                 final_tone_curve_hdr_component.initialize_sp_funcs()
+            with instance.end_frame():
+                pass
+
+        # After measuring "standalone" and "standalone + extra work" frame rates. We turn off the extra functionality
+        # that we used for measuring, and we make sure the viewport is off for the remaining benchmarks, since all of
+        # our images are rendered by our camera sensor.
+
+        if args.standalone:
+            with instance.begin_frame():
+                game.viewport_service.set_viewport_rendering_enabled(enabled=False)
+            with instance.end_frame():
+                pass
+        elif args.standalone_with_extra_work:
+            pass # viewport rendering is already disabled
+        else:
+            with instance.begin_frame():
+                game.viewport_service.set_viewport_rendering_enabled(enabled=False)
             with instance.end_frame():
                 pass
 
@@ -305,6 +329,12 @@ if __name__ == "__main__":
         instance.step() # needed to get out of single_step=True mode
         elapsed_time_seconds = end_time_seconds - start_time_seconds
         spear.log(f"Average frame time for instance.sp_func_service.call_async.call_function(...) (single-step): {(elapsed_time_seconds / num_steps)*1000.0:.4f} ms ({num_steps / elapsed_time_seconds:.4f} FPS)")
+
+        # restore viewport rendering
+        with instance.begin_frame():
+            game.viewport_service.set_viewport_rendering_enabled(enabled=True)
+        with instance.end_frame():
+            pass
 
         # pause so the benchmark results above are easy to read before the UE application's shutdown output
         input("Press any key to continue...")

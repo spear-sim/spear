@@ -66,10 +66,19 @@ component_descs = \
         "name": "final_tone_curve_hdr",
         "spatial_supersampling_factor": 1,
         "read_primary_pixel_data": True,
+        "user_scene_texture_names": [],
+        "visualize_funcs":
+        {
+            "data": lambda data : data[:,:,[2,1,0]] # BGRA to RGB
+        }
+    },
+    {
+        "name": "sp_ust_only",
+        "spatial_supersampling_factor": 1,
+        "read_primary_pixel_data": False,
         "user_scene_texture_names": ["MaterialAO", "Metallic", "Roughness", "SpecularForLighting", "SpDepthMeters", "SpWorldPosition", "WorldNormal"],
         "visualize_funcs":
         {
-            "data":                lambda data : data[:,:,[2,1,0]], # BGRA to RGB
             "MaterialAO":          lambda data : np.clip(data[:,:,[0,0,0]], 0.0, 1.0),
             "Metallic":            lambda data : np.clip(data[:,:,[0,0,0]], 0.0, 1.0),
             "Roughness":           lambda data : np.clip(data[:,:,[0,0,0]], 0.0, 1.0),

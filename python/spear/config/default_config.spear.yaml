@@ -86,7 +86,7 @@ SPEAR:
 
     # Once a connection has been established, the client will wait for this amount of time when calling a
     # server function before throwing an exception.
-    INTERNAL_TIMEOUT_SECONDS: 2.0
+    INTERNAL_TIMEOUT_SECONDS: 4.0
 
     # Wait for this amount of time when initializing the RPC client. This is useful because it can take a bit
     # of time between when an executable is invoked on the command-line, and when an RPC connection can be

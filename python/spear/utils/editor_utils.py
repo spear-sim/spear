@@ -3,14 +3,12 @@
 # Copyright (c) 2022 Intel. Licensed under the MIT License <http://opensource.org/licenses/MIT>.
 #
 
-import cv2
 import functools
 import glob
 import json
 import msgpackrpc
 import numpy as np
 import os
-import pandas as pd
 import pathlib
 import posixpath
 import traceback
@@ -189,7 +187,7 @@ _unreal_editor_subsystem = unreal.get_editor_subsystem(unreal.UnrealEditorSubsys
 _subobject_data_subsystem = unreal.get_engine_subsystem(unreal.SubobjectDataSubsystem)
 
 _editor_properties_csv_file = spear.path.realpath(os.path.dirname(__file__), "..", "data", "editor_properties.csv")
-_df_editor_properties = pd.read_csv(_editor_properties_csv_file, comment="#")
+_df_editor_properties = None # initialized lazily in get_editor_property_descs(...)
 
 #
 # Get actors and components
@@ -416,6 +414,12 @@ def get_asset_desc(asset_data):
         "path": asset_path}
 
 def get_editor_property_descs(uobject, recurse_into_objects):
+    global _df_editor_properties
+
+    # imported lazily because importing pandas is slow and our usage is confined to a few functions
+    if _df_editor_properties is None:
+        import pandas as pd
+        _df_editor_properties = pd.read_csv(_editor_properties_csv_file, comment="#")
 
     assert "get_editor_property" in dir(uobject)
 
@@ -758,6 +762,8 @@ def _to_spear_transform(transform):
 #
 
 def imshow(name, image, temp_dir=None, temp_file=None):
+    import cv2 # imported lazily because importing cv2 is slow and our usage is confined to a few functions
+
     if temp_dir is None:
         temp_dir = spear.path.realpath(unreal.Paths.project_saved_dir(), "SPEAR")
     if temp_file is None:

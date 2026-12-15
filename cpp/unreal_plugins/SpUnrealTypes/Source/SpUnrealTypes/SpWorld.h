@@ -17,6 +17,7 @@
 
 #include "SpWorld.generated.h"
 
+class UGameViewportClient;
 class ULevelStreaming;
 
 UCLASS()
@@ -29,6 +30,13 @@ public:
     {
         SP_ASSERT(World);
         return Unreal::getEnumValueAs<ESpRHIFeatureLevel>(World->GetFeatureLevel());
+    }
+
+    UFUNCTION(BlueprintCallable, Category="SPEAR")
+    static UGameViewportClient* GetGameViewport(UWorld* World)
+    {
+        SP_ASSERT(World);
+        return World->GetGameViewport();
     }
 
     UFUNCTION(BlueprintCallable, Category="SPEAR")
