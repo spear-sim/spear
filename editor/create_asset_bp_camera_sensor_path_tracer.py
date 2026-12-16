@@ -159,12 +159,12 @@ blueprint_desc = \
             "height": height*spatial_supersampling_factor,
             "fov_angle": fov_angle,
             "num_channels_per_pixel": 4,
-            "channel_data_type": unreal.SpArrayDataType.FLOAT16,
+            "channel_data_type": unreal.SpArrayDataType.FLOAT32,
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
             "material_path": "/SpContent/Materials/PPM_DiffuseColor",
             "show_flag_settings": engine_show_flag_settings["diffuse_color"],
             "override_texture_render_target_format": True,
-            "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA16F
+            "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA32F
         },
         {
             "name": "diffuse_only_path_tracing_radiance",

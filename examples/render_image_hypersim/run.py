@@ -228,7 +228,9 @@ if __name__ == "__main__":
         component_desc_map = { desc["name"]: desc for desc in component_descs }
 
         object_ids_bgra_uint8_image = component_desc_map["sp_object_ids_uint8"]["arrays"]["data"]
-        proxy_id_image, proxy_id_descs = game.segmentation_service.get_segmentation_data(object_ids_bgra_uint8_image=object_ids_bgra_uint8_image)
+        segmentation_data = game.segmentation_service.get_segmentation_data(object_ids_bgra_uint8_image=object_ids_bgra_uint8_image)
+        proxy_id_image = segmentation_data["id_image"]
+        proxy_id_descs = segmentation_data["id_descs"]
 
     # get actor names and pointers
     actor_names = [ proxy_id_desc["ActorStableName"] for proxy_id_desc in proxy_id_descs ]

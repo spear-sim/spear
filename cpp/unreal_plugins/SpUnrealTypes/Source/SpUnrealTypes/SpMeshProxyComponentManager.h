@@ -242,6 +242,18 @@ public:
         getProxyComponentManager()->setUnregisterDelayFrames(InUnregisterDelayFrames);
     }
 
+    UFUNCTION(BlueprintCallable, Category="SPEAR")
+    static FLinearColor GetReservedIdAsLinearColor()
+    {
+        return MeshProxyComponentManager::getReservedIdAsLinearColor();
+    }
+
+    UFUNCTION(BlueprintCallable, Category="SPEAR")
+    static int64 GetReservedId()
+    {
+        return MeshProxyComponentManager::getReservedId();
+    }
+
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPEAR")
     bool bUpdateDebugInfoEveryTick = false;
 

@@ -213,8 +213,8 @@ class GameViewportService(ViewportService):
     # We prefer UGameViewportClient::bDisableWorldRendering over disabling the hidden "Rendering" show flag (see
     # EditorViewportService.set_viewport_rendering_enabled(...)), because bDisableWorldRendering clears the viewport to
     # black, whereas disabling the show flag leaves the back buffer uncleared, which causes the viewport to flicker.
-    # Since bDisableWorldRendering also skips the code path where deferred scene captures are rendered, we render them
-    # explicitly in USpSceneCaptureComponent2D::worldTickEndHandler(...).
+    # Note that USpSceneCaptureComponent2D doesn't rely on the viewport to render its captures, so it is unaffected by
+    # bDisableWorldRendering (see USpSceneCaptureComponent2D::worldTickEndHandler(...)).
     def set_viewport_rendering_enabled(self, enabled):
         self.cdo.USpGameViewportClient.SetDisableWorldRendering(GameViewportClient=self._game_viewport_client, bDisableWorldRendering=not enabled)
 
@@ -262,12 +262,15 @@ class EditorViewportService(ViewportService):
 
     # The editor viewport doesn't have an equivalent to UGameViewportClient::bDisableWorldRendering, so we disable the
     # hidden "Rendering" show flag instead, which causes FDeferredShadingSceneRenderer::Render(...) to return early. We
-    # prefer this approach over disabling realtime mode, because the viewport still begins rendering its view family
-    # every frame, which is where deferred scene captures are rendered (see SceneRendering.cpp). If we disabled
-    # realtime mode instead, scene captures would only be rendered when the viewport is invalidated (e.g., when the
-    # mouse moves over the viewport), so they could be rendered zero or multiple times per frame. Unlike the game
-    # viewport, the editor viewport doesn't flicker when the "Rendering" show flag is disabled, but overlays (e.g., the
-    # axes indicator) are still drawn on top of the uncleared viewport.
+    # prefer this approach over disabling realtime mode, because disabling realtime mode would also prevent actors and
+    # components from ticking in the editor world (see UEditorEngine::Tick(...) in Engine/Source/Editor/UnrealEd/Private/EditorEngine.cpp),
+    # and the viewport would still render whenever it is invalidated (e.g., when the mouse moves over the viewport).
+    # Note that USpSceneCaptureComponent2D doesn't rely on the viewport to render its captures, so it is unaffected by
+    # either approach (see USpSceneCaptureComponent2D::worldTickEndHandler(...)).
+    # Unlike the game viewport, the editor viewport doesn't flicker when the "Rendering" show flag is disabled, but
+    # overlays (e.g., the axes indicator) are still drawn on top of the uncleared viewport. The level editor saves
+    # each viewport's show flags to EditorPerProjectUserSettings.ini, so InitializeEngineService re-enables the
+    # "Rendering" show flag at startup in case the user forgot to re-enable rendering before exiting the editor.
     def set_viewport_rendering_enabled(self, enabled):
         viewport_client_descs = self.cdo.USpEditorEngine.GetLevelViewportClientDescs()
         for desc in viewport_client_descs:

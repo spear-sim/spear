@@ -17,7 +17,12 @@
 #include <Misc/CoreDelegates.h>
 #include <NavMesh/RecastNavMesh.h>
 #include <PhysicsEngine/PhysicsSettings.h>
+#include <ShowFlags.h>                           // EShowFlagInitMode, FEngineShowFlags
 #include <UObject/UObjectGlobals.h>              // GetMutableDefault
+
+#if WITH_EDITOR // defined in an auto-generated header
+    #include <Settings/LevelEditorViewportSettings.h>
+#endif
 
 #include "SpCore/Config.h"
 #include "SpCore/Log.h"
@@ -101,6 +106,63 @@ public:
                 game_maps_settings->EditorStartupMap = Unreal::toFString(editor_startup_map);
 
                 SP_LOG("    New editor startup map: ", Unreal::toStdString(game_maps_settings->EditorStartupMap.GetLongPackageName()));
+            }
+        #endif
+
+        //
+        // Override the "Rendering" show flag in all level editor viewports. ViewportService.set_viewport_rendering_enabled(...)
+        // disables this show flag in the editor, and the level editor saves each viewport's show flags to
+        // EditorPerProjectUserSettings.ini (see SLevelViewport::SaveConfig(...)). So if a user forgets to re-enable
+        // rendering before exiting the editor, the viewport would be blank in all subsequent editor sessions. We can do
+        // this here because services are constructed in an OnPostEngineInit handler, which runs before the level editor
+        // creates its viewports and applies each viewport's saved show flags (see SLevelViewport::ConstructLevelEditorViewportClient(...)).
+        // We default to enabling the show flag if the config system is uninitialized.
+        //
+
+        #if WITH_EDITOR // defined in an auto-generated header
+            bool override_editor_viewport_rendering_show_flag = true;
+            bool editor_viewport_rendering_show_flag = true;
+
+            if (Config::isInitialized()) {
+                override_editor_viewport_rendering_show_flag = Config::get<bool>("SP_SERVICES.INITIALIZE_ENGINE_SERVICE.OVERRIDE_EDITOR_VIEWPORT_RENDERING_SHOW_FLAG");
+                editor_viewport_rendering_show_flag = Config::get<bool>("SP_SERVICES.INITIALIZE_ENGINE_SERVICE.EDITOR_VIEWPORT_RENDERING_SHOW_FLAG");
+            }
+
+            if (override_editor_viewport_rendering_show_flag) {
+                ULevelEditorViewportSettings* level_editor_viewport_settings = GetMutableDefault<ULevelEditorViewportSettings>();
+                SP_ASSERT(level_editor_viewport_settings);
+
+                // PerInstanceSettings is a private member variable on ULevelEditorViewportSettings, but it
+                // is accessible through Unreal's property system, so we can still get and set it.
+                SpPropertyDesc property_desc = UnrealUtils::resolveProperty(level_editor_viewport_settings, "PerInstanceSettings");
+                TArray<FLevelEditorViewportInstanceSettingsKeyValuePair>* per_instance_settings = static_cast<TArray<FLevelEditorViewportInstanceSettingsKeyValuePair>*>(property_desc.value_ptr_);
+                SP_ASSERT(per_instance_settings);
+
+                // Mimic SLevelViewport::ConstructLevelEditorViewportClient(...), which leaves the default
+                // show flags unmodified if the saved string is empty.
+                auto set_rendering_show_flag = [](const FString& config_name, const std::string& show_flags_name, FString& show_flags_string, EShowFlagInitMode show_flag_init_mode, bool new_rendering) -> void {
+                    if (!show_flags_string.IsEmpty()) {
+                        FEngineShowFlags show_flags(show_flag_init_mode);
+                        show_flags.SetFromString(*show_flags_string);
+
+                        bool old_rendering = show_flags.Rendering;
+
+                        if (new_rendering != old_rendering) {
+                            SP_LOG("    Overriding Rendering show flag for viewport: ", Unreal::toStdString(config_name), " (", show_flags_name, ")");
+                            SP_LOG("    Old Rendering show flag:                     ", old_rendering);
+
+                            show_flags.SetRendering(new_rendering);
+                            show_flags_string = show_flags.ToString();
+
+                            SP_LOG("    New Rendering show flag:                     ", new_rendering);
+                        }
+                    }
+                };
+
+                for (auto& per_instance_setting : *per_instance_settings) {
+                    set_rendering_show_flag(per_instance_setting.ConfigName, "EditorShowFlagsString", per_instance_setting.ConfigSettings.EditorShowFlagsString, ESFIM_Editor, editor_viewport_rendering_show_flag);
+                    set_rendering_show_flag(per_instance_setting.ConfigName, "GameShowFlagsString", per_instance_setting.ConfigSettings.GameShowFlagsString, ESFIM_Game, editor_viewport_rendering_show_flag);
+                }
             }
         #endif
 

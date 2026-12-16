@@ -48,15 +48,33 @@ class AsyncLoadingService(spear.Service):
 
         is_with_editor = self._engine_globals_service.is_with_editor()
 
-        asset_compiling_manager_idle, asset_compiling_manager_detailed_info = self.is_asset_compiling_manager_idle(return_detailed_info=True)
-        asset_registry_idle, asset_registry_detailed_info = self.is_asset_registry_idle(return_detailed_info=True)
-        async_loading_idle, async_loading_detailed_info = self.is_async_loading_idle(return_detailed_info=True)
-        distance_field_async_queue_idle, distance_field_async_queue_detailed_info = self.is_distance_field_async_queue_idle(return_detailed_info=True)
-        pipeline_state_cache_idle, pipeline_state_cache_detailed_info = self.is_pipeline_state_cache_idle(return_detailed_info=True)
-        shader_compiling_manager_idle, shader_compiling_manager_detailed_info = self.is_shader_compiling_manager_idle(return_detailed_info=True)
-        streaming_manager_idle, streaming_manager_detailed_info = self.is_streaming_manager_idle(return_detailed_info=True)
-        streaming_levels_idle, streaming_levels_detailed_info = self.are_streaming_levels_idle(return_detailed_info=True)
-        world_partition_streaming_idle, world_partition_streaming_detailed_info = self.is_world_partition_streaming_idle(return_detailed_info=True)
+        asset_compiling_manager_return_values = self.is_asset_compiling_manager_idle(return_detailed_info=True)
+        asset_compiling_manager_idle = asset_compiling_manager_return_values["idle"]
+        asset_compiling_manager_detailed_info = asset_compiling_manager_return_values["detailed_info"]
+        asset_registry_return_values = self.is_asset_registry_idle(return_detailed_info=True)
+        asset_registry_idle = asset_registry_return_values["idle"]
+        asset_registry_detailed_info = asset_registry_return_values["detailed_info"]
+        async_loading_return_values = self.is_async_loading_idle(return_detailed_info=True)
+        async_loading_idle = async_loading_return_values["idle"]
+        async_loading_detailed_info = async_loading_return_values["detailed_info"]
+        distance_field_async_queue_return_values = self.is_distance_field_async_queue_idle(return_detailed_info=True)
+        distance_field_async_queue_idle = distance_field_async_queue_return_values["idle"]
+        distance_field_async_queue_detailed_info = distance_field_async_queue_return_values["detailed_info"]
+        pipeline_state_cache_return_values = self.is_pipeline_state_cache_idle(return_detailed_info=True)
+        pipeline_state_cache_idle = pipeline_state_cache_return_values["idle"]
+        pipeline_state_cache_detailed_info = pipeline_state_cache_return_values["detailed_info"]
+        shader_compiling_manager_return_values = self.is_shader_compiling_manager_idle(return_detailed_info=True)
+        shader_compiling_manager_idle = shader_compiling_manager_return_values["idle"]
+        shader_compiling_manager_detailed_info = shader_compiling_manager_return_values["detailed_info"]
+        streaming_manager_return_values = self.is_streaming_manager_idle(return_detailed_info=True)
+        streaming_manager_idle = streaming_manager_return_values["idle"]
+        streaming_manager_detailed_info = streaming_manager_return_values["detailed_info"]
+        streaming_levels_return_values = self.are_streaming_levels_idle(return_detailed_info=True)
+        streaming_levels_idle = streaming_levels_return_values["idle"]
+        streaming_levels_detailed_info = streaming_levels_return_values["detailed_info"]
+        world_partition_streaming_return_values = self.is_world_partition_streaming_idle(return_detailed_info=True)
+        world_partition_streaming_idle = world_partition_streaming_return_values["idle"]
+        world_partition_streaming_detailed_info = world_partition_streaming_return_values["detailed_info"]
 
         engine_idle = \
             asset_compiling_manager_idle and \
@@ -96,7 +114,7 @@ class AsyncLoadingService(spear.Service):
                 spear.log(f"    world_partition_streaming_idle  = {world_partition_streaming_idle}")
 
         if return_detailed_info:
-            return engine_idle, detailed_info
+            return {"idle": engine_idle, "detailed_info": detailed_info}
         else:
             return engine_idle
 
@@ -119,7 +137,7 @@ class AsyncLoadingService(spear.Service):
             spear.log(f"asset_compiling_manager_idle = {asset_compiling_manager_idle} (num_remaining_assets = {num_remaining_assets})")
         if return_detailed_info:
             detailed_info = {"num_remaining_assets": num_remaining_assets}
-            return asset_compiling_manager_idle, detailed_info
+            return {"idle": asset_compiling_manager_idle, "detailed_info": detailed_info}
         else:
             return asset_compiling_manager_idle
 
@@ -130,7 +148,7 @@ class AsyncLoadingService(spear.Service):
             spear.log(f"asset_registry_idle = {asset_registry_idle}")
         if return_detailed_info:
             detailed_info = {}
-            return asset_registry_idle, detailed_info
+            return {"idle": asset_registry_idle, "detailed_info": detailed_info}
         else:
             return asset_registry_idle
 
@@ -140,7 +158,7 @@ class AsyncLoadingService(spear.Service):
             spear.log(f"async_loading_idle = {async_loading_idle}")
         if return_detailed_info:
             detailed_info = {}
-            return async_loading_idle, detailed_info
+            return {"idle": async_loading_idle, "detailed_info": detailed_info}
         else:
             return async_loading_idle
 
@@ -155,7 +173,7 @@ class AsyncLoadingService(spear.Service):
             detailed_info = {
                 "num_outstanding_tasks": num_outstanding_tasks,
                 "is_initialized": is_initialized}
-            return distance_field_async_queue_idle, detailed_info
+            return {"idle": distance_field_async_queue_idle, "detailed_info": detailed_info}
         else:
             return distance_field_async_queue_idle
 
@@ -171,7 +189,7 @@ class AsyncLoadingService(spear.Service):
                 "num_active_pipeline_precompile_tasks": num_active_pipeline_precompile_tasks,
                 "is_precaching": is_precaching,
                 "num_active_precache_requests": num_active_precache_requests}
-            return pipeline_state_cache_idle, detailed_info
+            return {"idle": pipeline_state_cache_idle, "detailed_info": detailed_info}
         else:
             return pipeline_state_cache_idle
 
@@ -186,7 +204,7 @@ class AsyncLoadingService(spear.Service):
             detailed_info = {
                 "num_remaining_jobs": num_remaining_jobs,
                 "is_initialized": is_initialized}
-            return shader_compiling_manager_idle, detailed_info
+            return {"idle": shader_compiling_manager_idle, "detailed_info": detailed_info}
         else:
             return shader_compiling_manager_idle
 
@@ -202,7 +220,7 @@ class AsyncLoadingService(spear.Service):
             spear.log(f"streaming_levels_idle = {streaming_levels_idle}")
         if return_detailed_info:
             detailed_info = {}
-            return streaming_levels_idle, detailed_info
+            return {"idle": streaming_levels_idle, "detailed_info": detailed_info}
         else:
             return streaming_levels_idle
 
@@ -216,7 +234,7 @@ class AsyncLoadingService(spear.Service):
             detailed_info = {
                 "num_pending_render_asset_requests": num_pending_render_asset_requests,
                 "num_wanting_resources": num_wanting_resources}
-            return streaming_manager_idle, detailed_info
+            return {"idle": streaming_manager_idle, "detailed_info": detailed_info}
         else:
             return streaming_manager_idle
 
@@ -227,7 +245,7 @@ class AsyncLoadingService(spear.Service):
             spear.log(f"world_partition_streaming_idle = {world_partition_streaming_idle}")
         if return_detailed_info:
             detailed_info = {}
-            return world_partition_streaming_idle, detailed_info
+            return {"idle": world_partition_streaming_idle, "detailed_info": detailed_info}
         else:
             return world_partition_streaming_idle
 

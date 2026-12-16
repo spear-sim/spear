@@ -24,6 +24,10 @@ spatial_supersampling_factor = 2
 # the capture component knows how to extract data from these buffers. In order to enable the capture component to
 # extract data from a buffer, the user must add <name> to the component's UserSceneTextureNames property at runtime.
 
+# Each UserSceneTexture buffer is always 4-channel Float16, regardless of the precision of the underlying source, so
+# buffers whose source has more precision than Float16 (e.g., SceneDepth, SpWorldPosition) will lose precision. See USpSceneCaptureComponent2D::Initialize()
+# for details. If full precision is required, use BP_CameraSensor instead.
+
 user_scene_texture_material_names = \
 [
     "CustomStencil",

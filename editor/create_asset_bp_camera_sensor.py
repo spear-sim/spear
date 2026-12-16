@@ -210,6 +210,19 @@ engine_show_flag_settings["disable_all_except_post_processing_material"] = \
     unreal.EngineShowFlagsSetting(show_flag_name="VolumetricLightmap", enabled=False)
 ]
 
+#
+# Channel data types
+#
+# We choose each component's channel data type to match the precision of the underlying source, so we never lose
+# precision. Components that read Metallic, Specular, Roughness, or AO use UInt8, because the GBuffer stores these
+# values as linear 8-bit unorm values (GBS_Metallic, GBS_Specular, GBS_Roughness use GBC_Raw_Unorm_8 in GBufferB, and GBS_GenericAO
+# uses GBC_Raw_Unorm_8 in the alpha channel of GBufferC, which is not affected by sRGB). See FetchLegacyGBufferInfo(...)
+# in Engine/Source/Runtime/RenderCore/Private/GBufferInfo.cpp. This assumes the default r.GBufferFormat=1; if r.GBufferFormat=5,
+# these values are stored as 16-bit floats, and UInt8 would lose precision. BaseColor is also stored as 8-bit unorm, but
+# in an sRGB-flagged render target (GBufferC), so it is decoded to linear by the GPU using an implementation-defined
+# scheme, and we use Float32 to preserve the decoded values exactly.
+#
+
 blueprint_desc = \
 {
     "blueprint_name": "BP_CameraSensor",
@@ -264,12 +277,12 @@ blueprint_desc = \
             "height": height*spatial_supersampling_factor,
             "fov_angle": fov_angle,
             "num_channels_per_pixel": 4,
-            "channel_data_type": unreal.SpArrayDataType.FLOAT16,
+            "channel_data_type": unreal.SpArrayDataType.FLOAT32,
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
             "material_path": "/SpContent/Materials/PPM_DiffuseColor",
             "show_flag_settings": engine_show_flag_settings["disable_all_except_post_processing_material"],
             "override_texture_render_target_format": True,
-            "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA16F
+            "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA32F
         },
         {
             "name": "diffuse_only_post_process_input_2",
@@ -292,12 +305,12 @@ blueprint_desc = \
             "height": height*spatial_supersampling_factor,
             "fov_angle": fov_angle,
             "num_channels_per_pixel": 4,
-            "channel_data_type": unreal.SpArrayDataType.FLOAT16,
+            "channel_data_type": unreal.SpArrayDataType.FLOAT32,
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
             "material_path": "/SpContent/Materials/PPM_DiffuseColor",
             "show_flag_settings": engine_show_flag_settings["lighting_only_diffuse_color"],
             "override_texture_render_target_format": True,
-            "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA16F
+            "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA32F
         },
         {
             "name": "lighting_only_post_process_input_2",
@@ -320,12 +333,12 @@ blueprint_desc = \
             "height": height,
             "fov_angle": fov_angle,
             "num_channels_per_pixel": 1,
-            "channel_data_type": unreal.SpArrayDataType.FLOAT16,
+            "channel_data_type": unreal.SpArrayDataType.U_INT8, # lossless because the GBuffer stores this value as an 8-bit linear value
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
             "material_path": "/SpContent/Materials/PPM_MaterialAO",
             "show_flag_settings": engine_show_flag_settings["disable_all_except_post_processing_material"],
             "override_texture_render_target_format": True,
-            "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_R16F
+            "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_R8
         },
         {
             "name": "metallic",
@@ -333,12 +346,12 @@ blueprint_desc = \
             "height": height,
             "fov_angle": fov_angle,
             "num_channels_per_pixel": 1,
-            "channel_data_type": unreal.SpArrayDataType.FLOAT16,
+            "channel_data_type": unreal.SpArrayDataType.U_INT8, # lossless because the GBuffer stores this value as an 8-bit linear value
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
             "material_path": "/SpContent/Materials/PPM_Metallic",
             "show_flag_settings": engine_show_flag_settings["disable_all_except_post_processing_material"],
             "override_texture_render_target_format": True,
-            "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_R16F
+            "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_R8
         },
         {
             "name": "roughness",
@@ -346,12 +359,12 @@ blueprint_desc = \
             "height": height,
             "fov_angle": fov_angle,
             "num_channels_per_pixel": 1,
-            "channel_data_type": unreal.SpArrayDataType.FLOAT16,
+            "channel_data_type": unreal.SpArrayDataType.U_INT8, # lossless because the GBuffer stores this value as an 8-bit linear value
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
             "material_path": "/SpContent/Materials/PPM_Roughness",
             "show_flag_settings": engine_show_flag_settings["disable_all_except_post_processing_material"],
             "override_texture_render_target_format": True,
-            "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_R16F
+            "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_R8
         },
         {
             "name": "scene_depth",
@@ -359,12 +372,12 @@ blueprint_desc = \
             "height": height,
             "fov_angle": fov_angle,
             "num_channels_per_pixel": 1,
-            "channel_data_type": unreal.SpArrayDataType.FLOAT16,
+            "channel_data_type": unreal.SpArrayDataType.FLOAT32,
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
             "material_path": "/SpContent/Materials/PPM_SceneDepth",
             "show_flag_settings": engine_show_flag_settings["disable_all_except_post_processing_material"],
             "override_texture_render_target_format": True,
-            "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_R16F
+            "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_R32F
         },
         {
             "name": "sp_depth_meters",
@@ -372,12 +385,12 @@ blueprint_desc = \
             "height": height,
             "fov_angle": fov_angle,
             "num_channels_per_pixel": 1,
-            "channel_data_type": unreal.SpArrayDataType.FLOAT16,
+            "channel_data_type": unreal.SpArrayDataType.FLOAT32,
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
             "material_path": "/SpContent/Materials/PPM_SpDepthMeters",
             "show_flag_settings": engine_show_flag_settings["disable_all_except_post_processing_material"],
             "override_texture_render_target_format": True,
-            "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_R16F
+            "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_R32F
         },
         {
             "name": "sp_object_ids_float16",
@@ -447,12 +460,12 @@ blueprint_desc = \
             "height": height,
             "fov_angle": fov_angle,
             "num_channels_per_pixel": 4,
-            "channel_data_type": unreal.SpArrayDataType.FLOAT16,
+            "channel_data_type": unreal.SpArrayDataType.FLOAT32,
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
             "material_path": "/SpContent/Materials/PPM_SpViewNormal",
             "show_flag_settings": engine_show_flag_settings["disable_all_except_post_processing_material"],
             "override_texture_render_target_format": True,
-            "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA16F
+            "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA32F
         },
         {
             "name": "sp_world_position",
@@ -460,12 +473,12 @@ blueprint_desc = \
             "height": height,
             "fov_angle": fov_angle,
             "num_channels_per_pixel": 4,
-            "channel_data_type": unreal.SpArrayDataType.FLOAT16,
+            "channel_data_type": unreal.SpArrayDataType.FLOAT32,
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
             "material_path": "/SpContent/Materials/PPM_SpWorldPosition",
             "show_flag_settings": engine_show_flag_settings["disable_all_except_post_processing_material"],
             "override_texture_render_target_format": True,
-            "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA16F
+            "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA32F
         },
         {
             "name": "specular_for_lighting",
@@ -473,12 +486,12 @@ blueprint_desc = \
             "height": height,
             "fov_angle": fov_angle,
             "num_channels_per_pixel": 1,
-            "channel_data_type": unreal.SpArrayDataType.FLOAT16,
+            "channel_data_type": unreal.SpArrayDataType.U_INT8, # lossless because the GBuffer stores this value as an 8-bit linear value
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
             "material_path": "/SpContent/Materials/PPM_SpecularForLighting",
             "show_flag_settings": engine_show_flag_settings["disable_all_except_post_processing_material"],
             "override_texture_render_target_format": True,
-            "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_R16F
+            "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_R8
         },
         {
             "name": "world_normal",

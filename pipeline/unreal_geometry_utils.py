@@ -243,8 +243,11 @@ def draw_component(pipeline_dir, transform_world_from_parent_component, componen
     if component_class in scene_component_classes:
         spear.log(f"{log_prefix_str}Processing SceneComponent: {component_desc['stable_name']}")
 
-        transform_parent_from_current_component, is_absolute_location, is_absolute_rotation, is_absolute_scale = \
-            spear.json.to_spear_transform_from_json_component(json_component=component_desc)
+        transform = spear.json.to_spear_transform_from_json_component(json_component=component_desc)
+        transform_parent_from_current_component = transform["transform"]
+        is_absolute_location = transform["is_absolute_location"]
+        is_absolute_rotation = transform["is_absolute_rotation"]
+        is_absolute_scale = transform["is_absolute_scale"]
 
         transform_world_from_current_component = spear.math.compose_component_transforms(
             transforms=[transform_world_from_parent_component, transform_parent_from_current_component],

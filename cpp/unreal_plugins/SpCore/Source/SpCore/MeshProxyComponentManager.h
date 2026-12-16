@@ -84,14 +84,18 @@ public:
         SP_ASSERT(allowed_components_.empty());
         SP_ASSERT(ignored_actors_.empty());
         SP_ASSERT(ignored_components_.empty());
+
+        // Never allocate the reserved ID, so clear color pixels are never confused with rendered geometry.
+        Std::insert(mesh_proxy_geometry_desc_ids_, getReservedId());
     }
 
     void terminate() override
     {
         SP_ASSERT(id_to_mesh_proxy_geometry_desc_map_.empty());
-        SP_ASSERT(mesh_proxy_geometry_desc_ids_.empty());
+        SP_ASSERT(mesh_proxy_geometry_desc_ids_ == std::set<uint32_t>({getReservedId()}));
 
         mesh_proxy_geometry_desc_id_initial_guess_ = 1;
+        mesh_proxy_geometry_desc_ids_.clear();
         allowed_actors_.clear();
         allowed_components_.clear();
         ignored_actors_.clear();
@@ -349,6 +353,32 @@ public:
         return owner;
     }
 
+    //
+    // Helper functions for encoding IDs as colors. The reserved ID is never allocated, and is used as the clear color
+    // in USpSceneCaptureComponent2D::Initialize() for render targets that use the proxy system (i.e., if
+    // MeshProxyComponentManagerClass is set), so clear color pixels can be distinguished from rendered geometry.
+    //
+
+    static FLinearColor getReservedIdAsLinearColor()
+    {
+        return getIdAsLinearColor(getReservedId());
+    }
+
+    static uint32_t getReservedId()
+    {
+        return 0x00ffff00;
+    }
+
+    static FLinearColor getIdAsLinearColor(uint32_t id)
+    {
+        SP_ASSERT(id > 0 && id <= 0xffffff);
+        float r = static_cast<float>((id >> 16) & 0xff) / 255.0f;
+        float g = static_cast<float>((id >>  8) & 0xff) / 255.0f;
+        float b = static_cast<float>((id >>  0) & 0xff) / 255.0f;
+        float a = 1.0f;
+        return FLinearColor(r, g, b, a);
+    }
+
 private:
 
     bool isVisible(USceneComponent* non_proxy_component) const
@@ -499,23 +529,13 @@ public:
         SP_ASSERT(emissive_material_.Get());
         UMaterialInstanceDynamic* new_material = UMaterialInstanceDynamic::Create(emissive_material_.Get(), getOwner());
         SP_ASSERT(new_material);
-        FLinearColor color = getLinearColorImpl(id);
+        FLinearColor color = getIdAsLinearColor(id);
         new_material->SetVectorParameterValue("EmissiveColor", color);
         return new_material;
     }
 
 private:
     TStrongObjectPtr<UMaterialInterface> emissive_material_;
-
-    static FLinearColor getLinearColorImpl(uint32_t id)
-    {
-        SP_ASSERT(id > 0 && id <= 0xffffff);
-        float r = static_cast<float>((id >> 16) & 0xff) / 255.0f;
-        float g = static_cast<float>((id >>  8) & 0xff) / 255.0f;
-        float b = static_cast<float>((id >>  0) & 0xff) / 255.0f;
-        float a = 1.0f;
-        return FLinearColor(r, g, b, a);
-    }
 };
 
 

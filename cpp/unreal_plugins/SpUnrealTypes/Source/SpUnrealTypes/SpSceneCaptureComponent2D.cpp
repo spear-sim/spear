@@ -14,12 +14,14 @@
 #include <ranges>  // std::views::filter, std::views::transform
 #include <utility> // std::move, std::pair
 
+#include <Camera/CameraTypes.h>          // ECameraProjectionMode
+#include <Components/SceneCaptureComponent.h>
 #include <Components/SceneCaptureComponent2D.h>
 #include <Containers/Array.h>
 #include <Delegates/IDelegateInstance.h> // FDelegateHandle
 #include <Engine/EngineBaseTypes.h>      // ELevelTick
-#include <Engine/GameViewportClient.h>   // UGameViewportClient
 #include <Engine/World.h>                // FWorldDelegates, UWorld
+#include <HAL/IConsoleManager.h>         // IConsoleManager, IConsoleVariable
 #include <Math/Color.h>                  // FLinearColor
 #include <Math/UnrealMathUtility.h>      // FMath
 #include <RenderGraphBuilder.h>          // FRDGTextureRef
@@ -194,6 +196,18 @@ void USpSceneCaptureComponent2D::EndPlay(const EEndPlayReason::Type end_play_rea
     USceneCaptureComponent2D::EndPlay(end_play_reason);
 }
 
+void USpSceneCaptureComponent2D::TickComponent(float delta_time, ELevelTick level_tick, FActorComponentTickFunction* this_tick_function)
+{
+    // When we're initialized, we skip USceneCaptureComponent2D::TickComponent(...), because it would add this
+    // component to the engine's deferred capture queue, and we capture explicitly in worldTickEndHandler(...) instead
+    // (see the comments there).
+    if (IsInitialized()) {
+        USceneCaptureComponent::TickComponent(delta_time, level_tick, this_tick_function);
+    } else {
+        USceneCaptureComponent2D::TickComponent(delta_time, level_tick, this_tick_function);
+    }
+}
+
 void USpSceneCaptureComponent2D::Initialize()
 {
     if (IsInitialized()) {
@@ -205,7 +219,14 @@ void USpSceneCaptureComponent2D::Initialize()
 
     TextureTarget = NewObject<UTextureRenderTarget2D>(this);
     SP_ASSERT(TextureTarget);
-    TextureTarget->ClearColor = FLinearColor(1.0f, 1.0f, 0.0f, 1.0f); // bright yellow
+
+    // The clear color is copied into the render target resource when it is created in InitAutoFormat(...), so we need
+    // to set it before calling InitAutoFormat(...).
+    if (MeshProxyComponentManagerClass) {
+        TextureTarget->ClearColor = ASpMeshProxyComponentManager::GetReservedIdAsLinearColor(); // never allocated as an object ID, so it can't be confused with rendered geometry
+    } else {
+        TextureTarget->ClearColor = FLinearColor(1.0f, 0.0f, 1.0f, 1.0f);                       // bright pink, so it is easy to distinguish from rendered pixels
+    }
 
     if (bOverrideTextureRenderTargetFormat) {
         TextureTarget->RenderTargetFormat = TextureRenderTargetFormat;
@@ -233,6 +254,18 @@ void USpSceneCaptureComponent2D::Initialize()
 
     if (Material) {
         PostProcessSettings.AddBlendable(Material, 1.0f);
+
+        // Our camera sensor blueprints read some GBuffer values (e.g., Metallic, Roughness) using UInt8, which is only
+        // lossless if the GBuffer stores these values as 8-bit unorm values. This is the case for the default r.GBufferFormat=1,
+        // but not for r.GBufferFormat=5, which stores these values as 16-bit floats (see FetchLegacyGBufferInfo(...) in
+        // Engine/Source/Runtime/RenderCore/Private/GBufferInfo.cpp).
+        if (ChannelDataType == ESpArrayDataType::UInt8) {
+            IConsoleVariable* cvar = IConsoleManager::Get().FindConsoleVariable(Unreal::toTCharPtr("r.GBufferFormat"));
+            SP_ASSERT(cvar);
+            if (cvar->GetInt() != 1) {
+                SP_LOG("WARNING: r.GBufferFormat is ", cvar->GetInt(), " (expected 1), so reading GBuffer values using UInt8 may lose precision.");
+            }
+        }
     }
 
     // Save the user's state that we modify below, so Terminate() can restore it exactly.
@@ -242,11 +275,11 @@ void USpSceneCaptureComponent2D::Initialize()
 
     if (MeshProxyComponentManagerClass) {
         PrimitiveRenderMode = ESceneCapturePrimitiveRenderMode::PRM_UseShowOnlyList;
-        for (auto manager : UnrealUtils::findActorsByClass<ASpMeshProxyComponentManager>(MeshProxyComponentManagerClass, GetWorld())) {
-            ShowOnlyActors.Add(manager);
-        }
+        ASpMeshProxyComponentManager* manager = UnrealUtils::findActorByClass<ASpMeshProxyComponentManager>(MeshProxyComponentManagerClass, GetWorld()); // add exactly one manager to the show list
+        ShowOnlyActors.Add(manager);
     } else {
-        for (auto manager : UnrealUtils::findActorsByType<ASpMeshProxyComponentManager>(GetWorld())) {
+        std::vector<ASpMeshProxyComponentManager*> managers = UnrealUtils::findActorsByType<ASpMeshProxyComponentManager>(GetWorld()); // a scene might have a non-visualizer and a visualizer manager, so hide both
+        for (auto manager : managers) {
             HiddenActors.Add(manager);
         }
     }
@@ -319,7 +352,15 @@ void USpSceneCaptureComponent2D::Initialize()
 
         PostProcessSettings.AddBlendable(user_scene_texture_material_desc.Material, 1.0f);
 
-        // allocate memory
+        // Allocate memory. The engine allocates each UserSceneTexture using the scene color format (see FMinimalSceneTextures::FindOrAddUserSceneTexture(...)
+        // in Engine/Source/Runtime/Renderer/Private/SceneTextures.cpp), so it is not possible to choose a format per UserSceneTexture.
+        // Moreover, the scene color format is always PF_FloatRGBA when a UserSceneTexture is written during a scene
+        // capture, regardless of r.SceneColorFormat. This is because post-processing is disabled for all scene capture
+        // sources except SCS_FinalColorLDR, SCS_FinalColorHDR, and SCS_FinalToneCurveHDR (see CaptureNeedsSceneColor(...)
+        // in Engine/Source/Runtime/Renderer/Private/SceneCaptureRendering.cpp), and these sources require an alpha
+        // channel (see SceneCaptureRequiresAlphaChannel(...) in Engine/Source/Runtime/Renderer/Private/SceneRendering.cpp),
+        // which forces PF_FloatRGBA (see GetSceneColorFormat(...) in Engine/Source/Runtime/Engine/Private/SceneTexturesConfig.cpp).
+        // So we can always use 4-channel Float16 here, and we assert that the format is PF_FloatRGBA in postRenderViewFamily_RenderThread(...).
 
         int height = FMath::DivideAndRoundUp(Height, user_scene_texture_material_desc.ResolutionDivisorHeight);
         int width = FMath::DivideAndRoundUp(Width, user_scene_texture_material_desc.ResolutionDivisorWidth);
@@ -357,7 +398,11 @@ void USpSceneCaptureComponent2D::Initialize()
         }
     }
 
-    // initialize state for capturing explicitly when world rendering is disabled
+    // initialize state for capturing explicitly at the end of each world tick
+
+    // Orthographic tiling renders one tile per frame, and advancing to the next tile is implemented in
+    // USceneCaptureComponent2D::TickComponent(...), which we skip (see TickComponent(...) above).
+    SP_ASSERT(!(GetEnableOrthographicTiling() && ProjectionType == ECameraProjectionMode::Orthographic));
 
     if (bCaptureEveryFrame) {
         world_tick_end_handle_ = FWorldDelegates::OnWorldTickEnd.AddUObject(this, &USpSceneCaptureComponent2D::worldTickEndHandler);
@@ -449,7 +494,7 @@ void USpSceneCaptureComponent2D::Terminate()
         end_frame_handle_.Reset();
     }
 
-    // terminate state for capturing explicitly when world rendering is disabled
+    // terminate state for capturing explicitly at the end of each world tick
     if (bCaptureEveryFrame) {
         FWorldDelegates::OnWorldTickEnd.Remove(world_tick_end_handle_);
         world_tick_end_handle_.Reset();
@@ -732,27 +777,29 @@ bool USpSceneCaptureComponent2D::showFlagsNeedSceneViewExtension() const
 
 void USpSceneCaptureComponent2D::worldTickEndHandler(UWorld* world, ELevelTick level_tick, float delta_seconds)
 {
-    // When bCaptureEveryFrame is true, TickComponent() queues a deferred capture, which is normally rendered when
-    // the game viewport begins rendering its view family. But if the game viewport has bDisableWorldRendering set,
-    // then the game viewport never begins rendering its view family, so the deferred capture is never rendered. So
-    // in this case, we render the capture explicitly. We do this after the world has finished ticking (i.e., after
-    // the game thread state for this frame is final), and before any OnEndFrame handlers execute (i.e., before any
-    // readback for this frame is enqueued), so data visibility matches the case where world rendering is enabled. We
-    // use OnWorldTickEnd rather than OnWorldPostActorTick because the latter isn't broadcast when the game is paused,
-    // but our TickComponent() still executes when the game is paused (see bTickEvenWhenPaused above). We don't call
-    // CaptureScene() because it emits a warning when bCaptureEveryFrame is true, so we replicate its implementation
-    // here. Note that don't set bSuppressGpuCaptureOrDump = false like CaptureScene() does, because this isn't an
-    // explicit capture request. See here:
-    //     Engine/Source/Runtime/Engine/Private/Components/SceneCaptureComponent.cpp.
+    // When bCaptureEveryFrame is true, USceneCaptureComponent2D::TickComponent(...) adds this component to the engine's
+    // deferred capture queue, which is rendered when a viewport for this world begins rendering its view family (see
+    // SceneCaptureUpdateDeferredCapturesInternal(...) in Engine/Source/Runtime/Engine/Private/Components/SceneCaptureComponent.cpp).
+    // But we can't rely on this behavior. If a game viewport has bDisableWorldRendering set, then it never begins
+    // rendering its view family. And editor viewports skip rendering in various situations (e.g., when realtime is
+    // disabled, when Slate is throttling, or when the viewport isn't visible; see UEditorEngine::UpdateSingleViewportClient(...)
+    // in Engine/Source/Editor/UnrealEd/Private/EditorEngine.cpp). In these cases, the deferred capture would not be
+    // rendered. So we skip USceneCaptureComponent2D::TickComponent(...) (see TickComponent(...) above), and we always
+    // render the capture explicitly here instead, so the capture is rendered exactly once per world tick. We don't
+    // call USceneCaptureComponent::UpdateDeferredCaptures(...) here because it would render and remove every capture
+    // in the queue for this world, which could interfere with capture components that aren't managed by SPEAR.
+
+    // We render the capture after the world has finished ticking (i.e., after the game thread state for this frame
+    // is final), and before any OnEndFrame handlers execute (i.e., before any readback for this frame is enqueued),
+    // which matches when the deferred capture would be rendered. We use OnWorldTickEnd rather than OnWorldPostActorTick
+    // because the latter isn't broadcast when the game is paused, but our TickComponent(...) still executes when the
+    // game is paused (see bTickEvenWhenPaused above). We don't call CaptureScene() because it emits a warning when
+    // bCaptureEveryFrame is true, so we replicate its implementation here. Note that we don't set
+    // bSuppressGpuCaptureOrDump = false like CaptureScene() does, because this isn't an explicit capture request.
 
     SP_ASSERT(bCaptureEveryFrame);
 
     if (world != GetWorld()) {
-        return;
-    }
-
-    UGameViewportClient* game_viewport_client = world->GetGameViewport();
-    if (!game_viewport_client || !game_viewport_client->bDisableWorldRendering) {
         return;
     }
 

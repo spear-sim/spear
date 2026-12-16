@@ -97,7 +97,11 @@ def to_spear_transform_from_json_component(json_component):
     is_absolute_location = json_component["editor_properties"]["absolute_location"]
     is_absolute_rotation = json_component["editor_properties"]["absolute_rotation"]
     is_absolute_scale = json_component["editor_properties"]["absolute_scale"]
-    return transform, is_absolute_location, is_absolute_rotation, is_absolute_scale
+    return {
+        "transform": transform,
+        "is_absolute_location": is_absolute_location,
+        "is_absolute_rotation": is_absolute_rotation,
+        "is_absolute_scale": is_absolute_scale}
 
 # JSON vector
 

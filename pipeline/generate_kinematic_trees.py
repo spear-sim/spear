@@ -74,8 +74,11 @@ def get_kinematic_tree_node(actor_name, component_desc, component_is_root_within
     # Only process SceneComponents with no absolute transforms.
     if component_desc["class"] in unreal_geometry_utils.scene_component_classes and not _any_component_transform_absolute(component_desc=component_desc):
 
-        transform_parent_component_from_current_component, is_absolute_location, is_absolute_rotation, is_absolute_scale = \
-            spear.json.to_spear_transform_from_json_component(json_component=component_desc)
+        transform = spear.json.to_spear_transform_from_json_component(json_component=component_desc)
+        transform_parent_component_from_current_component = transform["transform"]
+        is_absolute_location = transform["is_absolute_location"]
+        is_absolute_rotation = transform["is_absolute_rotation"]
+        is_absolute_scale = transform["is_absolute_scale"]
 
         transform_node_from_current_component = spear.math.compose_component_transforms(
             transforms=[transform_node_from_parent_component, transform_parent_component_from_current_component],
@@ -174,8 +177,11 @@ def get_kinematic_tree_node(actor_name, component_desc, component_is_root_within
 
                     physics_constraint_component_desc = physics_constraint_component_descs[0]
 
-                    transform_current_component_from_child_physics_constraint_component, is_absolute_location, is_absolute_rotation, is_absolute_scale = \
-                        spear.json.to_spear_transform_from_json_component(json_component=physics_constraint_component_desc)
+                    transform = spear.json.to_spear_transform_from_json_component(json_component=physics_constraint_component_desc)
+                    transform_current_component_from_child_physics_constraint_component = transform["transform"]
+                    is_absolute_location = transform["is_absolute_location"]
+                    is_absolute_rotation = transform["is_absolute_rotation"]
+                    is_absolute_scale = transform["is_absolute_scale"]
 
                     transform_node_from_child_physics_constraint_component = spear.math.compose_component_transforms(
                         transforms=[transform_node_from_current_component, transform_current_component_from_child_physics_constraint_component],

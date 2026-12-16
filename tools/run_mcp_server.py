@@ -25,8 +25,11 @@ import traceback
 #
 
 _allowed_builtin_names = [
-    "abs", "all", "any", "bool", "dict", "enumerate", "Exception", "float", "int", "isinstance", "KeyError", "len", "list", "max", "min", "range",
-    "RuntimeError", "set", "sorted", "str", "sum", "tuple", "TypeError", "ValueError", "zip"]
+    "abs", "all", "any", "ArithmeticError", "AssertionError", "AttributeError", "bin", "bool", "bytes", "callable", "chr", "complex", "dict",
+    "divmod", "enumerate", "Exception", "filter", "float", "format", "frozenset", "hash", "hex", "IndexError", "int", "isinstance", "iter",
+    "KeyError", "len", "list", "LookupError", "map", "max", "min", "next", "NotImplementedError", "oct", "ord", "OverflowError", "pow", "range",
+    "repr", "reversed", "round", "RuntimeError", "set", "slice", "sorted", "StopIteration", "str", "sum", "tuple", "TypeError", "ValueError",
+    "ZeroDivisionError", "zip"]
 
 _allowed_builtins_str = "{" + ", ".join([ f"'{name}': {name}" for name in _allowed_builtin_names ]) + "}"
 _allowed_safe_import_names = ["_strptime", "copy", "datetime", "inspect", "json", "math", "numpy", "re", "time", "traceback"]
@@ -36,8 +39,8 @@ _banned_names = {
     "__bases__", "__builtins__", "__class__", "__code__", "__dict__", "__func__", "__getattr__", "__getattribute__", "__getitem__", "__getstate__",
     "__globals__", "__import__", "__locals__", "__reduce__", "__reduce_ex__", "__self__", "__subclasses__", "__traceback__", "__wrapped__", "bltns", "builtins",
     "compile", "delattr", "eval", "exec", "f_builtins", "f_globals", "get_default_log_enabled", "get_editor", "get_game", "getattr", "getattr_static",
-    "importlib", "inspect", "log_utils", "open", "OpenLevel", "os", "pathlib", "print", "python_service", "register_log_func", "remove_path", "save", "savez",
-    "savez_compressed", "savetxt", "set_default_log_enabled", "setattr", "shutil", "socket", "subprocess", "sys", "tofile", "traceback", "unregister_log_func"}
+    "importlib", "inspect", "log_utils", "open", "OpenLevel", "os", "pathlib", "print", "python_service", "register_log_func", "remove_path",
+    "set_default_log_enabled", "setattr", "shutil", "socket", "subprocess", "sys", "traceback", "unregister_log_func"}
 
 _exec_namespace_names = [
     "after_execute", "before_execute", "copy", "datetime", "editor", "game", "instance", "json", "math", "np", "re", "spear", "time", "viewport_desc"]
@@ -46,6 +49,12 @@ _save_dir = spear.path.realpath(os.path.dirname(__file__), "tmp", "spear_mcp")
 _max_image_dim = 512
 
 _stable_name_camera_sensor = "__SP_CAMERA_SENSOR__"
+_camera_component_names = {
+    "final_tone_curve_hdr": "DefaultSceneRoot.final_tone_curve_hdr",
+    "object_ids_uint8": "DefaultSceneRoot.sp_object_ids_uint8",
+    "sp_depth_meters": "DefaultSceneRoot.sp_depth_meters",
+    "sp_world_position": "DefaultSceneRoot.sp_world_position",
+    "world_normal": "DefaultSceneRoot.world_normal"}
 _M_hypersim_camera_from_unreal_camera = np.matrix([[0, 1, 0], [0, 0, 1], [-1, 0, 0]], dtype=np.float32)
 
 
@@ -375,9 +384,14 @@ def _initialize_actors():
 
     with _instance.begin_frame():
 
-        # find and remove leaked actors
+        # Find and remove leaked actors that we created previously. Note that in case of a leak, the
+        # components we find here are new UnrealObject objects, so there is no need to call terminate_sp_funcs().
+        # We therefore only call Terminate().
 
         for actor in world_scoped_services.unreal_service.find_actors_by_name(actor_name=_stable_name_camera_sensor, uclass="AActor"):
+            for component_name in _camera_component_names.values():
+                component = world_scoped_services.unreal_service.get_component_by_name(actor=actor, component_name=component_name, uclass="USpSceneCaptureComponent2D")
+                component.Terminate()
             world_scoped_services.unreal_service.destroy_actor(actor=actor)
 
         # initialize segmentation service
@@ -400,16 +414,11 @@ def _initialize_actors():
         # spawn camera sensor
 
         bp_cam_uclass = world_scoped_services.unreal_service.load_class(uclass="AActor", name="/SpContent/Blueprints/BP_CameraSensor.BP_CameraSensor_C")
-        world_desc["camera_sensor"] = world_scoped_services.unreal_service.spawn_actor(uclass=bp_cam_uclass, spawn_parameters={"ObjectFlags": ["RF_Transient"]})
+        world_desc["camera_sensor"] = world_scoped_services.unreal_service.spawn_actor(uclass=bp_cam_uclass, spawn_parameters={"ObjectFlags": ["RF_Transient"], "bHideFromSceneOutliner": True})
         world_scoped_services.unreal_service.set_stable_name_for_actor(actor=world_desc["camera_sensor"], stable_name=_stable_name_camera_sensor)
 
         # get camera components
-        world_desc["camera_components"] = {
-            "final_tone_curve_hdr": world_scoped_services.unreal_service.get_component_by_name(actor=world_desc["camera_sensor"], component_name="DefaultSceneRoot.final_tone_curve_hdr", uclass="USpSceneCaptureComponent2D"),
-            "object_ids_uint8": world_scoped_services.unreal_service.get_component_by_name(actor=world_desc["camera_sensor"], component_name="DefaultSceneRoot.sp_object_ids_uint8", uclass="USpSceneCaptureComponent2D"),
-            "sp_depth_meters": world_scoped_services.unreal_service.get_component_by_name(actor=world_desc["camera_sensor"], component_name="DefaultSceneRoot.sp_depth_meters", uclass="USpSceneCaptureComponent2D"),
-            "sp_world_position": world_scoped_services.unreal_service.get_component_by_name(actor=world_desc["camera_sensor"], component_name="DefaultSceneRoot.sp_world_position", uclass="USpSceneCaptureComponent2D"),
-            "world_normal": world_scoped_services.unreal_service.get_component_by_name(actor=world_desc["camera_sensor"], component_name="DefaultSceneRoot.world_normal", uclass="USpSceneCaptureComponent2D")}
+        world_desc["camera_components"] = { k: world_scoped_services.unreal_service.get_component_by_name(actor=world_desc["camera_sensor"], component_name=v, uclass="USpSceneCaptureComponent2D") for k, v in _camera_component_names.items() }
 
         # align camera with viewport and configure components
         world_scoped_services.viewport_service.align_camera_with_viewport(
@@ -474,7 +483,9 @@ def _get_image_data(world_desc, key):
         raw_world_normal = camera_components["world_normal"].read_pixels()["arrays"]["data"].copy()
 
         # get segmentation data via segmentation service
-        segmentation_id_image, segmentation_id_descs = world_scoped_services.segmentation_service.get_segmentation_data(object_ids_bgra_uint8_image=raw_object_ids_uint8)
+        segmentation_data = world_scoped_services.segmentation_service.get_segmentation_data(object_ids_bgra_uint8_image=raw_object_ids_uint8)
+        segmentation_id_image = segmentation_data["id_image"]
+        segmentation_id_descs = segmentation_data["id_descs"]
 
     # convert raw buffers to preferred formats
 

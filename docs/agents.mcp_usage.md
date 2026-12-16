@@ -54,9 +54,8 @@ __reduce__, __reduce_ex__, __self__, __subclasses__, __traceback__, __wrapped__,
 bltns, builtins, compile, delattr, eval, exec, f_builtins, f_globals,
 get_default_log_enabled, get_editor, get_game, getattr, getattr_static,
 importlib, inspect, log_utils, open, OpenLevel, os, pathlib, print, python_service,
-register_log_func, remove_path, save, savez, savez_compressed, savetxt,
-set_default_log_enabled, setattr, shutil, socket, subprocess, sys, tofile,
-traceback, unregister_log_func
+register_log_func, remove_path, set_default_log_enabled, setattr, shutil, socket,
+subprocess, sys, traceback, unregister_log_func
 ```
 
 Agent-defined variables persist across calls. If the world changes (e.g., user opens a different level), agent variables are automatically cleared.
@@ -106,6 +105,7 @@ Scene metadata from Unreal is unreliable for spatial/visual tasks. Treat the ren
 - If a C++ exception or assert occurs, the server automatically recovers on the next call.
 - If `execute_code` leaves a dangling `begin_frame` without `end_frame`, the server cleans it up automatically.
 - The tool response always reports current status, including whether variables and images are stale.
+- If the MCP server process itself crashes (e.g., a segfault from reading a freed shared memory array, see **Reading pixels** below), the tool call fails with "MCP transport closed" and `mcp_server.log` simply stops, with no traceback. On macOS, look for a `python3.11-*.ips` crash report in `~/Library/Logs/DiagnosticReports/`.
 
 ## Logging
 
@@ -146,6 +146,15 @@ To work with those handles:
 
 - **Handle → UnrealObject** (usually needed to call methods on the segmented actor/component/material): `obj = game.get_unreal_object(uobject=handle, with_sp_funcs=False)`. Use `editor.get_unreal_object(...)` for editor-world objects. Must be called inside `with instance.begin_frame()` or `with instance.end_frame()`.
 - **UnrealObject → handle** (rarely needed): `obj.uobject` returns an `SpHandle`. The only common reason to reach for this is comparing an `UnrealObject` against a handle from `segmentation_id_descs` (e.g., `m.uobject == desc["NonProxyMaterial"]`). To pass a wrapped object to a UFUNCTION, pass the `UnrealObject` itself — do not extract the handle.
+
+## Reading pixels
+
+When a `USpSceneCaptureComponent2D` has `bUseSharedMemory=True` (the default) and the server is local, the arrays returned by `read_pixels()` are NumPy views directly into the component's shared memory, not copies. They are volatile:
+
+- Their contents can be overwritten by any later readback on the same component (e.g., the next `read_pixels()` call, or a render-thread copy in a buffered mode).
+- Their memory is unmapped by `terminate_sp_funcs()` and freed by `Terminate()`. Touching an array after that segfaults the MCP server process (see **Error recovery**).
+
+If you need the data after the next readback, or after tearing down the component, copy it first, e.g., `data = component.read_pixels()["arrays"]["data"].copy()`, as `tools/run_mcp_server.py` does.
 
 ## Actor naming
 

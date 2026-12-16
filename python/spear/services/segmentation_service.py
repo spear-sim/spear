@@ -20,22 +20,23 @@ class SegmentationService(spear.Service):
             unreal_service=unreal_service,
             config=config)
 
-        self.proxy_component_manager = None
+        self._proxy_component_manager = None
+        self._reserved_id = None
 
     def initialize(self):
         proxy_component_managers = self.unreal_service.find_actors_by_class_as_dict(uclass="ASpObjectIdsProxyComponentManager")
         if len(proxy_component_managers) == 0:
             spear.log("No proxy component manager detected, spawning...")
-            self.proxy_component_manager = self.unreal_service.spawn_actor(uclass="ASpObjectIdsProxyComponentManager", spawn_parameters={"ObjectFlags": ["RF_Transient"], "bHideFromSceneOutliner": True})
-            self.unreal_service.try_set_stable_name_for_actor(actor=self.proxy_component_manager, stable_name=_sp_object_ids_proxy_component_manager_name)
-            self.proxy_component_manager.Initialize()
+            self._proxy_component_manager = self.unreal_service.spawn_actor(uclass="ASpObjectIdsProxyComponentManager", spawn_parameters={"ObjectFlags": ["RF_Transient"], "bHideFromSceneOutliner": True})
+            self.unreal_service.try_set_stable_name_for_actor(actor=self._proxy_component_manager, stable_name=_sp_object_ids_proxy_component_manager_name)
+            self._proxy_component_manager.Initialize()
             spear.log("Finished spawning.")
         elif len(proxy_component_managers) == 1:
             if _sp_object_ids_proxy_component_manager_name in proxy_component_managers.keys():
                 spear.log("Proxy component manager detected, reinitializing...")
-                self.proxy_component_manager = proxy_component_managers[_sp_object_ids_proxy_component_manager_name]
-                self.proxy_component_manager.Terminate()
-                self.proxy_component_manager.Initialize()
+                self._proxy_component_manager = proxy_component_managers[_sp_object_ids_proxy_component_manager_name]
+                self._proxy_component_manager.Terminate()
+                self._proxy_component_manager.Initialize()
                 spear.log("Finished reinitializing.")
             else:
                 spear.log("Unexpected proxy component manager detected, giving up...")
@@ -44,14 +45,18 @@ class SegmentationService(spear.Service):
             spear.log("Multiple proxy component managers detected, giving up...")
             assert False
 
+        # cache the reserved ID, which is never allocated and is used as the clear color (see MeshProxyComponentManager::getReservedId())
+        self._reserved_id = self._proxy_component_manager.GetReservedId()
+
     def terminate(self):
-        if self.proxy_component_manager is not None:
-            self.proxy_component_manager.Terminate()
-            self.unreal_service.destroy_actor(actor=self.proxy_component_manager)
-            self.proxy_component_manager = None
+        self._reserved_id = None
+        if self._proxy_component_manager is not None:
+            self._proxy_component_manager.Terminate()
+            self.unreal_service.destroy_actor(actor=self._proxy_component_manager)
+            self._proxy_component_manager = None
 
     def get_mesh_proxy_geometry_descs(self, include_debug_info=False, raw_mesh_proxy_geometry_descs=None, as_raw=None, as_global=None, as_visible=None):
-        assert self.proxy_component_manager is not None
+        assert self._proxy_component_manager is not None
 
         if as_raw is not None:
             assert as_raw
@@ -71,7 +76,7 @@ class SegmentationService(spear.Service):
             raw_descs = raw_mesh_proxy_geometry_descs
         else:
             spear.log("Getting mesh proxy geometry descs...")
-            raw_descs = self.proxy_component_manager.GetMeshProxyGeometryDescs(bIncludeDebugInfo=include_debug_info)
+            raw_descs = self._proxy_component_manager.GetMeshProxyGeometryDescs(bIncludeDebugInfo=include_debug_info)
             spear.log("Finished getting mesh proxy geometry descs.")
 
         descs = []
@@ -100,7 +105,7 @@ class SegmentationService(spear.Service):
             return descs
 
     def get_segmentation_data(self, object_ids_bgra_uint8_image=None, object_ids_rgba_float16_image=None, include_debug_info=False, mesh_proxy_geometry_descs=None, as_raw=None, as_global=None, as_visible=None):
-        assert self.proxy_component_manager is not None
+        assert self._proxy_component_manager is not None
 
         if object_ids_bgra_uint8_image is not None:
             assert object_ids_rgba_float16_image is None
@@ -129,19 +134,17 @@ class SegmentationService(spear.Service):
         else:
             assert False
 
+        # The reserved ID is never allocated, and is used as the render target's clear color (see USpSceneCaptureComponent2D::Initialize()),
+        # so any reserved ID pixel indicates that the image was never rendered.
+        assert not np.any(raw_id_image == self._reserved_id)
+
         # get global descs or use caller-provided descs
         if mesh_proxy_geometry_descs is not None:
             global_descs = mesh_proxy_geometry_descs
         else:
             global_descs = self.get_mesh_proxy_geometry_descs(include_debug_info=include_debug_info, as_raw=as_raw, as_global=as_global, as_visible=as_visible)
 
-        if as_raw:
-            return raw_id_image, global_descs
-
-        # caller-provided descs must be sorted for as_global and as_visible
         global_raw_ids = np.array([ desc["ProxyId"] for desc in global_descs ])
-        if mesh_proxy_geometry_descs is not None:
-            assert np.all(global_raw_ids[:-1] <= global_raw_ids[1:])
 
         # get visible raw IDs in the image and their inverse mapping
         visible_raw_ids, visible_raw_ids_inverse = np.unique(raw_id_image, return_inverse=True)
@@ -151,6 +154,7 @@ class SegmentationService(spear.Service):
             spear.log("visible_raw_ids: ", visible_raw_ids)
             spear.log("global_raw_ids: ", global_raw_ids)
             spear.log("visible_raw_ids not in global_raw_ids: ", visible_raw_ids_not_in_global_raw_ids)
+            spear.log("reserved_id: ", self._reserved_id)
 
             if self.config.SPEAR.SEGMENTATION_SERVICE.VISUAL_DEBUGGING:
                 import cv2
@@ -173,6 +177,14 @@ class SegmentationService(spear.Service):
         # verify all visible raw IDs are known to the manager
         assert np.all(np.isin(visible_raw_ids, global_raw_ids))
 
+        if as_raw:
+            return {"id_image": raw_id_image, "id_descs": global_descs}
+
+        # as_global or as_visible: global descs must be sorted by ID for np.searchsorted(...) below, descs returned by
+        # get_mesh_proxy_geometry_descs(...) are already sorted, so we only need to check caller-provided descs
+        if mesh_proxy_geometry_descs is not None:
+            assert np.all(global_raw_ids[:-1] <= global_raw_ids[1:])
+
         # map visible raw IDs to global array indices via searchsorted (both arrays are sorted)
         visible_global_ids = np.searchsorted(global_raw_ids, visible_raw_ids)
 
@@ -180,7 +192,7 @@ class SegmentationService(spear.Service):
         global_id_image = visible_global_ids[visible_raw_ids_inverse].reshape(raw_id_image.shape)
 
         if as_global:
-            return global_id_image, global_descs
+            return {"id_image": global_id_image, "id_descs": global_descs}
 
         # ensure the background entry (global index 0) is always included
         if 0 not in visible_global_ids:
@@ -194,43 +206,43 @@ class SegmentationService(spear.Service):
         global_visible_ids[visible_global_ids] = np.arange(len(visible_global_ids))
         visible_id_image = global_visible_ids[global_id_image]
 
-        return visible_id_image, visible_descs
+        return {"id_image": visible_id_image, "id_descs": visible_descs}
 
     #
     # Allow/ignore lists
     #
 
     def get_allowed_actors(self):
-        assert self.proxy_component_manager is not None
-        return self.proxy_component_manager.GetAllowedActors()
+        assert self._proxy_component_manager is not None
+        return self._proxy_component_manager.GetAllowedActors()
 
     def set_allowed_actors(self, allowed_actors):
-        assert self.proxy_component_manager is not None
-        self.proxy_component_manager.SetAllowedActors(AllowedActors=allowed_actors)
+        assert self._proxy_component_manager is not None
+        self._proxy_component_manager.SetAllowedActors(AllowedActors=allowed_actors)
 
     def get_allowed_components(self):
-        assert self.proxy_component_manager is not None
-        return self.proxy_component_manager.GetAllowedComponents()
+        assert self._proxy_component_manager is not None
+        return self._proxy_component_manager.GetAllowedComponents()
 
     def set_allowed_components(self, allowed_components):
-        assert self.proxy_component_manager is not None
-        self.proxy_component_manager.SetAllowedComponents(AllowedComponents=allowed_components)
+        assert self._proxy_component_manager is not None
+        self._proxy_component_manager.SetAllowedComponents(AllowedComponents=allowed_components)
 
     def get_ignored_actors(self):
-        assert self.proxy_component_manager is not None
-        return self.proxy_component_manager.GetIgnoredActors()
+        assert self._proxy_component_manager is not None
+        return self._proxy_component_manager.GetIgnoredActors()
 
     def set_ignored_actors(self, ignored_actors):
-        assert self.proxy_component_manager is not None
-        self.proxy_component_manager.SetIgnoredActors(IgnoredActors=ignored_actors)
+        assert self._proxy_component_manager is not None
+        self._proxy_component_manager.SetIgnoredActors(IgnoredActors=ignored_actors)
 
     def get_ignored_components(self):
-        assert self.proxy_component_manager is not None
-        return self.proxy_component_manager.GetIgnoredComponents()
+        assert self._proxy_component_manager is not None
+        return self._proxy_component_manager.GetIgnoredComponents()
 
     def set_ignored_components(self, ignored_components):
-        assert self.proxy_component_manager is not None
-        self.proxy_component_manager.SetIgnoredComponents(IgnoredComponents=ignored_components)
+        assert self._proxy_component_manager is not None
+        self._proxy_component_manager.SetIgnoredComponents(IgnoredComponents=ignored_components)
 
     #
     # Explicit update functions. The default behavior of SegmentationService is to automatically update its
@@ -246,17 +258,17 @@ class SegmentationService(spear.Service):
     #
 
     def update(self):
-        assert self.proxy_component_manager is not None
-        return self.proxy_component_manager.Update()
+        assert self._proxy_component_manager is not None
+        return self._proxy_component_manager.Update()
 
     def rebuild(self):
-        assert self.proxy_component_manager is not None
-        return self.proxy_component_manager.Rebuild()
+        assert self._proxy_component_manager is not None
+        return self._proxy_component_manager.Rebuild()
 
     def get_update_every_tick(self):
-        assert self.proxy_component_manager is not None
-        return self.proxy_component_manager.bUpdateProxyComponentsEveryTick.get()
+        assert self._proxy_component_manager is not None
+        return self._proxy_component_manager.bUpdateProxyComponentsEveryTick.get()
 
     def set_update_every_tick(self, update_every_tick):
-        assert self.proxy_component_manager is not None
-        self.proxy_component_manager.bUpdateProxyComponentsEveryTick = update_every_tick
+        assert self._proxy_component_manager is not None
+        self._proxy_component_manager.bUpdateProxyComponentsEveryTick = update_every_tick

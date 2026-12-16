@@ -269,6 +269,7 @@ public:
     // UActorComponent interface
     void BeginPlay() override;
     void EndPlay(const EEndPlayReason::Type end_play_reason) override;
+    void TickComponent(float delta_time, ELevelTick level_tick, FActorComponentTickFunction* this_tick_function) override;
 
     UFUNCTION(BlueprintCallable, CallInEditor, Category="SPEAR")
     void Initialize();
@@ -542,7 +543,7 @@ private:
     bool request_override_is_offline_render_ = false;
     bool request_is_offline_render_ = false;
 
-    // State for capturing explicitly when world rendering is disabled
+    // State for capturing explicitly at the end of each world tick
     FDelegateHandle world_tick_end_handle_;
 
     // Additional state for measuring "standalone" and "standalone + extra work" frame rates

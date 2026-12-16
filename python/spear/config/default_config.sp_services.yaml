@@ -88,6 +88,12 @@ SP_SERVICES:
     OVERRIDE_GLOBAL_DEFAULT_GAME_MODE: False
     GLOBAL_DEFAULT_GAME_MODE: ""
 
+    # Override the "Rendering" show flag in all level editor viewports at startup, in case it was disabled by
+    # ViewportService.set_viewport_rendering_enabled(...) and then saved to EditorPerProjectUserSettings.ini.
+
+    OVERRIDE_EDITOR_VIEWPORT_RENDERING_SHOW_FLAG: True
+    EDITOR_VIEWPORT_RENDERING_SHOW_FLAG: True
+
     # Override benchmarking and fixed delta time.
 
     OVERRIDE_BENCHMARKING: True

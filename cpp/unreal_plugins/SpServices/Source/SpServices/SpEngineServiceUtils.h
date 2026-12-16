@@ -16,7 +16,7 @@
 #include "SpServices/EngineService.h"
 #include "SpServices/SpServices.h"
 
-#include "SpEngineService.generated.h"
+#include "SpEngineServiceUtils.generated.h"
 
 UCLASS()
 class USpEngineServiceUtils : public UBlueprintFunctionLibrary
