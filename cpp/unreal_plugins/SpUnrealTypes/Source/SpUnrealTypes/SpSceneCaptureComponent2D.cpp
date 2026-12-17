@@ -248,11 +248,11 @@ void USpSceneCaptureComponent2D::Initialize()
         SP_ASSERT(!GetEnableOrthographicTiling());
     }
 
-    // When the HitProxies show flag is enabled, we render a hit proxy pass ourselves instead of calling
+    // When the HitProxies show flag is enabled, we render a hit proxy pass ourselves after calling
     // USceneCaptureComponent2D::UpdateSceneCaptureContents(...) (see renderHitProxies(...) below). This pass
-    // doesn't execute any scene view extension callbacks, and it always renders the raw hit proxy IDs as
-    // 8-bit BGRA values, so we validate the relevant component state here. We validate the render target
-    // state after creating the render target below.
+    // overwrites the render target, doesn't execute any scene view extension callbacks, and it always renders the raw
+    // hit proxy IDs as 8-bit BGRA values, so we validate the relevant component state here. We validate the render
+    // target state after creating the render target below.
     if (showFlagsNeedHitProxyRendering()) {
         SP_ASSERT(GIsEditor); // hit proxies are only allocated in the editor, see FScene::RequiresHitProxies() in Engine/Source/Runtime/Renderer/Private/RendererScene.cpp
         SP_ASSERT(BufferingMode != ESpBufferingMode::DoubleBuffered);
@@ -1406,6 +1406,18 @@ void USpSceneCaptureComponent2D::copyPixelsFromStagingToCPU_RenderThread(FRHIGPU
 
         SP_ASSERT(scene);
         SP_ASSERT(TextureTarget);
+
+        // The hit proxy pass doesn't update any groom geometry, and instead reuses the groom geometry that was most
+        // recently computed by a regular render (see HairStrands::DrawHitProxies(...) in Engine/Source/Runtime/Renderer/Private/HairStrands/HairStrandsVisibility.cpp).
+        // Groom components swap their current and previous geometry buffers when they tick, so if there is no regular
+        // render between the most recent swap and our hit proxy pass, the hit proxy pass will render stale groom
+        // geometry (see UGroomComponent::TickComponent(...) in Engine/Plugins/Runtime/HairStrands/Source/HairStrandsCore/Private/GroomComponent.cpp).
+        // So we render a regular scene capture with the same view immediately before our hit proxy pass, which also
+        // ensures that groom LODs are selected for our view. Both renders are enqueued from the game thread without
+        // any game thread work in between, so no swaps can happen between them. The hit proxy pass overwrites the
+        // render target, so the regular scene capture output is discarded. Note that the regular scene capture
+        // ignores the HitProxies show flag (see the comment at the top of this function).
+        USceneCaptureComponent2D::UpdateSceneCaptureContents(scene);
 
         UWorld* world = scene->GetWorld();
         SP_ASSERT(world);
