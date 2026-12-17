@@ -248,11 +248,11 @@ void USpSceneCaptureComponent2D::Initialize()
         SP_ASSERT(!GetEnableOrthographicTiling());
     }
 
-    // When the HitProxies show flag is enabled, we render a hit proxy pass ourselves after calling
-    // USceneCaptureComponent2D::UpdateSceneCaptureContents(...) (see renderHitProxies(...) below). This pass
-    // overwrites the render target, doesn't execute any scene view extension callbacks, and it always renders the raw
-    // hit proxy IDs as 8-bit BGRA values, so we validate the relevant component state here. We validate the render
-    // target state after creating the render target below.
+    // When the HitProxies show flag is enabled, we render a hit proxy pass ourselves after calling USceneCaptureComponent2D::UpdateSceneCaptureContents(...)
+    // (see renderHitProxies(...) below). This pass overwrites the render target, doesn't execute any scene
+    // view extension callbacks, and it always renders the raw hit proxy IDs as 8-bit BGRA values, so we
+    // validate the relevant component state here. We validate the render target state after creating the
+    // render target below.
     if (showFlagsNeedHitProxyRendering()) {
         SP_ASSERT(GIsEditor); // hit proxies are only allocated in the editor, see FScene::RequiresHitProxies() in Engine/Source/Runtime/Renderer/Private/RendererScene.cpp
         SP_ASSERT(BufferingMode != ESpBufferingMode::DoubleBuffered);
