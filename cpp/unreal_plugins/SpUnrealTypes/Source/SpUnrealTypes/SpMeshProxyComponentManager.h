@@ -13,17 +13,16 @@
 #include <Components/SkeletalMeshComponent.h>
 #include <Components/StaticMeshComponent.h>
 #include <Containers/Array.h>
-#include <Containers/UnrealString.h> // FString
-#include <Engine/EngineTypes.h>      // EBlendMode
+#include <Engine/EngineTypes.h>     // EBlendMode
 #include <GameFramework/Actor.h>
-#include <HAL/Platform.h>            // int32, int64
-#include <MaterialDomain.h>          // EMaterialDomain
+#include <HAL/Platform.h>           // int32, int64
+#include <MaterialDomain.h>         // EMaterialDomain
 #include <Materials/Material.h>
 #include <Materials/MaterialInstanceDynamic.h>
 #include <Materials/MaterialInterface.h>
 #include <Math/Color.h>
-#include <UObject/ObjectMacros.h>    // GENERATED_BODY, UCLASS, UFUNCTION, UPROPERTY
-#include <UObject/UObjectGlobals.h>  // LoadObject
+#include <UObject/ObjectMacros.h>   // GENERATED_BODY, UCLASS, UFUNCTION, UPROPERTY
+#include <UObject/UObjectGlobals.h> // LoadObject
 
 #include "SpCore/Assert.h"
 #include "SpCore/Log.h"
@@ -33,6 +32,7 @@
 #include "SpCore/UnrealUtils.h"
 
 #include "SpUnrealTypes/SpProxyComponentManager.h"
+#include "SpUnrealTypes/SpSegmentationIdDesc.h"
 
 #include "SpMeshProxyComponentManager.generated.h"
 
@@ -41,54 +41,10 @@ class UClass;
 class USceneComponent;
 
 //
-// FSpMeshProxyGeometryDesc is the UE-friendly representation of a MeshProxyGeometryDesc, returned by
-// ASpMeshProxyComponentManager::GetMeshProxyGeometryDescs().
-//
-
-USTRUCT(BlueprintType)
-struct FSpMeshProxyGeometryDesc
-{
-    GENERATED_BODY()
-public:
-    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPEAR")
-    int64 ProxyId = 0; // Id gets converted to ID by Unreal's JSON serialization code because of an FName collision
-
-    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPEAR")
-    bool bIsValid = false;
-
-    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPEAR")
-    FString NonProxyComponent = "0x0";
-    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPEAR")
-    FString NonProxyComponentStableName;
-    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPEAR")
-    FString NonProxyComponentUnrealName;
-
-    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPEAR")
-    FString NonProxyMaterial = "0x0";
-    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPEAR")
-    FString NonProxyMaterialUnrealName;
-
-    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPEAR")
-    FString Actor = "0x0";
-    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPEAR")
-    FString ActorStableName;
-    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPEAR")
-    FString ActorUnrealIdString;
-
-    // Optional debug info
-    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPEAR")
-    FString NonProxyComponentPropertiesString = "{}";
-    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPEAR")
-    FString NonProxyMaterialPropertiesString = "{}";
-    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPEAR")
-    FString ActorPropertiesString = "{}";
-};
-
-//
 // ASpMeshProxyComponentManager is an abstract ASpProxyComponentManager for UStaticMeshComponent and
 // USkeletalMeshComponent. It implements the ASpProxyComponentManager virtual hooks by calling into a
 // MeshProxyComponentManager for each of these component types, and exposes the MeshProxyComponentManager's state
-// (proxy geometry descs, allow and ignore lists, unregister delay) to Python. Derived classes own a concrete
+// (segmentation ID descs, allow and ignore lists, unregister delay) to Python. Derived classes own a concrete
 // MeshProxyComponentManager subclass and return it from getProxyComponentManager().
 //
 
@@ -108,7 +64,7 @@ public:
         #if WITH_EDITOR // defined in an auto-generated header
             if (IsInitialized() && bUpdateDebugInfoEveryTick) {
                 UnregisterDelayFrames = GetUnregisterDelayFrames();
-                MeshProxyGeometryDescs = GetMeshProxyGeometryDescs();
+                SegmentationIdDescs = GetSegmentationIdDescs();
             }
         #endif
     }
@@ -118,19 +74,19 @@ public:
     //
 
     UFUNCTION(BlueprintCallable, Category="SPEAR")
-    TArray<FSpMeshProxyGeometryDesc> GetMeshProxyGeometryDescs(bool bIncludeDebugInfo = false) const
+    TArray<FSpSegmentationIdDesc> GetSegmentationIdDescs(bool bIncludeDebugInfo = false) const
     {
         SP_ASSERT(IsInitialized());
 
-        TArray<FSpMeshProxyGeometryDesc> mesh_proxy_geometry_descs;
+        TArray<FSpSegmentationIdDesc> segmentation_id_descs;
 
         // explicitly add empty desc at index 0
-        mesh_proxy_geometry_descs.Add(FSpMeshProxyGeometryDesc());
+        segmentation_id_descs.Add(FSpSegmentationIdDesc());
 
         for (auto& [id, desc] : getProxyComponentManager()->getMeshProxyGeometryDescs()) {
-            FSpMeshProxyGeometryDesc mesh_proxy_geometry_desc;
-            mesh_proxy_geometry_desc.ProxyId = id;
-            mesh_proxy_geometry_desc.bIsValid = desc.is_valid_;
+            FSpSegmentationIdDesc segmentation_id_desc;
+            segmentation_id_desc.ProxyId  = id;
+            segmentation_id_desc.bIsValid = desc.is_valid_;
 
             // It is possible for desc.is_valid_ to be true, but for Unreal::toPtr(desc.non_proxy_component_) or
             // Unreal::toPtr(desc.non_proxy_material_) to return nullptr, e.g., if an actor gets destroyed after
@@ -139,37 +95,20 @@ public:
             if (desc.is_valid_) {
                 USceneComponent* component = Unreal::toPtr(desc.non_proxy_component_);
                 if (component) {
-                    mesh_proxy_geometry_desc.NonProxyComponent = Unreal::toFString(UnrealUtils::toStringFromPtr(component));
-                    mesh_proxy_geometry_desc.NonProxyComponentStableName = Unreal::toFString(UnrealUtils::getStableName(component));
-                    mesh_proxy_geometry_desc.NonProxyComponentUnrealName = Unreal::toFString(Unreal::getUnrealName(component));
-                    if (bIncludeDebugInfo) {
-                        mesh_proxy_geometry_desc.NonProxyComponentPropertiesString = Unreal::toFString(UnrealUtils::getObjectPropertiesAsString(component));
-                    }
-
-                    AActor* actor = component->GetOwner();
-                    SP_ASSERT(Unreal::isValid(actor));
-                    mesh_proxy_geometry_desc.Actor = Unreal::toFString(UnrealUtils::toStringFromPtr(actor));
-                    mesh_proxy_geometry_desc.ActorStableName = Unreal::toFString(UnrealUtils::getStableName(actor, false)); // include_unreal_id=false
-                    mesh_proxy_geometry_desc.ActorUnrealIdString = Unreal::toFString(Unreal::getUnrealIdString(actor));
-                    if (bIncludeDebugInfo) {
-                        mesh_proxy_geometry_desc.ActorPropertiesString = Unreal::toFString(UnrealUtils::getObjectPropertiesAsString(actor));
-                    }
+                    segmentation_id_desc.setComponent(component, bIncludeDebugInfo);
+                    segmentation_id_desc.setActor(component->GetOwner(), bIncludeDebugInfo);
                 }
 
                 UMaterialInterface* material = Unreal::toPtr(desc.non_proxy_material_);
                 if (material) {
-                    mesh_proxy_geometry_desc.NonProxyMaterial = Unreal::toFString(UnrealUtils::toStringFromPtr(material));
-                    mesh_proxy_geometry_desc.NonProxyMaterialUnrealName = Unreal::toFString(Unreal::getUnrealName(material));
-                    if (bIncludeDebugInfo) {
-                        mesh_proxy_geometry_desc.NonProxyMaterialPropertiesString = Unreal::toFString(UnrealUtils::getObjectPropertiesAsString(material));
-                    }
+                    segmentation_id_desc.setMaterial(material, bIncludeDebugInfo);
                 }
             }
 
-            mesh_proxy_geometry_descs.Add(mesh_proxy_geometry_desc);
+            segmentation_id_descs.Add(segmentation_id_desc);
         }
 
-        return mesh_proxy_geometry_descs;
+        return segmentation_id_descs;
     }
 
     UFUNCTION(BlueprintCallable, Category="SPEAR")
@@ -272,7 +211,7 @@ protected:
     {
         #if WITH_EDITOR // defined in an auto-generated header
             UnregisterDelayFrames = -1;
-            MeshProxyGeometryDescs.Empty();
+            SegmentationIdDescs.Empty();
         #endif
 
         ASpProxyComponentManager::terminateImpl();
@@ -341,7 +280,7 @@ private:
     int32 UnregisterDelayFrames = -1;
 
     UPROPERTY(Transient, VisibleAnywhere, Category="SPEAR")
-    TArray<FSpMeshProxyGeometryDesc> MeshProxyGeometryDescs;
+    TArray<FSpSegmentationIdDesc> SegmentationIdDescs;
 
 };
 

@@ -159,6 +159,15 @@ class Instance():
                 unreal_service=self.unreal_service,
                 config=self._config)
 
+            # Initialize services that require a reference to EngineService, SpFuncService, UnrealService, and ClassDefaultObjectService.
+
+            self.hit_proxy_service = spear.HitProxyService(
+                entry_point_caller=entry_point_caller_type(service_name="hit_proxy_service", engine_service=engine_service),
+                sp_func_service=self._sp_func_service,
+                unreal_service=self.unreal_service,
+                cdo=self.class_default_object_service,
+                config=self._config)
+
             # Initialize services that require a reference to EngineService, SpFuncService, UnrealService, EngineGlobalsService, and ClassDefaultObjectService.
 
             self.async_loading_service = spear.AsyncLoadingService(
@@ -239,6 +248,7 @@ class Instance():
             self.console_service.set_world(world=world)
             self.navigation_service.set_world(world=world)
             self.segmentation_service.set_world(world=world)
+            self.hit_proxy_service.set_world(world=world)
             self.async_loading_service.set_world(world=world)
             self.rendering_quality_service.set_world(world=world)
 

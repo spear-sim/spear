@@ -21,7 +21,7 @@ component_descs = \
     {
         "name": "final_tone_curve_hdr",
         "long_name": "DefaultSceneRoot.final_tone_curve_hdr",
-        "visualize_func": lambda data : data[:,:,[0,1,2]] # native BGR (drop alpha)
+        "visualize_func": lambda data : data
     }
 ]
 

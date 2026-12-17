@@ -50,6 +50,7 @@
 class FRDGBuilder;
 class FRHICommandListImmediate;
 class FRHITexture;
+class FSceneInterface;
 class UMaterialInterface;
 class UWorld;
 
@@ -271,6 +272,9 @@ public:
     void EndPlay(const EEndPlayReason::Type end_play_reason) override;
     void TickComponent(float delta_time, ELevelTick level_tick, FActorComponentTickFunction* this_tick_function) override;
 
+    // USceneCaptureComponent interface
+    void UpdateSceneCaptureContents(FSceneInterface* scene) override;
+
     UFUNCTION(BlueprintCallable, CallInEditor, Category="SPEAR")
     void Initialize();
     UFUNCTION(BlueprintCallable, CallInEditor, Category="SPEAR")
@@ -301,6 +305,7 @@ public:
 
 private:
     bool showFlagsNeedSceneViewExtension() const;
+    bool showFlagsNeedHitProxyRendering() const;
 
 public:
     // BlueprintReadWrite is incompatible with uint32 so we use int32
@@ -497,6 +502,11 @@ private:
     // render thread helpers
     void enqueueCopyPixelsFromGPUToStaging_RenderThread(FRHICommandListImmediate& rhi_command_list_immediate, const TextureReadbackMinimalDesc& texture_readback_minimal_desc) const;
     void copyPixelsFromStagingToCPU_RenderThread(FRHIGPUTextureReadback* readback, void* dest_ptr, const TextureReadbackDescBase& texture_readback_desc_base) const;
+
+    // hit proxy rendering
+    #if WITH_EDITOR // defined in an auto-generated header
+        void renderHitProxies(FSceneInterface* scene);
+    #endif
 
     // miscellaneous helpers
     void updateFrameTime();

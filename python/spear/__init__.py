@@ -86,6 +86,7 @@ from .services.debug_service import DebugService
 from .services.engine_service import EngineService
 from .services.engine_globals_service import EngineGlobalsService
 from .services.enhanced_input_service import EnhancedInputService
+from .services.hit_proxy_service import HitProxyService
 from .services.input_service import InputService
 from .services.navigation_service import NavigationService
 from .services.python_service import PythonService

@@ -34,7 +34,7 @@ if __name__ == "__main__":
             component_descs.append({
                 "name": component_name,
                 "component": components[component_name],
-                "visualize_func": lambda data : data[:,:,[0,1,2]]}) # native BGR (drop alpha)
+                "visualize_func": lambda data : data})
 
         # create output dirs
         if not args.skip_read_pixels and not args.skip_save_images:

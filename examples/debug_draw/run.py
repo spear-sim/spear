@@ -4,7 +4,6 @@
 #
 
 import colorsys
-import cv2
 import numpy as np
 import os
 import shutil
@@ -18,22 +17,22 @@ component_descs = \
     {
         "name": "final_tone_curve_hdr",
         "long_name": "DefaultSceneRoot.final_tone_curve_hdr",
-        "visualize_func": lambda data : data[:,:,[0,1,2]] # native BGR (drop alpha)
+        "visualize_func": lambda data : data
     },
     {
         "name": "sp_object_ids_uint8",
         "long_name": "DefaultSceneRoot.sp_object_ids_uint8",
-        "visualize_func": lambda data : data[:,:,[0,1,2]] # native BGR (drop alpha)
+        "visualize_func": lambda data : data
     },
     {
         "name": "sp_unlit_float16",
         "long_name": "DefaultSceneRoot.sp_unlit_float16",
-        "visualize_func": lambda data : (np.clip(data[:,:,[0,1,2]]/200.0, 0.0, 1.0)*255.0).astype(np.uint8)[:,:,[2,1,0]] # RGB [0,1] -> BGR uint8
+        "visualize_func": lambda data : spear.image.normalize(data=data, min=-200.0, max=200.0) # map [-200 cm, 200 cm] to [0, 1]
     },
     {
         "name": "sp_world_position",
         "long_name": "DefaultSceneRoot.sp_world_position",
-        "visualize_func": lambda data : (np.clip(data[:,:,[0,1,2]]/200.0, 0.0, 1.0)*255.0).astype(np.uint8)[:,:,[2,1,0]] # RGB [0,1] -> BGR uint8
+        "visualize_func": lambda data : spear.image.normalize(data=data, min=-200.0, max=200.0) # map [-200 cm, 200 cm] to [0, 1]
     }
 ]
 
@@ -246,11 +245,10 @@ if __name__ == "__main__":
     camera_position_image = camera_position.T.A.reshape(world_position_image.shape)
 
     planar_depth_image = -camera_position_image[:,:,2]
-    K = min(750.0, float(np.max(planar_depth_image)))
-    planar_depth_image = np.clip(planar_depth_image, 0.0, K)/K
+    planar_depth_image = spear.image.normalize(data=planar_depth_image, min=0.0, max=min(750.0, float(np.max(planar_depth_image))))
 
     image_file = spear.path.realpath(images_dir, "planar_depth.png")
-    spear.image.save_image(image=cv2.applyColorMap((planar_depth_image*255.0).astype(np.uint8), cv2.COLORMAP_VIRIDIS), image_file=image_file)
+    spear.image.save_image(image=planar_depth_image, image_file=image_file)
 
     # cleanup
     with instance.begin_frame():

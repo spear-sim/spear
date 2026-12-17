@@ -543,11 +543,11 @@ def _save_images(world_desc, key):
     cv2.imwrite(spear.path.realpath(save_dir, "final_tone_curve_hdr.png"), final_tone_curve_hdr[:, :, [0,1,2]])
 
     # depth_meters: normalize to a max depth range of 7.5 meters, then colorize
-    depth_normalized = spear.image.normalize_depth(depth=depth_meters, max_depth_range=7.5)
+    depth_normalized = spear.image.normalize(data=depth_meters, min=0.0, max=7.5)
     cv2.imwrite(spear.path.realpath(save_dir, "depth_meters.png"), cv2.applyColorMap((depth_normalized * 255.0).astype(np.uint8), cv2.COLORMAP_VIRIDIS))
 
     # camera_normal (RGB in [0, 1] -> BGR uint8)
-    camera_normal_image = np.clip((1.0 + camera_normal) / 2.0, 0.0, 1.0)
+    camera_normal_image = spear.image.normalize(data=camera_normal, min=-1.0, max=1.0)
     cv2.imwrite(spear.path.realpath(save_dir, "camera_normal.png"), (camera_normal_image * 255.0).astype(np.uint8)[:, :, [2,1,0]])
 
     # camera_position: per-channel median -> 0.5 (middle grey), uniform K = min(2 * max_channel_abs_dev, 750)

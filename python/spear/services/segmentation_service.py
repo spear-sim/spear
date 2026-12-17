@@ -55,7 +55,7 @@ class SegmentationService(spear.Service):
             self.unreal_service.destroy_actor(actor=self._proxy_component_manager)
             self._proxy_component_manager = None
 
-    def get_mesh_proxy_geometry_descs(self, include_debug_info=False, raw_mesh_proxy_geometry_descs=None, as_raw=None, as_global=None, as_visible=None):
+    def get_segmentation_id_descs(self, include_debug_info=False, raw_segmentation_id_descs=None, as_raw=None, as_global=None, as_visible=None):
         assert self._proxy_component_manager is not None
 
         if as_raw is not None:
@@ -71,26 +71,26 @@ class SegmentationService(spear.Service):
             as_global = True
 
         # get raw descs from the manager or use caller-provided raw descs (we treat raw descs as read-only)
-        if raw_mesh_proxy_geometry_descs is not None:
+        if raw_segmentation_id_descs is not None:
             assert not include_debug_info
-            raw_descs = raw_mesh_proxy_geometry_descs
+            raw_descs = raw_segmentation_id_descs
         else:
-            spear.log("Getting mesh proxy geometry descs...")
-            raw_descs = self._proxy_component_manager.GetMeshProxyGeometryDescs(bIncludeDebugInfo=include_debug_info)
-            spear.log("Finished getting mesh proxy geometry descs.")
+            spear.log("Getting segmentation ID descs...")
+            raw_descs = self._proxy_component_manager.GetSegmentationIdDescs(bIncludeDebugInfo=include_debug_info)
+            spear.log("Finished getting segmentation ID descs.")
 
         descs = []
         for raw_desc in raw_descs:
             desc = dict(raw_desc)
 
             # convert pointer strings to handles
-            desc["NonProxyComponent"] = spear.to_handle(obj=raw_desc["NonProxyComponent"])
-            desc["NonProxyMaterial"] = spear.to_handle(obj=raw_desc["NonProxyMaterial"])
+            desc["Component"] = spear.to_handle(obj=raw_desc["Component"])
+            desc["Material"] = spear.to_handle(obj=raw_desc["Material"])
             desc["Actor"] = spear.to_handle(obj=raw_desc["Actor"])
 
             # parse property JSON strings into dicts and relabel (the strings are "{}" if debug info wasn't requested)
-            desc["NonProxyComponentProperties"] = json.loads(desc.pop("NonProxyComponentPropertiesString"))
-            desc["NonProxyMaterialProperties"] = json.loads(desc.pop("NonProxyMaterialPropertiesString"))
+            desc["ComponentProperties"] = json.loads(desc.pop("ComponentPropertiesString"))
+            desc["MaterialProperties"] = json.loads(desc.pop("MaterialPropertiesString"))
             desc["ActorProperties"] = json.loads(desc.pop("ActorPropertiesString"))
 
             descs.append(desc)
@@ -104,7 +104,7 @@ class SegmentationService(spear.Service):
             descs = [ descs[i] for i in descs_sort_indices ]
             return descs
 
-    def get_segmentation_data(self, object_ids_bgra_uint8_image=None, object_ids_rgba_float16_image=None, include_debug_info=False, mesh_proxy_geometry_descs=None, as_raw=None, as_global=None, as_visible=None):
+    def get_segmentation_data(self, object_ids_bgra_uint8_image=None, object_ids_rgba_float16_image=None, include_debug_info=False, segmentation_id_descs=None, as_raw=None, as_global=None, as_visible=None):
         assert self._proxy_component_manager is not None
 
         if object_ids_bgra_uint8_image is not None:
@@ -139,10 +139,10 @@ class SegmentationService(spear.Service):
         assert not np.any(raw_id_image == self._reserved_id)
 
         # get global descs or use caller-provided descs
-        if mesh_proxy_geometry_descs is not None:
-            global_descs = mesh_proxy_geometry_descs
+        if segmentation_id_descs is not None:
+            global_descs = segmentation_id_descs
         else:
-            global_descs = self.get_mesh_proxy_geometry_descs(include_debug_info=include_debug_info, as_raw=as_raw, as_global=as_global, as_visible=as_visible)
+            global_descs = self.get_segmentation_id_descs(include_debug_info=include_debug_info, as_raw=as_raw, as_global=as_global, as_visible=as_visible)
 
         global_raw_ids = np.array([ desc["ProxyId"] for desc in global_descs ])
 
@@ -181,8 +181,8 @@ class SegmentationService(spear.Service):
             return {"id_image": raw_id_image, "id_descs": global_descs}
 
         # as_global or as_visible: global descs must be sorted by ID for np.searchsorted(...) below, descs returned by
-        # get_mesh_proxy_geometry_descs(...) are already sorted, so we only need to check caller-provided descs
-        if mesh_proxy_geometry_descs is not None:
+        # get_segmentation_id_descs(...) are already sorted, so we only need to check caller-provided descs
+        if segmentation_id_descs is not None:
             assert np.all(global_raw_ids[:-1] <= global_raw_ids[1:])
 
         # map visible raw IDs to global array indices via searchsorted (both arrays are sorted)

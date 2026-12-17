@@ -152,6 +152,10 @@ SPEAR:
   ENGINE_SERVICE:
     PRINT_CALL_DEBUG_INFO: False
 
+  # Show debug images when HitProxyService encounters unexpected hit proxy IDs.
+  HIT_PROXY_SERVICE:
+    VISUAL_DEBUGGING: False
+
   # Show debug images when SegmentationService encounters unexpected object IDs.
   SEGMENTATION_SERVICE:
     VISUAL_DEBUGGING: False

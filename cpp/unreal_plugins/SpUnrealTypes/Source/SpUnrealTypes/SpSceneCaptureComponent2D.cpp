@@ -15,22 +15,34 @@
 #include <utility> // std::move, std::pair
 
 #include <Camera/CameraTypes.h>          // ECameraProjectionMode
+#include <CanvasTypes.h>                 // FCanvas
+#include <Components/PrimitiveComponent.h>
 #include <Components/SceneCaptureComponent.h>
 #include <Components/SceneCaptureComponent2D.h>
 #include <Containers/Array.h>
+#include <CoreGlobals.h>                 // GFrameCounter, GIsEditor, GNearClippingPlane
 #include <Delegates/IDelegateInstance.h> // FDelegateHandle
+#include <Engine/Engine.h>               // GEngine
 #include <Engine/EngineBaseTypes.h>      // ELevelTick
-#include <Engine/World.h>                // FWorldDelegates, UWorld
+#include <Engine/World.h>                // FWorldDelegates
+#include <EngineDefines.h>               // UE_FLOAT_HUGE_DISTANCE
+#include <EngineModule.h>                // GetRendererModule
+#include <GameFramework/Actor.h>
+#include <GameFramework/WorldSettings.h>
 #include <HAL/IConsoleManager.h>         // IConsoleManager, IConsoleVariable
+#include <LegacyScreenPercentageDriver.h>
 #include <Math/Color.h>                  // FLinearColor
+#include <Math/OrthoMatrix.h>            // FReversedZOrthoMatrix
+#include <Math/PerspectiveMatrix.h>      // FReversedZPerspectiveMatrix
 #include <Math/UnrealMathUtility.h>      // FMath
 #include <RenderGraphBuilder.h>          // FRDGTextureRef
 #include <RendererInterface.h>           // FPooledRenderTargetDesc, IPooledRenderTarget
 #include <RenderingThread.h>             // ENQUEUE_RENDER_COMMAND, FlushRenderingCommands
 #include <RHICommandList.h>              // EImmediateFlushType, ERHIAccess, FRHICommandListImmediate, FRHITexture, FRHITransitionInfo
+#include <SceneInterface.h>
 #include <SceneManagement.h>             // FSceneViewStateInterface
 #include <SceneTextures.h>               // FSceneTextures, FTransientUserSceneTexture
-#include <SceneView.h>                   // FSceneViewFamily
+#include <SceneView.h>                   // FSceneView, FSceneViewFamily, FSceneViewFamilyContext, FSceneViewInitOptions
 #include <SceneViewExtension.h>          // FAutoRegister, FSceneViewExtensionBase, FSceneViewExtensions
 #include <Templates/RefCounting.h>       // TRefCountPtr
 #include <Templates/SharedPointer.h>     // TSharedPtr
@@ -178,7 +190,7 @@ USpSceneCaptureComponent2D::USpSceneCaptureComponent2D()
     // we want to be able to capture the scene even when the game is paused; note that we don't set
     // PrimaryActorTick.TickGroup because we don't want to interfere with when the base class component
     // gets ticked
-    PrimaryComponentTick.bCanEverTick = true;
+    PrimaryComponentTick.bCanEverTick        = true;
     PrimaryComponentTick.bTickEvenWhenPaused = true;
 
     SetVisibility(false); // disable rendering to texture
@@ -208,10 +220,60 @@ void USpSceneCaptureComponent2D::TickComponent(float delta_time, ELevelTick leve
     }
 }
 
+void USpSceneCaptureComponent2D::UpdateSceneCaptureContents(FSceneInterface* scene)
+{
+    // Every capture path calls this function, i.e., USceneCaptureComponent2D::CaptureScene(), the engine's deferred
+    // capture queue (see USceneCaptureComponent::UpdateDeferredCaptures(...) in Engine/Source/Runtime/Engine/Private/Components/SceneCaptureComponent.cpp),
+    // and our worldTickEndHandler(...), so we dispatch to our hit proxy pass here (see renderHitProxies(...) below).
+    if (IsInitialized() && showFlagsNeedHitProxyRendering()) {
+        #if WITH_EDITOR // defined in an auto-generated header
+            renderHitProxies(scene);
+        #else
+            SP_ASSERT(false);
+        #endif
+    } else {
+        USceneCaptureComponent2D::UpdateSceneCaptureContents(scene);
+    }
+}
+
 void USpSceneCaptureComponent2D::Initialize()
 {
     if (IsInitialized()) {
         return;
+    }
+
+    // Orthographic tiling renders one tile per frame, and advancing to the next tile is implemented in
+    // USceneCaptureComponent2D::TickComponent(...), which we skip (see TickComponent(...) above).
+    if (ProjectionType == ECameraProjectionMode::Orthographic) {
+        SP_ASSERT(!GetEnableOrthographicTiling());
+    }
+
+    // When the HitProxies show flag is enabled, we render a hit proxy pass ourselves instead of calling
+    // USceneCaptureComponent2D::UpdateSceneCaptureContents(...) (see renderHitProxies(...) below). This pass
+    // doesn't execute any scene view extension callbacks, and it always renders the raw hit proxy IDs as
+    // 8-bit BGRA values, so we validate the relevant component state here. We validate the render target
+    // state after creating the render target below.
+    if (showFlagsNeedHitProxyRendering()) {
+        SP_ASSERT(GIsEditor); // hit proxies are only allocated in the editor, see FScene::RequiresHitProxies() in Engine/Source/Runtime/Renderer/Private/RendererScene.cpp
+        SP_ASSERT(BufferingMode != ESpBufferingMode::DoubleBuffered);
+        SP_ASSERT(UserSceneTextureNames.Num() == 0);
+        SP_ASSERT(!Material);
+        SP_ASSERT(!MeshProxyComponentManagerClass);
+
+        // Translucent primitives are included in the hit proxy pass if the user has enabled the global "Allow Select
+        // Translucent" editor setting (UEditorPerProjectUserSettings::bAllowSelectTranslucent), or if the projection is
+        // orthographic (see the FSceneRenderer constructor in Engine/Source/Runtime/Renderer/Private/SceneRendering.cpp).
+        // So there is no way to exclude translucent primitives from an orthographic hit proxy pass, and we require the
+        // user to enable this setting for orthographic projections, so the setting always describes the rendered output.
+
+        bool is_perspective_projection = ProjectionType == ECameraProjectionMode::Perspective;
+        if (bUseCustomProjectionMatrix) {
+            is_perspective_projection = CustomProjectionMatrix.M[3][3] < 1.0f; // see FViewMatrices::IsPerspectiveProjection() in Engine/Source/Runtime/Engine/Public/SceneView.h
+        }
+
+        if (!is_perspective_projection) {
+            SP_ASSERT(GEngine->AllowSelectTranslucent());
+        }
     }
 
     // Save the user's state that we modify below, so Terminate() can restore it exactly.
@@ -232,8 +294,9 @@ void USpSceneCaptureComponent2D::Initialize()
         TextureTarget->RenderTargetFormat = TextureRenderTargetFormat;
     }
 
-    TextureTarget->InitAutoFormat(Width, Height);
-
+    // The sRGB flag is copied into the render target resource when it is created in InitAutoFormat(...) (see
+    // FTextureRenderTarget2DResource::GetCreateFlags() in Engine/Source/Runtime/Engine/Private/TextureRenderTarget2D.cpp),
+    // so we need to fully configure the render target before calling InitAutoFormat(...).
     if (bOverrideTextureRenderTargetSRGB) {
         TextureTarget->SRGB = bTextureRenderTargetSRGB;
     }
@@ -244,6 +307,14 @@ void USpSceneCaptureComponent2D::Initialize()
 
     if (bOverrideTextureRenderTargetGamma) {
         TextureTarget->TargetGamma = TextureRenderTargetGamma;
+    }
+
+    TextureTarget->InitAutoFormat(Width, Height);
+
+    if (showFlagsNeedHitProxyRendering()) {
+        SP_ASSERT(TextureTarget->GetFormat() == PF_B8G8R8A8);
+        SP_ASSERT(!TextureTarget->IsSRGB()); // otherwise the hit proxy IDs would be sRGB-encoded when they are copied into the render target,
+                                             // see FTextureRenderTarget2DResource::GetCreateFlags() in Engine/Source/Runtime/Engine/Private/TextureRenderTarget2D.cpp
     }
 
     bool clear_render_target = true;
@@ -270,8 +341,8 @@ void USpSceneCaptureComponent2D::Initialize()
 
     // Save the user's state that we modify below, so Terminate() can restore it exactly.
     SavedPrimitiveRenderMode = PrimitiveRenderMode;
-    SavedShowOnlyActors = ShowOnlyActors;
-    SavedHiddenActors = HiddenActors;
+    SavedShowOnlyActors      = ShowOnlyActors;
+    SavedHiddenActors        = HiddenActors;
 
     if (MeshProxyComponentManagerClass) {
         PrimitiveRenderMode = ESceneCapturePrimitiveRenderMode::PRM_UseShowOnlyList;
@@ -297,12 +368,12 @@ void USpSceneCaptureComponent2D::Initialize()
 
     {
         SpArrayDataType channel_data_type = Unreal::getEnumValueAs<SpArrayDataType, ESpArrayDataType>(ChannelDataType);
-        uint64_t num_bytes = Height*Width*NumChannelsPerPixel*SpArrayDataTypeUtils::getSizeOf(channel_data_type);
+        uint64_t num_bytes                = Height*Width*NumChannelsPerPixel*SpArrayDataTypeUtils::getSizeOf(channel_data_type);
 
-        texture_readback_desc_.width_ = Width;
-        texture_readback_desc_.height_ = Height;
+        texture_readback_desc_.width_                  = Width;
+        texture_readback_desc_.height_                 = Height;
         texture_readback_desc_.num_channels_per_pixel_ = NumChannelsPerPixel;
-        texture_readback_desc_.channel_data_type_ = channel_data_type;
+        texture_readback_desc_.channel_data_type_      = channel_data_type;
 
         if (bUseSharedMemory) {
             SP_ASSERT(!texture_readback_desc_.shared_memory_region_);
@@ -362,16 +433,16 @@ void USpSceneCaptureComponent2D::Initialize()
         // which forces PF_FloatRGBA (see GetSceneColorFormat(...) in Engine/Source/Runtime/Engine/Private/SceneTexturesConfig.cpp).
         // So we can always use 4-channel Float16 here, and we assert that the format is PF_FloatRGBA in postRenderViewFamily_RenderThread(...).
 
-        int height = FMath::DivideAndRoundUp(Height, user_scene_texture_material_desc.ResolutionDivisorHeight);
-        int width = FMath::DivideAndRoundUp(Width, user_scene_texture_material_desc.ResolutionDivisorWidth);
-        int num_channels_per_pixel = 4;
+        int height                        = FMath::DivideAndRoundUp(Height, user_scene_texture_material_desc.ResolutionDivisorHeight);
+        int width                         = FMath::DivideAndRoundUp(Width, user_scene_texture_material_desc.ResolutionDivisorWidth);
+        int num_channels_per_pixel        = 4;
         SpArrayDataType channel_data_type = SpArrayDataType::Float16;
-        uint64_t num_bytes = height*width*num_channels_per_pixel*SpArrayDataTypeUtils::getSizeOf(channel_data_type);
+        uint64_t num_bytes                = height*width*num_channels_per_pixel*SpArrayDataTypeUtils::getSizeOf(channel_data_type);
 
-        texture_readback_desc.width_ = width;
-        texture_readback_desc.height_ = height;
+        texture_readback_desc.width_                  = width;
+        texture_readback_desc.height_                 = height;
         texture_readback_desc.num_channels_per_pixel_ = num_channels_per_pixel;
-        texture_readback_desc.channel_data_type_ = channel_data_type;
+        texture_readback_desc.channel_data_type_      = channel_data_type;
 
         if (bUseSharedMemory) {
             texture_readback_desc.shared_memory_region_ = std::make_unique<SharedMemoryRegion>(num_bytes);
@@ -399,10 +470,6 @@ void USpSceneCaptureComponent2D::Initialize()
     }
 
     // initialize state for capturing explicitly at the end of each world tick
-
-    // Orthographic tiling renders one tile per frame, and advancing to the next tile is implemented in
-    // USceneCaptureComponent2D::TickComponent(...), which we skip (see TickComponent(...) above).
-    SP_ASSERT(!(GetEnableOrthographicTiling() && ProjectionType == ECameraProjectionMode::Orthographic));
 
     if (bCaptureEveryFrame) {
         world_tick_end_handle_ = FWorldDelegates::OnWorldTickEnd.AddUObject(this, &USpSceneCaptureComponent2D::worldTickEndHandler);
@@ -455,11 +522,11 @@ void USpSceneCaptureComponent2D::Initialize()
         }
     });
 
-    request_path_tracer_reset_ = false;
+    request_path_tracer_reset_          = false;
     request_override_is_offline_render_ = false;
-    request_is_offline_render_ = false;
+    request_is_offline_render_          = false;
 
-    initialized_ = true;
+    initialized_   = true;
     bIsInitialized = true;
 
     SetVisibility(true); // enable rendering to texture
@@ -471,14 +538,23 @@ void USpSceneCaptureComponent2D::Terminate()
         return;
     }
 
-    SetVisibility(false); // disable rendering to texture
+    // The render thread can still be accessing our state if we registered a scene view extension (whose render-thread
+    // callbacks access this component), or if we enqueued asynchronous readback commands (which hold raw pointers
+    // into our readback descs). So in these cases, we need to flush before we terminate the scene view extension and
+    // destroy our readback descs. Single-buffered mode doesn't need a flush because it flushes after every readback.
 
-    initialized_ = false;
+    if (BufferingMode == ESpBufferingMode::DoubleBuffered || BufferingMode == ESpBufferingMode::TripleBuffered || UserSceneTextureNames.Num() > 0 || showFlagsNeedSceneViewExtension()) {
+        FlushRenderingCommands();
+    }
+
+    SetVisibility(false); // disable rendering to texture, doesn't queue any work on the render thread so safe to call after FlushRenderingCommands()
+
+    initialized_   = false;
     bIsInitialized = false;
 
-    request_path_tracer_reset_ = false;
+    request_path_tracer_reset_          = false;
     request_override_is_offline_render_ = false;
-    request_is_offline_render_ = false;
+    request_is_offline_render_          = false;
 
     // unregister SpFuncs
     SpFuncComponent->unregisterFunc("enqueue_read_pixels");
@@ -498,15 +574,6 @@ void USpSceneCaptureComponent2D::Terminate()
     if (bCaptureEveryFrame) {
         FWorldDelegates::OnWorldTickEnd.Remove(world_tick_end_handle_);
         world_tick_end_handle_.Reset();
-    }
-
-    // The render thread can still be accessing our state if we registered a scene view extension (whose render-thread
-    // callbacks access this component), or if we enqueued asynchronous readback commands (which hold raw pointers
-    // into our readback descs). So in these cases, we need to flush before we terminate the scene view extension and
-    // destroy our readback descs. Single-buffered mode doesn't need a flush because it flushes after every readback.
-
-    if (BufferingMode == ESpBufferingMode::DoubleBuffered || BufferingMode == ESpBufferingMode::TripleBuffered || UserSceneTextureNames.Num() > 0 || showFlagsNeedSceneViewExtension()) {
-        FlushRenderingCommands();
     }
 
     //
@@ -549,21 +616,22 @@ void USpSceneCaptureComponent2D::Terminate()
         bSavedAlwaysPersistRenderingState = false;
     }
 
-    // Restore the user's state that we modified in Initialize().
-    HiddenActors = SavedHiddenActors;
-    ShowOnlyActors = SavedShowOnlyActors;
+    // restore the user's state that we modified in Initialize()
+
+    HiddenActors        = SavedHiddenActors;
+    ShowOnlyActors      = SavedShowOnlyActors;
     PrimitiveRenderMode = SavedPrimitiveRenderMode;
+
     SavedHiddenActors.Empty();
     SavedShowOnlyActors.Empty();
+
     SavedPrimitiveRenderMode = ESceneCapturePrimitiveRenderMode::PRM_LegacySceneCapture;
 
-    // Restore the user's state that we modified in Initialize(). This also removes the blendables we added for the
-    // user scene textures.
+    // this also removes the blendables we added in Initialize()
     PostProcessSettings.WeightedBlendables = SavedWeightedBlendables;
     SavedWeightedBlendables.Array.Empty();
 
-    // Restore the user's state that we modified in Initialize().
-    TextureTarget = SavedTextureTarget;
+    TextureTarget      = SavedTextureTarget;
     SavedTextureTarget = nullptr;
 }
 
@@ -593,7 +661,7 @@ void USpSceneCaptureComponent2D::RequestSetOfflineRender(bool bOverrideIsOffline
 {
     SP_ASSERT(IsInitialized());
     request_override_is_offline_render_ = bOverrideIsOfflineRender;
-    request_is_offline_render_ = bIsOfflineRender;
+    request_is_offline_render_          = bIsOfflineRender;
 }
 
 void USpSceneCaptureComponent2D::setupView(FSceneViewFamily& view_family, FSceneView& view)
@@ -665,7 +733,7 @@ void USpSceneCaptureComponent2D::postRenderViewFamily_RenderThread(FRDGBuilder& 
             FName internal_name_fname = Unreal::getFName(user_scene_texture_material_desc.InternalName);
             SP_ASSERT(scene_textures.UserSceneTextures.Contains(internal_name_fname));
             const TArray<FTransientUserSceneTexture>& transient_user_scene_textures = scene_textures.UserSceneTextures[internal_name_fname];
-            const FTransientUserSceneTexture& transient_user_scene_texture = transient_user_scene_textures[0]; // the engine swaps the most recently written resolution to index 0 in FindOrAddUserSceneTexture()
+            const FTransientUserSceneTexture& transient_user_scene_texture          = transient_user_scene_textures[0]; // the engine swaps the most recently written resolution to index 0 in FindOrAddUserSceneTexture()
 
             // Verify the configured resolution divisor matches the actual transient resource, and that the transient
             // extent is at least the divisor-derived dims we sized our buffers for. The transient can be larger: the
@@ -769,6 +837,17 @@ bool USpSceneCaptureComponent2D::showFlagsNeedSceneViewExtension() const
             std::views::filter([](const auto& setting) { return !setting.Enabled; }) |
             std::views::transform([](const auto& setting) { return Unreal::toStdString(setting.ShowFlagName); }) |
             std::views::transform([&setting_names_that_need_sve_when_disabled](const auto& name) { return Std::contains(setting_names_that_need_sve_when_disabled, name); }));
+}
+
+bool USpSceneCaptureComponent2D::showFlagsNeedHitProxyRendering() const
+{
+    std::vector<FEngineShowFlagsSetting> show_flag_settings = Unreal::toStdVector(GetShowFlagSettings());
+
+    return
+        Std::any(
+            show_flag_settings |
+            std::views::filter([](const auto& setting) { return setting.Enabled; }) |
+            std::views::transform([](const auto& setting) { return Unreal::toStdString(setting.ShowFlagName) == "HitProxies"; }));
 }
 
 //
@@ -1142,17 +1221,17 @@ USpSceneCaptureComponent2D::TextureReadbackMinimalDesc USpSceneCaptureComponent2
     }
 
     TextureReadbackMinimalDesc texture_readback_minimal_desc;
-    texture_readback_minimal_desc.width_ = texture_readback_desc.width_;
-    texture_readback_minimal_desc.height_ = texture_readback_desc.height_;
-    texture_readback_minimal_desc.num_channels_per_pixel_ = texture_readback_desc.num_channels_per_pixel_;
-    texture_readback_minimal_desc.channel_data_type_ = texture_readback_desc.channel_data_type_;
-    texture_readback_minimal_desc.shared_memory_view_ = texture_readback_desc.shared_memory_view_;
-    texture_readback_minimal_desc.current_readback_ = current_readback;
-    texture_readback_minimal_desc.prev_readback_ = prev_readback;
-    texture_readback_minimal_desc.num_readbacks_pending_ptr_ = &texture_readback_desc.num_readbacks_pending_;
+    texture_readback_minimal_desc.width_                          = texture_readback_desc.width_;
+    texture_readback_minimal_desc.height_                         = texture_readback_desc.height_;
+    texture_readback_minimal_desc.num_channels_per_pixel_         = texture_readback_desc.num_channels_per_pixel_;
+    texture_readback_minimal_desc.channel_data_type_              = texture_readback_desc.channel_data_type_;
+    texture_readback_minimal_desc.shared_memory_view_             = texture_readback_desc.shared_memory_view_;
+    texture_readback_minimal_desc.current_readback_               = current_readback;
+    texture_readback_minimal_desc.prev_readback_                  = prev_readback;
+    texture_readback_minimal_desc.num_readbacks_pending_ptr_      = &texture_readback_desc.num_readbacks_pending_;
     texture_readback_minimal_desc.num_staging_copies_pending_ptr_ = &texture_readback_desc.num_staging_copies_pending_;
-    texture_readback_minimal_desc.render_target_resource_ptr_ = render_target_resource_ptr;
-    texture_readback_minimal_desc.pooled_render_target_ptr_ = pooled_render_target_ptr;
+    texture_readback_minimal_desc.render_target_resource_ptr_     = render_target_resource_ptr;
+    texture_readback_minimal_desc.pooled_render_target_ptr_       = pooled_render_target_ptr;
 
     // Destination for the in-command staging-to-CPU copy. Only triple-buffered resolves it here (to the persistent
     // shared-memory or scratchpad buffer that readPixelsImpl() later returns). Single-buffered mode resolves its own
@@ -1176,24 +1255,24 @@ SpPackedArray USpSceneCaptureComponent2D::getPackedArray(const TextureReadbackDe
     SP_ASSERT(texture_readback_desc_base.width_ >= 0);
     SP_ASSERT(texture_readback_desc_base.height_ >= 0);
 
-    int32 width = texture_readback_desc_base.width_;
-    int32 height = texture_readback_desc_base.height_;
-    int32 num_channels_per_pixel = texture_readback_desc_base.num_channels_per_pixel_;
+    int32 width                       = texture_readback_desc_base.width_;
+    int32 height                      = texture_readback_desc_base.height_;
+    int32 num_channels_per_pixel      = texture_readback_desc_base.num_channels_per_pixel_;
     SpArrayDataType channel_data_type = texture_readback_desc_base.channel_data_type_;
-    uint64_t num_bytes = height*width*num_channels_per_pixel*SpArrayDataTypeUtils::getSizeOf(channel_data_type);
+    uint64_t num_bytes                = height*width*num_channels_per_pixel*SpArrayDataTypeUtils::getSizeOf(channel_data_type);
 
     SpPackedArray packed_array;
-    packed_array.shape_ = {static_cast<uint64_t>(height), static_cast<uint64_t>(width), static_cast<uint64_t>(num_channels_per_pixel)}; // explicit cast needed on Windows
+    packed_array.shape_     = {static_cast<uint64_t>(height), static_cast<uint64_t>(width), static_cast<uint64_t>(num_channels_per_pixel)}; // explicit cast needed on Windows
     packed_array.data_type_ = channel_data_type;
 
     if (bUseSharedMemory) {
-        packed_array.view_ = texture_readback_desc_base.shared_memory_view_.data_;
-        packed_array.data_source_ = SpArrayDataSource::Shared;
-        packed_array.shared_memory_name_ = texture_readback_desc_base.shared_memory_view_.name_;
+        packed_array.view_                      = texture_readback_desc_base.shared_memory_view_.data_;
+        packed_array.data_source_               = SpArrayDataSource::Shared;
+        packed_array.shared_memory_name_        = texture_readback_desc_base.shared_memory_view_.name_;
         packed_array.shared_memory_usage_flags_ = texture_readback_desc_base.shared_memory_view_.usage_flags_;
     } else {
         Std::resizeUninitialized(packed_array.data_, num_bytes);
-        packed_array.view_ = packed_array.data_.data();
+        packed_array.view_        = packed_array.data_.data();
         packed_array.data_source_ = SpArrayDataSource::Internal;
     }
 
@@ -1267,14 +1346,14 @@ void USpSceneCaptureComponent2D::copyPixelsFromStagingToCPU_RenderThread(FRHIGPU
     SP_ASSERT(readback);
     SP_ASSERT(dest_ptr);
 
-    int32 width = texture_readback_desc_base.width_;
-    int32 height = texture_readback_desc_base.height_;
-    int32 num_channels_per_pixel = texture_readback_desc_base.num_channels_per_pixel_;
+    int32 width                       = texture_readback_desc_base.width_;
+    int32 height                      = texture_readback_desc_base.height_;
+    int32 num_channels_per_pixel      = texture_readback_desc_base.num_channels_per_pixel_;
     SpArrayDataType channel_data_type = texture_readback_desc_base.channel_data_type_;
 
-    uint64_t num_bytes = height*width*num_channels_per_pixel*SpArrayDataTypeUtils::getSizeOf(channel_data_type);
+    uint64_t num_bytes      = height*width*num_channels_per_pixel*SpArrayDataTypeUtils::getSizeOf(channel_data_type);
     int32_t bytes_per_pixel = num_channels_per_pixel*SpArrayDataTypeUtils::getSizeOf(channel_data_type);
-    int32_t row_bytes = width*bytes_per_pixel;
+    int32_t row_bytes       = width*bytes_per_pixel;
 
     // Lock() blocks internally until the readback is GPU-complete before mapping (e.g., on Metal RHIMapStagingSurface()
     // does SubmitAndBlockUntilGPUIdle() + a CPU wait on the fence), so the mapped pointer is always valid data and we
@@ -1285,7 +1364,7 @@ void USpSceneCaptureComponent2D::copyPixelsFromStagingToCPU_RenderThread(FRHIGPU
     // and readPixelsSingleBuffered(), where the EnqueueCopy() and this copy run in the same command.
 
     int32 row_pitch_in_pixels = 0;
-    void* src_ptr = readback->Lock(row_pitch_in_pixels);
+    void* src_ptr             = readback->Lock(row_pitch_in_pixels);
     SP_ASSERT(src_ptr);
     SP_ASSERT(row_pitch_in_pixels >= width);
 
@@ -1305,13 +1384,193 @@ void USpSceneCaptureComponent2D::copyPixelsFromStagingToCPU_RenderThread(FRHIGPU
 }
 
 //
+// hit proxy rendering
+//
+
+#if WITH_EDITOR // defined in an auto-generated header
+    void USpSceneCaptureComponent2D::renderHitProxies(FSceneInterface* scene)
+    {
+        // Scene captures always render the scene, even when the HitProxies show flag is enabled (see FScene::UpdateSceneCaptureContents(...)
+        // in Engine/Source/Runtime/Renderer/Private/SceneCaptureRendering.cpp), so we construct our own view family and
+        // render it directly, which dispatches to FSceneRenderer::RenderHitProxies(...) when the HitProxies show flag is
+        // enabled (see RenderViewFamilies_RenderThread(...) in Engine/Source/Runtime/Renderer/Private/SceneRendering.cpp).
+        // Our implementation is based on FScene::UpdateSceneCaptureContents(...), CreateSceneRendererForSceneCapture(...),
+        // and SetupViewFamilyForSceneCapture(...) in Engine/Source/Runtime/Renderer/Private/SceneCaptureRendering.cpp, and
+        // on UMoviePipelineObjectIdRenderPass::GetViewShowFlags(...) and UMoviePipelineObjectIdRenderPass::RenderSample_GameThreadImpl(...)
+        // in Engine/Plugins/MovieScene/MoviePipelineMaskRenderPass/Source/MoviePipelineMaskRenderPass/Private/MoviePipelineObjectIdPass.cpp.
+
+        // The hit proxy pass clears to white (see DoRenderHitProxies(...) in Engine/Source/Runtime/Renderer/Private/SceneHitProxyRendering.cpp),
+        // and writes each hit proxy ID as a BGRA color (see FHitProxyId::GetColor() in Engine/Source/Runtime/Engine/Private/HitProxies.cpp),
+        // so background pixels decode to INDEX_NONE, which can be distinguished from every hit proxy ID. Translucent
+        // primitives are included according to the global "Allow Select Translucent" editor setting (see Initialize() above).
+
+        SP_ASSERT(scene);
+        SP_ASSERT(TextureTarget);
+
+        UWorld* world = scene->GetWorld();
+        SP_ASSERT(world);
+
+        FTextureRenderTargetResource* texture_render_target_resource = TextureTarget->GameThread_GetRenderTargetResource();
+        SP_ASSERT(texture_render_target_resource);
+
+        FIntPoint capture_size = FIntPoint(TextureTarget->GetSurfaceWidth(), TextureTarget->GetSurfaceHeight());
+
+        // view family
+
+        FEngineShowFlags engine_show_flags = ShowFlags;
+        engine_show_flags.DisableAdvancedFeatures();
+        engine_show_flags.SetPostProcessing(false);
+        engine_show_flags.SetPostProcessMaterial(false);
+        engine_show_flags.SetScreenPercentage(false); // screen percentage scaling would mix IDs when downsampling
+        engine_show_flags.SetHitProxies(true);
+
+        FSceneViewFamilyContext view_family(FSceneViewFamily::ConstructionValues(texture_render_target_resource, scene, engine_show_flags).SetRealtimeUpdate(true));
+        view_family.FrameNumber  = scene->GetFrameNumber();
+        view_family.FrameCounter = GFrameCounter;
+
+        // view matrices
+
+        FTransform transform  = GetComponentToWorld();
+        FVector view_location = transform.GetTranslation();
+
+        // remove the translation and scale from the transform because we only need the rotation
+        transform.SetTranslation(FVector::ZeroVector);
+        transform.SetScale3D(FVector::OneVector);
+
+        // swap axes so that x=z, y=x, z=y (Unreal coordinate space) so that z is up
+        FMatrix view_rotation_matrix = transform.ToInverseMatrixWithScale() * FMatrix(
+            FPlane(0.0, 0.0, 1.0, 0.0),
+            FPlane(1.0, 0.0, 0.0, 0.0),
+            FPlane(0.0, 1.0, 0.0, 0.0),
+            FPlane(0.0, 0.0, 0.0, 1.0));
+
+        FMatrix projection_matrix;
+        if (bUseCustomProjectionMatrix) {
+            projection_matrix = CustomProjectionMatrix;
+        } else if (ProjectionType == ECameraProjectionMode::Orthographic) {
+            SP_ASSERT(static_cast<bool>(ERHIZBuffer::IsInverted));
+
+            // mimic BuildOrthoMatrix(...) in Engine/Source/Runtime/Renderer/Private/SceneCaptureRendering.cpp, orthographic
+            // tiling is not supported (see Initialize() above)
+            float x_axis_multiplier = 1.0f;
+            float y_axis_multiplier = capture_size.X/static_cast<float>(capture_size.Y);
+            float ortho_width       = OrthoWidth/2.0f;
+            float ortho_height      = OrthoWidth/2.0f*x_axis_multiplier/y_axis_multiplier;
+            float near_plane        = 0.0f;
+            float far_plane         = UE_FLOAT_HUGE_DISTANCE/4.0f;
+            float z_scale           = 1.0f/(far_plane - near_plane);
+            float z_offset          = -near_plane;
+            projection_matrix       = FReversedZOrthoMatrix(ortho_width, ortho_height, z_scale, z_offset);
+        } else {
+            SP_ASSERT(static_cast<bool>(ERHIZBuffer::IsInverted));
+
+            float unscaled_fov = FOVAngle*static_cast<float>(PI)/360.0f;
+            float fov          = FMath::Atan((1.0f + Overscan)*FMath::Tan(unscaled_fov));
+
+            float near_clipping_plane = GNearClippingPlane;
+            if (bOverride_CustomNearClippingPlane) {
+                near_clipping_plane = CustomNearClippingPlane;
+            }
+
+            float x_axis_multiplier = 1.0f;
+            float y_axis_multiplier = capture_size.X/static_cast<float>(capture_size.Y);
+            projection_matrix       = FReversedZPerspectiveMatrix(fov, fov, x_axis_multiplier, y_axis_multiplier, near_clipping_plane, near_clipping_plane);
+        }
+
+        // view
+
+        FSceneViewInitOptions view_init_options;
+        view_init_options.SetViewRectangle(FIntRect(0, 0, capture_size.X, capture_size.Y));
+        view_init_options.ViewFamily                       = &view_family;
+        view_init_options.ViewActor                        = GetViewOwner();
+        view_init_options.ViewOrigin                       = view_location;
+        view_init_options.ViewRotationMatrix               = view_rotation_matrix;
+        view_init_options.ProjectionMatrix                 = projection_matrix;
+        view_init_options.BackgroundColor                  = FLinearColor::Black;
+        view_init_options.OverrideFarClippingPlaneDistance = MaxViewDistanceOverride;
+        view_init_options.FOV                              = FOVAngle;
+        view_init_options.DesiredFOV                       = FOVAngle;
+        view_init_options.bIsSceneCapture                  = true;
+        view_init_options.SceneViewStateInterface          = GetViewState(0);
+        view_init_options.LODDistanceFactor                = FMath::Clamp(LODDistanceFactor, 0.01f, 100.0f);
+
+        if (world->GetWorldSettings()) {
+            view_init_options.WorldToMetersScale = world->GetWorldSettings()->WorldToMeters;
+        }
+
+        FSceneView* view = new FSceneView(view_init_options); // owned by view_family
+        SP_ASSERT(view);
+
+        // mimic GetShowOnlyAndHiddenComponents(...) in Engine/Source/Runtime/Renderer/Private/SceneCaptureRendering.cpp
+
+        for (auto& component : HiddenComponents) {
+            UPrimitiveComponent* primitive_component = component.Get(); // nullptr if the component was destroyed
+            if (primitive_component) {
+                view->HiddenPrimitives.Add(primitive_component->GetPrimitiveSceneId());
+            }
+        }
+
+        for (auto actor : HiddenActors) {
+            if (actor) {
+                for (auto component : actor->GetComponents()) {
+                    UPrimitiveComponent* primitive_component = Cast<UPrimitiveComponent>(component);
+                    if (primitive_component) {
+                        view->HiddenPrimitives.Add(primitive_component->GetPrimitiveSceneId());
+                    }
+                }
+            }
+        }
+
+        if (PrimitiveRenderMode == ESceneCapturePrimitiveRenderMode::PRM_UseShowOnlyList) {
+            view->ShowOnlyPrimitives.Emplace();
+
+            for (auto& component : ShowOnlyComponents) {
+                UPrimitiveComponent* primitive_component = component.Get(); // nullptr if the component was destroyed
+                if (primitive_component) {
+                    view->ShowOnlyPrimitives->Add(primitive_component->GetPrimitiveSceneId());
+                }
+            }
+
+            for (auto actor : ShowOnlyActors) {
+                if (actor) {
+                    for (auto component : actor->GetComponents()) {
+                        UPrimitiveComponent* primitive_component = Cast<UPrimitiveComponent>(component);
+                        if (primitive_component) {
+                            view->ShowOnlyPrimitives->Add(primitive_component->GetPrimitiveSceneId());
+                        }
+                    }
+                }
+            }
+        }
+
+        view_family.Views.Add(view);
+
+        view->StartFinalPostprocessSettings(view_location);
+        view->EndFinalPostprocessSettings(view_init_options);
+
+        view_family.SetScreenPercentageInterface(new FLegacyScreenPercentageDriver(view_family, 1.0f)); // owned by view_family, GlobalResolutionFraction=1.0f
+
+        // render
+
+        FCanvas canvas(texture_render_target_resource, nullptr, world, world->GetFeatureLevel(), FCanvas::CDM_DeferDrawing, 1.0f); // HitProxyConsumer=nullptr, DPIScale=1.0f
+        GetRendererModule().BeginRenderingViewFamily(&canvas, &view_family);
+
+        // Our readback code expects the render target to be in the same state that a scene capture leaves it in.
+        ENQUEUE_RENDER_COMMAND(SpTransitionHitProxyRenderTarget)(
+            [texture_render_target_resource](FRHICommandListImmediate& rhi_command_list) -> void {
+                rhi_command_list.Transition(FRHITransitionInfo(texture_render_target_resource->GetRenderTargetTexture(), ERHIAccess::Unknown, ERHIAccess::SRVMask));
+            });
+    }
+#endif
+
+//
 // miscellaneous helpers
 //
 
 void USpSceneCaptureComponent2D::updateFrameTime()
 {
     std::chrono::time_point current_time_point = std::chrono::high_resolution_clock::now();
-    double time_delta_seconds = std::chrono::duration<double>(current_time_point - previous_time_point_).count();
+    double time_delta_seconds                  = std::chrono::duration<double>(current_time_point - previous_time_point_).count();
     previous_time_deltas_.push_back(time_delta_seconds);
     previous_time_point_ = current_time_point;
 

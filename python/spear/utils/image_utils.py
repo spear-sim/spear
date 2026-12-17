@@ -53,37 +53,69 @@ def tone_map_hypersim(image, mask, as_dict=None):
     else:
         return image_tone_map
 
-# Map depth values to [0, 1] for visualization. 0.0 corresponds to the minimum finite depth value, and 1.0 corresponds to
-# the minimum finite depth value plus max_depth_range, or to the maximum finite depth value if it is closer. Depth
-# values are clipped to [0, 1].
-def normalize_depth(depth, max_depth_range):
+# Map data values to [0, 1] for visualization, where min maps to 0.0 and max maps to 1.0, and clip the result to [0, 1].
+# If min or max aren't specified, they are inferred from the range of finite data values. Non-finite data values are
+# left unmodified, so they can be visualized as errors by save_image(...). If there aren't any finite data values, there
+# is nothing to normalize, so we return the input data unmodified.
+def normalize(data, min=None, max=None):
 
-    finite_depth = depth[np.isfinite(depth)]
+    finite_mask = np.isfinite(data)
+    finite_data = data[finite_mask]
+    if finite_data.size == 0:
+        return data
 
-    if finite_depth.size == 0:
-        depth_min = 0.0
-        depth_max = max_depth_range
-    else:
-        depth_min = np.min(finite_depth)
-        depth_max = min(np.max(finite_depth), depth_min + max_depth_range)
+    if min is None:
+        min = np.min(finite_data)
+    if max is None:
+        max = np.max(finite_data)
 
-    eps = 0.000001 # if all finite depth values are equal, avoid dividing by zero
-    return np.clip((depth - depth_min) / max(depth_max - depth_min, eps), 0.0, 1.0)
+    eps = 0.000001 # if min and max are equal, avoid dividing by zero
+    normalized_data = np.clip((data - min) / np.maximum(max - min, eps), 0.0, 1.0)
+    return np.where(finite_mask, normalized_data, data)
 
-# Save an image to disk. We require the image to have 1 or 3 channels, so callers explicitly drop any alpha channel
-# before saving, rather than accidentally saving an alpha channel that might make the image look transparent.
-def save_image(image, image_file):
+# Save an image to disk. We assume that uint8 images are BGR(A) (e.g., the native channel order of Unreal's 8-bit render
+# targets), and that floating-point images are RGB(A) (e.g., the native channel order of Unreal's floating-point render
+# targets) with values in [0, 1]. Floating-point images are clipped to [0, 1] before being converted to uint8, and
+# non-finite pixels are saved as bright pink to make them easy to spot. Images can have 3 or 4 channels, and we drop
+# any alpha channel, rather than saving an alpha channel that might make the image look transparent. Single-channel
+# images (i.e., 2D arrays) are visualized with colormap (e.g., cv2.COLORMAP_JET), or with cv2.COLORMAP_VIRIDIS if
+# colormap is None to match matplotlib's default colormap.
+def save_image(image, image_file, colormap=None):
     import cv2 # imported lazily because importing cv2 is slow and our usage is confined to a few functions
 
-    assert image.ndim == 2 or (image.ndim == 3 and image.shape[2] == 3)
+    assert image.dtype == np.uint8 or np.issubdtype(image.dtype, np.floating)
+    assert image.ndim == 2 or (image.ndim == 3 and image.shape[2] in [3, 4])
+
+    image_dtype = image.dtype
+
+    if image.dtype == np.uint8:
+        if image.ndim == 3:
+            image = image[:,:,[0,1,2]] # BGR(A) -> BGR
+    else:
+        if image.ndim == 3:
+            image = image[:,:,[2,1,0]] # RGB(A) -> BGR
+        if image.ndim == 2:
+            non_finite_mask = np.logical_not(np.isfinite(image))
+        else:
+            non_finite_mask = np.logical_not(np.all(np.isfinite(image), axis=2))
+        image = (np.clip(np.nan_to_num(image), 0.0, 1.0)*255.0).astype(np.uint8)
+
+    if image.ndim == 2:
+        if colormap is None:
+            colormap = cv2.COLORMAP_VIRIDIS
+        image = cv2.applyColorMap(image, colormap)
+
+    if image_dtype != np.uint8:
+        image[non_finite_mask] = [255, 0, 255] # bright pink (in BGR)
+
     spear.log("Saving image: ", image_file)
     success = cv2.imwrite(image_file, image)
     assert success
 
 # Save an image for each component in component_descs, where each component_desc is a dict with "name", "data", and
-# "visualize_func" keys. Images are saved to images_dir/name/frame_index.png.
-def save_images(component_descs, images_dir, frame_index):
+# "visualize_func" keys. Images are saved to images_dir/name/frame_index.png. See save_image(...) for colormap.
+def save_images(component_descs, images_dir, frame_index, colormap=None):
     for component_desc in component_descs:
         image_file = spear.path.realpath(images_dir, component_desc["name"], f"{frame_index:04d}.png")
         image = component_desc["visualize_func"](data=component_desc["data"])
-        save_image(image=image, image_file=image_file)
+        save_image(image=image, image_file=image_file, colormap=colormap)

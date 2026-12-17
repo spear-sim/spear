@@ -6,8 +6,6 @@
 # Before running this file, rename user_config.yaml.example -> user_config.yaml and modify it with appropriate paths for your system.
 
 import argparse
-import cv2
-import numpy as np
 import os
 import shutil
 import spear
@@ -23,13 +21,13 @@ user_scene_texture_names = [
 ]
 
 visualize_funcs = {
-    "data":                        lambda data : data[:,:,[2,1,0]], # BGRA to RGB
-    "PathTracingAlbedo":           lambda data : np.clip(data[:,:,[0,1,2]], 0.0, 1.0),
-    "PathTracingDenoisedRadiance": lambda data : np.clip(data[:,:,[0,1,2]], 0.0, 1.0),
-    "PathTracingNormal":           lambda data : np.clip((1.0 + data[:,:,[0,1,2]])/2.0, 0.0, 1.0),
-    "PathTracingRadiance":         lambda data : np.clip(data[:,:,[0,1,2]], 0.0, 1.0),
-    "PathTracingVariance":         lambda data : (data[:,:,0] - np.min(data[:,:,0])) / (np.max(data[:,:,0]) - np.min(data[:,:,0]) + 1e-8),
-    "SceneDepth":                  lambda data : spear.image.normalize_depth(depth=data[:,:,0], max_depth_range=750.0) # normalize to max depth of 750 cm
+    "data":                        lambda data : data,
+    "PathTracingAlbedo":           lambda data : data,
+    "PathTracingDenoisedRadiance": lambda data : data,
+    "PathTracingNormal":           lambda data : spear.image.normalize(data=data, min=-1.0, max=1.0),
+    "PathTracingRadiance":         lambda data : data,
+    "PathTracingVariance":         lambda data : spear.image.normalize(data=data[:,:,0]),
+    "SceneDepth":                  lambda data : spear.image.normalize(data=data[:,:,0], min=0.0, max=750.0) # normalize to max depth of 750 cm
 }
 
 parser = argparse.ArgumentParser()
@@ -84,6 +82,12 @@ if __name__ == "__main__":
     # initialize actors and components
     with instance.begin_frame():
 
+        # Pause the game, because anything moving in the scene (e.g., animated actors, or materials that depend on
+        # the game time) would reset the path tracer's accumulated samples and cause the sample index asserts below
+        # to fail. We restore the user's pause state at the end of this example.
+        game_paused = game.cdo.UGameplayStatics.IsGamePaused()
+        game.cdo.UGameplayStatics.SetGamePaused(bPaused=True)
+
         # force high-res textures for captured images
         game.console_service.set_cvar(name="r.Streaming.FramesForFullUpdate", value=0)
         game.console_service.set_cvar(name="r.Streaming.FullyLoadUsedTextures", value=1)
@@ -129,7 +133,7 @@ if __name__ == "__main__":
         component.Initialize()
         component.initialize_sp_funcs()
 
-    with instance.end_frame(single_step=True):
+    with instance.end_frame():
         pass
 
     # waits for the engine to be completely idle, advances a minimum of 4 frames, recommended after spawning a camera sensor
@@ -209,22 +213,16 @@ if __name__ == "__main__":
 
     for name, data in data_bundle["arrays"].items():
         image_file = spear.path.realpath(images_dir, f"{component_name}.{name}.png")
-        image = visualize_funcs[name](data=data)
-        if image.dtype != np.uint8:
-            image = (np.clip(image, 0.0, 1.0)*255.0).astype(np.uint8)
-        if image.ndim == 3:
-            image = image[:, :, [2,1,0]] # RGB -> BGR
-        elif image.ndim == 2:
-            image = cv2.applyColorMap(image, cv2.COLORMAP_VIRIDIS) # match matplotlib's default colormap for single-channel images
-        spear.image.save_image(image=image, image_file=image_file)
+        spear.image.save_image(image=visualize_funcs[name](data=data), image_file=image_file)
 
-    # terminate actors and components
+    # terminate actors and components, restore the user's pause state
     with instance.begin_frame():
         pass
     with instance.end_frame():
         component.terminate_sp_funcs()
         component.Terminate()
         game.unreal_service.destroy_actor(actor=bp_camera_sensor)
+        game.cdo.UGameplayStatics.SetGamePaused(bPaused=game_paused)
 
     instance.close()
 

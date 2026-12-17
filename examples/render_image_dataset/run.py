@@ -6,7 +6,6 @@
 # Before running this file, rename user_config.yaml.example -> user_config.yaml and modify it with appropriate paths for your system.
 
 import argparse
-import cv2
 import numpy as np
 import os
 import pandas as pd
@@ -100,7 +99,7 @@ image_descs = \
         "read_pixels_array_name": "WorldNormal",
         "save_raw_data": True,
         "channels": [0,1,2], # RGB (drop A)
-        "visualize_func": lambda data, R_camera_from_world : (np.clip((1.0 + (data @ R_camera_from_world.T @ M_hypersim_camera_from_unreal_camera.T))/2.0, 0.0, 1.0)*255.0).astype(np.uint8)[:,:,[2,1,0]] # RGB [0,1] -> BGR uint8
+        "visualize_func": lambda data, R_camera_from_world : spear.image.normalize(data=data @ R_camera_from_world.T @ M_hypersim_camera_from_unreal_camera.T, min=-1.0, max=1.0) # rotate world-space normals into Hypersim camera space
     },
     {
         "name": "diffuse_color",
@@ -109,7 +108,7 @@ image_descs = \
         "read_pixels_array_name": "DiffuseColor",
         "save_raw_data": True,
         "channels": [0,1,2], # RGB (drop A)
-        "visualize_func": lambda data, R_camera_from_world : (np.clip(data, 0.0, 1.0)*255.0).astype(np.uint8)[:,:,[2,1,0]] # RGB [0,1] -> BGR uint8
+        "visualize_func": lambda data, R_camera_from_world : data
     },
     {
         "name": "post_process_input_2",
@@ -118,7 +117,7 @@ image_descs = \
         "read_pixels_array_name": "PostProcessInput2",
         "save_raw_data": True,
         "channels": [0,1,2], # RGB (drop A)
-        "visualize_func": lambda data, R_camera_from_world : (np.clip(spear.image.tone_map_hypersim(image=data, mask=np.ones(data.shape[:2], dtype=bool)), 0.0, 1.0)*255.0).astype(np.uint8)[:,:,[2,1,0]] # tone-map HDR RGB to [0,1] using all pixels, then RGB [0,1] -> BGR uint8
+        "visualize_func": lambda data, R_camera_from_world : spear.image.tone_map_hypersim(image=data, mask=np.ones(data.shape[:2], dtype=bool)) # tone-map HDR RGB to [0,1] using all pixels
     },
     {
         "name": "sp_depth_meters",
@@ -127,7 +126,7 @@ image_descs = \
         "read_pixels_array_name": "SpDepthMeters",
         "save_raw_data": True,
         "channels": [0], # R (drop GBA if present)
-        "visualize_func": lambda data, R_camera_from_world : cv2.applyColorMap((spear.image.normalize_depth(depth=data[:,:,0], max_depth_range=7.5)*255.0).astype(np.uint8), cv2.COLORMAP_VIRIDIS) # normalize to max depth of 7.5 meters, then colorize
+        "visualize_func": lambda data, R_camera_from_world : spear.image.normalize(data=data[:,:,0], min=0.0, max=7.5) # normalize to max depth of 7.5 meters
     }
 ]
 

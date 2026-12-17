@@ -7,7 +7,6 @@
 
 import argparse
 import colorsys
-import cv2
 import numpy as np
 import os
 import pandas as pd
@@ -69,7 +68,7 @@ component_descs = \
         "user_scene_texture_names": [],
         "visualize_funcs":
         {
-            "data": lambda data : data[:,:,[2,1,0]] # BGRA to RGB
+            "data": lambda data : data
         }
     },
     {
@@ -79,13 +78,13 @@ component_descs = \
         "user_scene_texture_names": ["MaterialAO", "Metallic", "Roughness", "SpecularForLighting", "SpDepthMeters", "SpWorldPosition", "WorldNormal"],
         "visualize_funcs":
         {
-            "MaterialAO":          lambda data : np.clip(data[:,:,[0,0,0]], 0.0, 1.0),
-            "Metallic":            lambda data : np.clip(data[:,:,[0,0,0]], 0.0, 1.0),
-            "Roughness":           lambda data : np.clip(data[:,:,[0,0,0]], 0.0, 1.0),
-            "SpecularForLighting": lambda data : np.clip(data[:,:,[0,0,0]], 0.0, 1.0),
-            "SpDepthMeters":       lambda data : spear.image.normalize_depth(depth=data[:,:,0], max_depth_range=7.5), # normalize to max depth of 7.5 meters
-            "SpWorldPosition":     lambda data : np.clip(data[:,:,[0,1,2]]/100.0, 0.0, 1.0),
-            "WorldNormal":         lambda data : np.clip((1.0 + (data[:,:,[0,1,2]] @ R_camera_from_world.T @ M_hypersim_camera_from_unreal_camera.T))/2.0, 0.0, 1.0) # rotate world-space normals into Hypersim camera space
+            "MaterialAO":          lambda data : data[:,:,[0,0,0]],
+            "Metallic":            lambda data : data[:,:,[0,0,0]],
+            "Roughness":           lambda data : data[:,:,[0,0,0]],
+            "SpecularForLighting": lambda data : data[:,:,[0,0,0]],
+            "SpDepthMeters":       lambda data : spear.image.normalize(data=data[:,:,0], min=0.0, max=7.5), # normalize to max depth of 7.5 meters
+            "SpWorldPosition":     lambda data : spear.image.normalize(data=data, min=-100.0, max=100.0), # map [-100 cm, 100 cm] to [0, 1]
+            "WorldNormal":         lambda data : spear.image.normalize(data=data[:,:,[0,1,2]] @ R_camera_from_world.T @ M_hypersim_camera_from_unreal_camera.T, min=-1.0, max=1.0) # rotate world-space normals into Hypersim camera space
         }
     },
     {
@@ -95,7 +94,7 @@ component_descs = \
         "user_scene_texture_names": ["PostProcessInput2"],
         "visualize_funcs":
         {
-            "PostProcessInput2": lambda data : np.clip(data[:,:,[0,1,2]], 0.0, 1.0)
+            "PostProcessInput2": lambda data : data
         }
     },
     {
@@ -105,8 +104,8 @@ component_descs = \
         "user_scene_texture_names": ["DiffuseColor", "PostProcessInput2"],
         "visualize_funcs":
         {
-            "DiffuseColor":      lambda data : np.clip(data[:,:,[0,1,2]], 0.0, 1.0),
-            "PostProcessInput2": lambda data : np.clip(data[:,:,[0,1,2]], 0.0, 1.0)
+            "DiffuseColor":      lambda data : data,
+            "PostProcessInput2": lambda data : data
         }
     },
     {
@@ -116,8 +115,8 @@ component_descs = \
         "user_scene_texture_names": ["DiffuseColor", "PostProcessInput2"],
         "visualize_funcs":
         {
-            "DiffuseColor":      lambda data : np.clip(data[:,:,[0,1,2]], 0.0, 1.0),
-            "PostProcessInput2": lambda data : np.clip(data[:,:,[0,1,2]], 0.0, 1.0)
+            "DiffuseColor":      lambda data : data,
+            "PostProcessInput2": lambda data : data
         }
     },
     {
@@ -127,7 +126,7 @@ component_descs = \
         "user_scene_texture_names": [],
         "visualize_funcs":
         {
-            "data": lambda data : data[:,:,[2,1,0]] # BGRA to RGB
+            "data": lambda data : data
         }
     },
 ]
@@ -239,7 +238,7 @@ if __name__ == "__main__":
     assert actor_ptrs[0] == 0
 
     # get material pointers
-    material_ptrs = [ proxy_id_desc["NonProxyMaterial"].ptr for proxy_id_desc in proxy_id_descs ]
+    material_ptrs = [ proxy_id_desc["Material"].ptr for proxy_id_desc in proxy_id_descs ]
     assert material_ptrs[0] == 0
 
     # get unique actors
@@ -289,19 +288,12 @@ if __name__ == "__main__":
     for component_desc in component_descs:
         for name, data in component_desc["arrays"].items():
             image_file = spear.path.realpath(images_dir, f"{component_desc['name']}.{name}.png")
-            image = component_desc["visualize_funcs"][name](data=data)
-            if image.dtype != np.uint8:
-                image = (np.clip(image, 0.0, 1.0)*255.0).astype(np.uint8)
-            if image.ndim == 3:
-                image = image[:, :, [2,1,0]] # RGB -> BGR
-            elif image.ndim == 2:
-                image = cv2.applyColorMap(image, cv2.COLORMAP_VIRIDIS) # match matplotlib's default colormap for single-channel images
-            spear.image.save_image(image=image, image_file=image_file)
+            spear.image.save_image(image=component_desc["visualize_funcs"][name](data=data), image_file=image_file)
 
     # foreground
-    foreground = np.isin(proxy_id_image, foreground_actor_proxy_ids)*255
+    foreground = np.isin(proxy_id_image, foreground_actor_proxy_ids).astype(np.uint8)*255
     image_file = spear.path.realpath(images_dir, "_foreground.png")
-    spear.image.save_image(image=cv2.applyColorMap(foreground.astype(np.uint8), cv2.COLORMAP_VIRIDIS), image_file=image_file) # match matplotlib's default colormap for single-channel images
+    spear.image.save_image(image=foreground, image_file=image_file)
 
     # semantic
     semantic = semantic_colors[semantic_id_image]
