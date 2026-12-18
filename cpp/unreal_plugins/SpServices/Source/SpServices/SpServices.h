@@ -41,6 +41,12 @@ class SpFuncService;
 class SPSERVICES_API SpServices : public IModuleInterface // SPSERVICES_API is needed here so other modules can access our services
 {
 public:
+    // MSVC instantiates the implicit special member functions of a dllexport class in every translation unit that
+    // includes its header, which requires our services to be complete types. So we define these functions in the
+    // corresponding cpp file where our services are complete.
+    SpServices();
+    ~SpServices() override;
+
     void StartupModule() override;
     void ShutdownModule() override;
 

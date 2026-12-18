@@ -43,6 +43,9 @@
 #include "SpServices/UnrealService_0.h"
 #include "SpServices/UnrealService_1.h"
 
+SpServices::SpServices() = default;
+SpServices::~SpServices() = default;
+
 void SpServices::StartupModule()
 {
     SP_ASSERT_MODULE_LOADED("SpCore");
