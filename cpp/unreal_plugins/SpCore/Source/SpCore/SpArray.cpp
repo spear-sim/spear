@@ -42,7 +42,7 @@ std::vector<uint64_t> SpArrayShapeUtils::getShape(const std::vector<int64_t>& sh
         return Std::reinterpretAsVectorOf<uint64_t>(shape);
     }
 
-    std::vector<uint64_t> shape_non_wildcard = Std::toVector<uint64_t>(shape | std::views::filter([](auto s) { return s >= 0; }));
+    auto shape_non_wildcard = Std::toVector<uint64_t>(shape | std::views::filter([](auto s) { return s >= 0; }));
 
     // If we get an empty list after removing all -1 values from shape, then we know that shape is {-1}, so return {num_elements}.
     if (shape_non_wildcard.empty()) {

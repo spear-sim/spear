@@ -209,7 +209,7 @@ class SegmentationService(spear.Service):
         return {"id_image": visible_id_image, "id_descs": visible_descs}
 
     #
-    # Allow/ignore lists
+    # Configuration options
     #
 
     def get_allowed_actors(self):
@@ -244,17 +244,38 @@ class SegmentationService(spear.Service):
         assert self._proxy_component_manager is not None
         self._proxy_component_manager.SetIgnoredComponents(IgnoredComponents=ignored_components)
 
+    def get_update_every_frame(self):
+        assert self._proxy_component_manager is not None
+        return self._proxy_component_manager.bUpdateProxyComponentsEveryTick.get()
+
+    def set_update_every_frame(self, update_every_frame):
+        assert self._proxy_component_manager is not None
+        self._proxy_component_manager.bUpdateProxyComponentsEveryTick = update_every_frame
+
+    def get_use_per_instance_ids(self):
+        assert self._proxy_component_manager is not None
+        return self._proxy_component_manager.GetUsePerInstanceIds()
+
+    def set_use_per_instance_ids(self, use_per_instance_ids):
+        assert self._proxy_component_manager is not None
+        self._proxy_component_manager.SetUsePerInstanceIds(bInUsePerInstanceIds=use_per_instance_ids)
+
     #
-    # Explicit update functions. The default behavior of SegmentationService is to automatically update its
-    # internal segmentation book-keeping data structures every frame. These automatic updates handle actors
-    # and components being spawned, destroyed, hidden, or shown, but they don't handle changes to the meshes
-    # or materials of existing components. Moving and animating existing components doesn't require any
-    # updates. Automatic updates can be expensive for large scenes, so a user can optionally call
-    # set_update_every_tick(update_every_tick=False) to disable them, in which case the user must call update()
-    # whenever a segmentation-visible actor or component is spawned, destroyed, hidden, or shown.
+    # Explicit update functions. The default behavior of SegmentationService is to automatically update its internal
+    # segmentation book-keeping data structures every frame. These automatic updates handle actors and components being
+    # spawned, destroyed, hidden, or shown, but they don't handle changes to the meshes, materials, or instances of
+    # existing components. Moving and animating existing components doesn't require any updates. Automatic updates can
+    # be expensive for large scenes, so a user can optionally call set_update_every_frame(update_every_frame=False) to
+    # disable them, in which case the user must call update() whenever a segmentation-visible actor or component is
+    # spawned, destroyed, hidden, or shown.
     #
-    # A user can call rebuild() after changing the meshes or materials of existing components to recreate all
-    # segmentation data from scratch. Note that segmentation IDs will be different after calling rebuild().
+    # A user can call rebuild() after changing the meshes, materials, or instances of existing components to recreate
+    # all segmentation data from scratch. Note that segmentation IDs will be different after calling rebuild().
+    #
+    # By default, each instance in an instanced static mesh component gets its own segmentation ID, and the InstanceId
+    # field in each segmentation ID desc stores the instance's index. A user can call set_use_per_instance_ids(use_per_instance_ids=False)
+    # to make all instances share a segmentation ID, in which case InstanceId is -1. The user must call rebuild() after
+    # calling set_use_per_instance_ids(...).
     #
 
     def update(self):
@@ -264,11 +285,3 @@ class SegmentationService(spear.Service):
     def rebuild(self):
         assert self._proxy_component_manager is not None
         return self._proxy_component_manager.Rebuild()
-
-    def get_update_every_tick(self):
-        assert self._proxy_component_manager is not None
-        return self._proxy_component_manager.bUpdateProxyComponentsEveryTick.get()
-
-    def set_update_every_tick(self, update_every_tick):
-        assert self._proxy_component_manager is not None
-        self._proxy_component_manager.bUpdateProxyComponentsEveryTick = update_every_tick

@@ -12,11 +12,15 @@ script_groups = \
 [
     [
         "create_asset_bp_axes.py",
+        "create_asset_bp_sphere_agent.py",
+        "create_asset_m_ppm_materials.py",
+        "create_asset_m_segmentation_materials.py"
+    ],
+    [   # the scripts in this group must load the PPM_* materials created by create_asset_m_ppm_materials.py
         "create_asset_bp_camera_sensor.py",
         "create_asset_bp_camera_sensor_multi_view_13.py",
         "create_asset_bp_camera_sensor_multi_view_33.py",
         "create_asset_bp_camera_sensor_path_tracer.py",
-        "create_asset_bp_sphere_agent.py",
         "create_asset_mi_ppm_ust_instances.py",
         "create_asset_mppc_default_configs.py"
     ],

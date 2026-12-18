@@ -96,10 +96,10 @@ class Instance():
             engine_globals_service=self.engine_globals_service,
             config=self._config)
 
-        # Only create editor-scoped services if we're running the editor (regardless of whether or not we're in a PIE session)
-        # and we're not running a commandlet. We check is_editor() rather than is_with_editor(), because is_with_editor() is
-        # also true when running the editor executable with -game, in which case there is no editor world.
-        if self.engine_globals_service.is_editor() and not self.engine_globals_service.is_running_commandlet():
+        # Only create editor-scoped services if we're running the editor (regardless of whether or not we're in a PIE
+        # session). We check is_editor() rather than is_with_editor(), because is_with_editor() is also true when
+        # running the editor executable with -game, in which case there is no editor world.
+        if self.engine_globals_service.is_editor():
             self._editor = Instance.EditorWorldScopedServices(
                 engine_service=self._engine_service,
                 shared_memory_service=self.shared_memory_service,
@@ -425,7 +425,7 @@ class Instance():
         spear.log_current_function()
 
         # only allow getting editor-scoped services if editor-scoped services were created in __init__(...)
-        assert self.engine_globals_service.is_editor() and not self.engine_globals_service.is_running_commandlet()
+        assert self.engine_globals_service.is_editor()
 
         # Register all worlds. If a previous call to invalidate() raised an exception before destroying its world,
         # then the world is still unregistered on the server, so we register it again here to recover. We register
@@ -473,7 +473,7 @@ class Instance():
         spear.log_current_function()
 
         # only allow getting editor-scoped services if editor-scoped services were created in __init__(...)
-        assert self.engine_globals_service.is_editor() and not self.engine_globals_service.is_running_commandlet()
+        assert self.engine_globals_service.is_editor()
 
         # Register all worlds. If a previous call to invalidate() raised an exception before destroying its world,
         # then the world is still unregistered on the server, so we register it again here to recover. We register
@@ -690,7 +690,7 @@ class Instance():
         with self.begin_frame():
             self._unreal_service.rebuild_cache()
             self._game.rebuild(unreal_service=self._unreal_service)
-            if self.engine_globals_service.is_editor() and not self.engine_globals_service.is_running_commandlet():
+            if self.engine_globals_service.is_editor():
                 self._editor.rebuild(unreal_service=self._unreal_service)
         with self.end_frame():
             pass
@@ -702,7 +702,7 @@ class Instance():
         with self.begin_frame():
             self._unreal_service.rebuild_cache()
             self._game.rebuild(unreal_service=self._unreal_service)
-            if self.engine_globals_service.is_editor() and not self.engine_globals_service.is_running_commandlet():
+            if self.engine_globals_service.is_editor():
                 self._editor.rebuild(unreal_service=self._unreal_service)
         yield
         with self.end_frame():

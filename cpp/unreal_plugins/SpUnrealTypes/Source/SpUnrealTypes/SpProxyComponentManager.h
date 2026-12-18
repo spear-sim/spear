@@ -6,33 +6,32 @@
 #pragma once
 
 #include <map>
-#include <string>
 #include <vector>
 
-#include <Containers/Array.h>
-#include <Containers/UnrealString.h> // FString
-#include <Engine/EngineTypes.h>      // EEndPlayReason
+#include <Components/ActorComponent.h>
+#include <Engine/EngineBaseTypes.h> // ETickingGroup
+#include <Engine/EngineTypes.h>     // EEndPlayReason
 #include <GameFramework/Actor.h>
-#include <HAL/Platform.h>            // int32, uint32
-#include <UObject/ObjectMacros.h>    // GENERATED_BODY, UCLASS, UFUNCTION, UPROPERTY
+#include <UObject/ObjectMacros.h>   // GENERATED_BODY, UCLASS, UFUNCTION, UPROPERTY
 
 #include "SpCore/Assert.h"
 #include "SpCore/Log.h"
 #include "SpCore/ProxyComponentManager.h"
 #include "SpCore/SpStableNameManager.h"
+#include "SpCore/Std.h"
+#include "SpCore/Unreal.h"
 #include "SpCore/UnrealUtils.h"
 
 #include "SpProxyComponentManager.generated.h"
 
-class UActorComponent;
 class UClass;
 class USpStableNameComponent;
 
 //
-// ASpProxyComponentManager is a UCLASS AActor that manages the lifecycle of a proxy component manager.
-// It handles initialization, ticking, termination, and re-initialization across PIE transitions.
-// Derived classes (e.g., ASpMeshProxyComponentManager) hold the actual CRTP proxy component manager,
-// return it from getProxyComponentManager(), and override the virtual hooks to dispatch into it.
+// ASpProxyComponentManager is a UCLASS AActor that manages the lifecycle of a proxy component manager. It handles
+// initialization, ticking, termination, and re-initialization across PIE transitions, and calls into the proxy
+// component manager to do the actual work. Derived classes (e.g., ASpMeshProxyComponentManager) own the proxy component
+// manager and return it from getProxyComponentManager().
 //
 
 UCLASS(Abstract, ClassGroup="SPEAR", HideCategories=(Actor, Collision, Cooking, DataLayers, HLOD, Input, LevelInstance, Navigation, Networking, Physics, Rendering, Replication, WorldPartition))
@@ -106,8 +105,8 @@ public:
             Initialize();
         } else if (IsInitialized() && bUpdateProxyComponentsEveryTick) {
             std::map<UClass*, std::vector<UActorComponent*>> non_proxy_components = getNonProxyComponentsForAllTypes();
-            requestUnregisterAndDestroyProxyComponentsForAllTypes(non_proxy_components);
-            requestCreateAndRegisterProxyComponentsForAllTypes(non_proxy_components);
+            getProxyComponentManager()->requestUnregisterNonProxyComponentsAndDestroyProxyComponentsForAllTypes(non_proxy_components);
+            getProxyComponentManager()->requestCreateProxyComponentsAndRegisterNonProxyComponentsForAllTypes(non_proxy_components);
         }
     }
 
@@ -122,11 +121,11 @@ public:
 
         // this logic is unique to Initialize()
         initializeImpl();
-        initializeProxyComponentDescsForAllTypes();
+        getProxyComponentManager()->initializeNonProxyComponentClassesForAllTypes();
 
         // this logic duplicates the logic in Rebuild() and the per-frame logic in Tick()
         std::map<UClass*, std::vector<UActorComponent*>> non_proxy_components = getNonProxyComponentsForAllTypes();
-        requestCreateAndRegisterProxyComponentsForAllTypes(non_proxy_components);
+        getProxyComponentManager()->requestCreateProxyComponentsAndRegisterNonProxyComponentsForAllTypes(non_proxy_components);
     }
 
     UFUNCTION(BlueprintCallable, CallInEditor, Category="SPEAR")
@@ -137,10 +136,10 @@ public:
         }
 
         // this logic duplicates the logic in Rebuild()
-        unregisterAndDestroyProxyComponentsForAllTypes(); // full update
+        getProxyComponentManager()->unregisterNonProxyComponentsAndDestroyProxyComponentsForAllTypes(); // full update
 
         // this logic is unique to Terminate()
-        terminateProxyComponentDescsForAllTypes();
+        getProxyComponentManager()->terminateNonProxyComponentClassesForAllTypes();
         terminateImpl();
     }
 
@@ -156,15 +155,15 @@ public:
         }
 
         std::map<UClass*, std::vector<UActorComponent*>> non_proxy_components = getNonProxyComponentsForAllTypes();
-        requestUnregisterAndDestroyProxyComponentsForAllTypes(non_proxy_components); // incremental update
-        requestCreateAndRegisterProxyComponentsForAllTypes(non_proxy_components);
+        getProxyComponentManager()->requestUnregisterNonProxyComponentsAndDestroyProxyComponentsForAllTypes(non_proxy_components); // incremental update
+        getProxyComponentManager()->requestCreateProxyComponentsAndRegisterNonProxyComponentsForAllTypes(non_proxy_components);
     }
 
-    // Rebuild() destroys and recreates all proxy components. Update() doesn't refresh proxy components whose
-    // non-proxy components have changed (e.g., a new mesh or new materials), so call Rebuild() after making such
-    // changes. Note that proxy component IDs will be different after calling Rebuild(). Rebuild() unregisters all
-    // proxy components immediately, ignoring the unregister delay, so after calling Rebuild(), flush enough frames
-    // to ensure that rendered images no longer contain old IDs.
+    // Rebuild() destroys and recreates all proxy components. Update() doesn't refresh proxy components whose non-proxy
+    // components have changed (e.g., a new mesh or new materials), so call Rebuild() after making such changes. Note
+    // that proxy IDs will be different after calling Rebuild(). Rebuild() unregisters all non-proxy components
+    // immediately, ignoring the unregister delay, so after calling Rebuild(), flush enough frames to ensure that
+    // rendered images no longer contain old IDs.
 
     UFUNCTION(BlueprintCallable, CallInEditor, Category="SPEAR")
     void Rebuild()
@@ -174,8 +173,8 @@ public:
         }
 
         std::map<UClass*, std::vector<UActorComponent*>> non_proxy_components = getNonProxyComponentsForAllTypes();
-        unregisterAndDestroyProxyComponentsForAllTypes(); // full update
-        requestCreateAndRegisterProxyComponentsForAllTypes(non_proxy_components);
+        getProxyComponentManager()->unregisterNonProxyComponentsAndDestroyProxyComponentsForAllTypes(); // full update
+        getProxyComponentManager()->requestCreateProxyComponentsAndRegisterNonProxyComponentsForAllTypes(non_proxy_components);
     }
 
     UFUNCTION(BlueprintCallable, Category="SPEAR")
@@ -200,33 +199,41 @@ protected:
     }
 
     //
-    // Called from initializeImpl(), terminateImpl(), and derived classes (e.g., ASpMeshProxyComponentManager). Derived
-    // classes override these functions to return their proxy component manager, typically with a more derived return
-    // type.
+    // Called from initializeImpl(), terminateImpl(), Initialize(), Terminate(), Update(), Rebuild(), Tick(...), getNonProxyComponentsForAllTypes(),
+    // and derived classes (e.g., ASpMeshProxyComponentManager). Derived classes override these functions to return
+    // their proxy component manager, typically with a more derived return type.
     //
 
     virtual ProxyComponentManagerBase* getProxyComponentManager() { SP_ASSERT(false); return nullptr; }
     virtual const ProxyComponentManagerBase* getProxyComponentManager() const { SP_ASSERT(false); return nullptr; }
 
-    // Called from Initialize()
-    virtual void initializeProxyComponentDescsForAllTypes() { SP_ASSERT(false); }
-
-    // Called from Terminate()
-    virtual void terminateProxyComponentDescsForAllTypes() { SP_ASSERT(false); }
-
-    // Called from Initialize(), Tick(...), Update(), Rebuild()
-    virtual std::map<UClass*, std::vector<UActorComponent*>> getNonProxyComponentsForAllTypes() const { SP_ASSERT(false); return std::map<UClass*, std::vector<UActorComponent*>>(); }
-
-    // Called from Initialize(), Tick(...), Update(), Rebuild()
-    virtual void requestCreateAndRegisterProxyComponentsForAllTypes(const std::map<UClass*, std::vector<UActorComponent*>>& non_proxy_components) { SP_ASSERT(false); }
-
-    // Called from Tick(...), Update()
-    virtual void requestUnregisterAndDestroyProxyComponentsForAllTypes(const std::map<UClass*, std::vector<UActorComponent*>>& non_proxy_components) { SP_ASSERT(false); }
-
-    // Called from Terminate(), Rebuild()
-    virtual void unregisterAndDestroyProxyComponentsForAllTypes() { SP_ASSERT(false); }
-
 private:
+
+    // Called from Initialize(), Tick(...), Update(), Rebuild()
+    std::map<UClass*, std::vector<UActorComponent*>> getNonProxyComponentsForAllTypes() const
+    {
+        // We only support exact class matches, because derived classes (e.g., instanced foliage) can store their
+        // geometry in derived-only data structures that aren't visible to the base class, so creating a proxy for them
+        // using the base class interface isn't meaningful.
+        std::map<UClass*, std::vector<UActorComponent*>> non_proxy_components;
+        for (auto component_class : getProxyComponentManager()->getNonProxyComponentClassesForAllTypes()) {
+            non_proxy_components[component_class] = {};
+        }
+
+        std::vector<AActor*> actors = UnrealUtils::findActors(GetWorld());
+        for (auto actor : actors) {
+            for (auto component : UnrealUtils::getComponents(actor)) {
+                if (!Std::contains(Unreal::getUnrealName(component), getProxyComponentManager()->getProxyComponentNamePrefix())) {
+                    if (Std::containsKey(non_proxy_components, component->GetClass())) {
+                        non_proxy_components.at(component->GetClass()).push_back(component);
+                    }
+                }
+            }
+        }
+
+        return non_proxy_components;
+    }
+
     UPROPERTY(VisibleAnywhere, Category="SPEAR")
     USpStableNameComponent* SpStableNameComponent = nullptr;
 

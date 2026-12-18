@@ -60,12 +60,14 @@ class PythonService(spear.Service):
         with engine_service.begin_frame():
             token = self.evaluate_expression(expression="spear.editor.ScriptRunner.create_token()")
             self.execute_statement(statement=f"spear.editor.ScriptRunner.set_pending_token(token='{token}')")
-            self.execute_python_command_ex(python_command=python_command, execution_mode="ExecuteFile", file_execution_scope=execution_scope)
+            command_result = self.execute_python_command_ex(python_command=python_command, execution_mode="ExecuteFile", file_execution_scope=execution_scope)
             was_synchronous = self.evaluate_expression(expression=f"spear.editor.ScriptRunner.get_pending_token() == '{token}'")
             if was_synchronous:
                 self.execute_statement(statement="spear.editor.ScriptRunner.clear_pending_token()")
         with engine_service.end_frame():
             pass
+
+        self._log_command_output(command_result=command_result)
 
         if not was_synchronous:
             completed = False
@@ -84,6 +86,10 @@ class PythonService(spear.Service):
             self.execute_statement(statement=f"spear.editor.ScriptRunner.destroy_token(token='{token}')")
         with engine_service.end_frame():
             pass
+
+        if not command_result["ReturnValue"]:
+            spear.log("ERROR (Unreal Editor): ", command_result["CommandResult"])
+            raise RuntimeError(command_result["CommandResult"])
 
         if exception_text is not None:
             spear.log("EXCEPTION (Unreal Editor): ", exception_text)
@@ -99,7 +105,7 @@ class PythonService(spear.Service):
         with engine_service.begin_frame():
             token = self.evaluate_expression(expression="spear.editor.ScriptRunner.create_token()")
             self.execute_statement(statement=f"spear.editor.ScriptRunner.set_pending_token(token='{token}')")
-            self.execute_python_command_ex(python_command=python_command, execution_mode="ExecuteFile", file_execution_scope=execution_scope)
+            command_result = self.execute_python_command_ex(python_command=python_command, execution_mode="ExecuteFile", file_execution_scope=execution_scope)
             was_synchronous = self.evaluate_expression(expression=f"spear.editor.ScriptRunner.get_pending_token() == '{token}'")
             if was_synchronous:
                 self.execute_statement(statement="spear.editor.ScriptRunner.clear_pending_token()")
@@ -107,6 +113,8 @@ class PythonService(spear.Service):
         with engine_service.end_frame():
             pass
         yield
+
+        self._log_command_output(command_result=command_result)
 
         if not was_synchronous:
             completed = False
@@ -129,6 +137,10 @@ class PythonService(spear.Service):
         with engine_service.end_frame():
             pass
         yield
+
+        if not command_result["ReturnValue"]:
+            spear.log("ERROR (Unreal Editor): ", command_result["CommandResult"])
+            raise RuntimeError(command_result["CommandResult"])
 
         if exception_text is not None:
             spear.log("EXCEPTION (Unreal Editor): ", exception_text)
@@ -148,12 +160,14 @@ class PythonService(spear.Service):
                     self.set(name=name, value=value)
             token = self.evaluate_expression(expression="spear.editor.ScriptRunner.create_token()")
             self.execute_statement(statement=f"spear.editor.ScriptRunner.set_pending_token(token='{token}')")
-            self.execute_python_command_ex(python_command=string, execution_mode="ExecuteFile", file_execution_scope="Public")
+            command_result = self.execute_python_command_ex(python_command=string, execution_mode="ExecuteFile", file_execution_scope="Public")
             was_synchronous = self.evaluate_expression(expression=f"spear.editor.ScriptRunner.get_pending_token() == '{token}'")
             if was_synchronous:
                 self.execute_statement(statement="spear.editor.ScriptRunner.clear_pending_token()")
         with engine_service.end_frame():
             pass
+
+        self._log_command_output(command_result=command_result)
 
         if not was_synchronous:
             completed = False
@@ -170,7 +184,7 @@ class PythonService(spear.Service):
                 spear.log("INFO (Unreal Editor): ", message)
             exception_text = self.evaluate_expression(expression=f"spear.editor.ScriptRunner.clear_exception(token='{token}')")
             self.execute_statement(statement=f"spear.editor.ScriptRunner.destroy_token(token='{token}')")
-            if outputs is None:
+            if outputs is None or not command_result["ReturnValue"] or exception_text is not None:
                 result = None
             else:
                 # resolved_outputs for consistency with the convert_func closure in execute_string
@@ -183,6 +197,10 @@ class PythonService(spear.Service):
                 result = { name: self.get(name=name, **args) for name, args in resolved_outputs.items() }
         with engine_service.end_frame():
             pass
+
+        if not command_result["ReturnValue"]:
+            spear.log("ERROR (Unreal Editor): ", command_result["CommandResult"])
+            raise RuntimeError(command_result["CommandResult"])
 
         if exception_text is not None:
             spear.log("EXCEPTION (Unreal Editor): ", exception_text)
@@ -202,7 +220,7 @@ class PythonService(spear.Service):
                     self.set(name=name, value=value)
             token = self.evaluate_expression(expression="spear.editor.ScriptRunner.create_token()")
             self.execute_statement(statement=f"spear.editor.ScriptRunner.set_pending_token(token='{token}')")
-            self.execute_python_command_ex(python_command=string, execution_mode="ExecuteFile", file_execution_scope="Public")
+            command_result = self.execute_python_command_ex(python_command=string, execution_mode="ExecuteFile", file_execution_scope="Public")
             was_synchronous = self.evaluate_expression(expression=f"spear.editor.ScriptRunner.get_pending_token() == '{token}'")
             if was_synchronous:
                 self.execute_statement(statement="spear.editor.ScriptRunner.clear_pending_token()")
@@ -210,6 +228,8 @@ class PythonService(spear.Service):
         with engine_service.end_frame():
             pass
         yield
+
+        self._log_command_output(command_result=command_result)
 
         if not was_synchronous:
             completed = False
@@ -228,7 +248,7 @@ class PythonService(spear.Service):
                 spear.log("INFO (Unreal Editor): ", message)
             exception_text = self.evaluate_expression(expression=f"spear.editor.ScriptRunner.clear_exception(token='{token}')")
             self.execute_statement(statement=f"spear.editor.ScriptRunner.destroy_token(token='{token}')")
-            if outputs is None:
+            if outputs is None or not command_result["ReturnValue"] or exception_text is not None:
                 result = None
             else:
                 # resolved_outputs for consistency with the convert_func closure in execute_string
@@ -243,6 +263,10 @@ class PythonService(spear.Service):
         with engine_service.end_frame():
             pass
         yield
+
+        if not command_result["ReturnValue"]:
+            spear.log("ERROR (Unreal Editor): ", command_result["CommandResult"])
+            raise RuntimeError(command_result["CommandResult"])
 
         if exception_text is not None:
             spear.log("EXCEPTION (Unreal Editor): ", exception_text)
@@ -366,6 +390,10 @@ class PythonService(spear.Service):
     # this function directly.
     def execute_python_command_ex(self, python_command, execution_mode="ExecuteFile", file_execution_scope="Private"):
         return self.cdo.UPythonScriptLibrary.ExecutePythonCommandEx(PythonCommand=python_command, ExecutionMode=execution_mode, FileExecutionScope=file_execution_scope, as_dict=True)
+
+    def _log_command_output(self, command_result):
+        for log_output in command_result["LogOutput"]:
+            spear.log(f"{log_output['Type'].upper()} (Unreal Editor): {log_output['Output'].strip()}")
 
     # PythonService calls a cdo UFUNCTION rather than an entry point, so it can't pass convert_func to an
     # EntryPointCaller. Instead, we apply convert_func to the result directly, or, if the cdo was called via

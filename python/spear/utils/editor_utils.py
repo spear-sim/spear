@@ -23,6 +23,13 @@ import spear
 def script(func):
     @functools.wraps(func)
     def wrapper(*args, **kwargs):
+        # Scripts decorated with @spear.editor.script execute across multiple frames, but commandlets don't tick the
+        # engine, so the script would never advance past its first yield.
+        if unreal.SpCoreGlobals.is_running_commandlet():
+            spear.log(
+                "ERROR: Editor scripts that use @spear.editor.script must not be executed inside a commandlet. Use -ExecutePythonScript=path/to/script.py ",
+                "instead of -run=pythonscript -script=path/to/script.py, or use --launch-mode full if using SPEAR's run_editor_script.py.")
+            assert False
         runner = ScriptRunner(generator=func(*args, **kwargs))
         runner.start()
         return runner
@@ -45,6 +52,13 @@ class ScriptRunner:
     # Delta time state, updated by tick callbacks.
     _current_delta_time = 0.0
 
+    # Keep-alive state. When the editor is launched with -ExecutePythonScript, it will quit on the tick after the script
+    # is launched unless the keep-alive flag is set. So we set the flag while any ScriptRunner is running, and restore
+    # its previous value when the last ScriptRunner stops. Restoring the previous value (rather than setting it to True)
+    # causes the editor to quit after the last script finishes, but only if it would have quit anyway.
+    _num_running = 0
+    _prev_keep_python_script_alive = None
+
     @staticmethod
     def initialize():
         if ScriptRunner._initialized:
@@ -66,6 +80,10 @@ class ScriptRunner:
     def start(self):
         spear.log("Executing editor script: ", self._generator)
         self._running = True
+        if ScriptRunner._num_running == 0:
+            ScriptRunner._prev_keep_python_script_alive = unreal.EditorPythonScripting.get_keep_python_script_alive()
+            unreal.EditorPythonScripting.set_keep_python_script_alive(new_keep_alive=True)
+        ScriptRunner._num_running = ScriptRunner._num_running + 1
 
     def stop(self):
         self._running = False
@@ -73,6 +91,11 @@ class ScriptRunner:
             ScriptRunner._tokens[self._token] = True
         unreal.unregister_slate_pre_tick_callback(self._pre_tick_handle)
         unreal.unregister_slate_post_tick_callback(self._post_tick_handle)
+        assert ScriptRunner._num_running > 0
+        ScriptRunner._num_running = ScriptRunner._num_running - 1
+        if ScriptRunner._num_running == 0:
+            unreal.EditorPythonScripting.set_keep_python_script_alive(new_keep_alive=ScriptRunner._prev_keep_python_script_alive)
+            ScriptRunner._prev_keep_python_script_alive = None
         spear.log("Finished executing editor script.")
 
     def _pre_tick(self, delta_time):
@@ -1063,7 +1086,9 @@ class Client:
                 spear.log(f"ERROR: Type ID/name mismatch at id={i} (server={server_type_name}, client={client_type_name})")
                 success = False
         if not success:
-            spear.log("ERROR: The editor client is out of sync with the server. Make sure the return value converters in spear/utils/editor_utils.py match the type names in SpServices/FuncSignatureRegistry.h.")
+            spear.log(
+                "ERROR: The editor client is out of sync with the server. ",
+                "Make sure the return value converters in spear/utils/editor_utils.py match the type names in SpServices/FuncSignatureRegistry.h.")
         assert success
 
     #

@@ -190,7 +190,9 @@ class EngineService():
             raise
 
         if not success:
-            spear.log("ERROR: Server error state detected when calling _execute_frame_impl(). Attempting to exit critical section by calling _end_frame_impl()...")
+            spear.log(
+                "ERROR: Server error state detected when calling _execute_frame_impl(). ",
+                "Attempting to exit critical section by calling _end_frame_impl()...")
             self._end_frame_impl()
             self._frame_state = "error"
             assert False

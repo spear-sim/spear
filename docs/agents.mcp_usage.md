@@ -10,7 +10,7 @@ Each tool is self-contained — it initializes the engine connection, renders th
 
 - `get_viewport_data` — renders the current viewport and populates the exec namespace. Call this first to see what's in the scene. No code execution.
 - `execute_code(code)` — same setup as `get_viewport_data`, then executes `code` in the MCP server process. You manage `begin_frame`/`end_frame` yourself. Use `spear.log(...)` for output.
-- `execute_editor_code(code)` — same setup, then executes `code` in Unreal Editor's embedded Python (single frame, has access to `unreal` module). Use when the `unreal` module API is more natural (e.g., `unreal.EditorLevelLibrary`, `set_editor_property`).
+- `execute_editor_code(code)` — same setup, then executes `code` in Unreal Editor's embedded Python (has access to `unreal` module). Use when the `unreal` module API is more natural (e.g., `unreal.EditorLevelLibrary`, `set_editor_property`). If `code` launches a `@spear.editor.script`, the tool waits for the script to finish before returning, and the script's log messages and exceptions are included in the tool output. The MCP server's `Instance` is in the middle of a transaction while it waits, so the script must not create its own `spear.Instance` (at most one `Instance` can be connected at a time, see `docs/agents.md`). Editor scripts that create their own `Instance` should be run separately, e.g., via `tools/run_editor_script.py --launch-mode full`.
 
 Do not run `tools/run_mcp_server.py` directly via Bash — it is a stdio MCP server. Only reference it in MCP config.
 
@@ -20,7 +20,7 @@ Each tool call populates the exec namespace with these top-level variables:
 
 | Variable | Description |
 |---|---|
-| `math`, `np`, `spear` | Standard imports |
+| `np`, `spear` | Standard imports (`execute_editor_code` also provides `unreal`) |
 | `instance` | `spear.Instance` connected to the running engine |
 | `game` | Game world scoped services (`None` if no game) |
 | `editor` | Editor world scoped services (`None` if no editor) |
@@ -43,19 +43,13 @@ Each tool call populates the exec namespace with these top-level variables:
 
 The `Actor`, `Component`, and `Material` fields in each `segmentation_id_descs` entry are `SpHandle`s, not `UnrealObject`s — see **Handles and UnrealObjects** below for how to convert.
 
-**Do not** create a new `spear.Instance()`, call `instance.get_game()`, or `instance.get_editor()`. All `import` and `from ... import ...` statements are banned.
+**Do not** create a new `spear.Instance()`, call `instance.get_game()`, or `instance.get_editor()`. Use the `instance`, `game`, and `editor` variables provided in the exec namespace instead.
 
-Both `execute_code` and `execute_editor_code` reject the following names and attribute names, as defined by `_banned_names` in [`tools/run_mcp_server.py`](../tools/run_mcp_server.py):
+Both `execute_code` and `execute_editor_code` reject the following names and attribute names, as defined by `_banned_names` in [`tools/run_mcp_server.py`](../tools/run_mcp_server.py). These names are banned to catch misuse of the MCP server's intended design, not to provide a security sandbox.
 
 ```text
-__bases__, __builtins__, __class__, __code__, __dict__, __func__, __getattr__,
-__getattribute__, __getitem__, __getstate__, __globals__, __import__, __locals__,
-__reduce__, __reduce_ex__, __self__, __subclasses__, __traceback__, __wrapped__,
-bltns, builtins, compile, delattr, eval, exec, f_builtins, f_globals,
-get_default_log_enabled, get_editor, get_game, getattr, getattr_static,
-importlib, inspect, log_utils, open, OpenLevel, os, pathlib, print, python_service,
-register_log_func, remove_path, set_default_log_enabled, setattr, shutil, socket,
-subprocess, sys, traceback, unregister_log_func
+get_default_log_enabled, get_editor, get_game, Instance, print, register_log_func,
+set_default_log_enabled, unregister_log_func
 ```
 
 Agent-defined variables persist across calls. If the world changes (e.g., user opens a different level), agent variables are automatically cleared.

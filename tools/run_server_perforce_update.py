@@ -181,7 +181,9 @@ if __name__ == "__main__":
 
     if new_instance is not None and spear.server.get_aws_tag(resource=new_instance, key="Name") == args.aws_instance_name:
 
-        spear.log(f"The new instance {new_instance['InstanceId']} is already named '{args.aws_instance_name}', so this update is already finished, and there is nothing to do. To start another update, run run_server_perforce_pre_update.py again.")
+        spear.log(
+            f"The new instance {new_instance['InstanceId']} is already named '{args.aws_instance_name}', so this update is already finished, ",
+            "and there is nothing to do. To start another update, run run_server_perforce_pre_update.py again.")
 
     else:
 
@@ -200,6 +202,12 @@ if __name__ == "__main__":
         spear.server.log_aws_new_instance(args=args, aws_session=aws_session, saved=saved, new_instance_id=new_instance["InstanceId"], remote_volumes=remote_volumes)
 
         log_new_perforce_server(perforce=perforce, p4d_version=p4d_version, p4_port=p4_port)
-        spear.log(f"The old instance {old_instance['InstanceId']} is now named '{spear.server.get_aws_old_instance_name(aws_instance_name=args.aws_instance_name)}'. It is stopped, and it will be terminated (along with its remaining volumes) by the next update. The snapshots with the description '{spear.server.get_aws_snapshot_description(args=args, old_instance_id=old_instance['InstanceId'], update_id=saved['update_id'])}' will also be deleted by the next update. To start the next update, run run_server_perforce_pre_update.py again.")
+        old_instance_name = spear.server.get_aws_old_instance_name(aws_instance_name=args.aws_instance_name)
+        snapshot_description = spear.server.get_aws_snapshot_description(args=args, old_instance_id=old_instance["InstanceId"], update_id=saved["update_id"])
+        spear.log(
+            f"The old instance {old_instance['InstanceId']} is now named '{old_instance_name}'. ",
+            "It is stopped, and it will be terminated (along with its remaining volumes) by the next update. ",
+            f"The snapshots with the description '{snapshot_description}' will also be deleted by the next update. ",
+            "To start the next update, run run_server_perforce_pre_update.py again.")
 
     spear.log("Done.")

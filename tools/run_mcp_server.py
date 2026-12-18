@@ -24,26 +24,13 @@ import traceback
 # Constants
 #
 
-_allowed_builtin_names = [
-    "abs", "all", "any", "ArithmeticError", "AssertionError", "AttributeError", "bin", "bool", "bytes", "callable", "chr", "complex", "dict",
-    "divmod", "enumerate", "Exception", "filter", "float", "format", "frozenset", "hash", "hex", "IndexError", "int", "isinstance", "iter",
-    "KeyError", "len", "list", "LookupError", "map", "max", "min", "next", "NotImplementedError", "oct", "ord", "OverflowError", "pow", "range",
-    "repr", "reversed", "round", "RuntimeError", "set", "slice", "sorted", "StopIteration", "str", "sum", "tuple", "TypeError", "ValueError",
-    "ZeroDivisionError", "zip"]
-
-_allowed_builtins_str = "{" + ", ".join([ f"'{name}': {name}" for name in _allowed_builtin_names ]) + "}"
-_allowed_safe_import_names = ["_strptime", "copy", "datetime", "inspect", "json", "math", "numpy", "re", "time", "traceback"]
-
-# This list must be synchronized with the banned names in docs/agents.mcp_usage.md.
+# These names are banned to catch misuse of the MCP server's intended design, not to provide a security sandbox. Agent
+# code can execute arbitrary Python code in many ways (e.g., by executing a "py" console command). This list must be
+# synchronized with the banned names in docs/agents.mcp_usage.md.
 _banned_names = {
-    "__bases__", "__builtins__", "__class__", "__code__", "__dict__", "__func__", "__getattr__", "__getattribute__", "__getitem__", "__getstate__",
-    "__globals__", "__import__", "__locals__", "__reduce__", "__reduce_ex__", "__self__", "__subclasses__", "__traceback__", "__wrapped__", "bltns", "builtins",
-    "compile", "delattr", "eval", "exec", "f_builtins", "f_globals", "get_default_log_enabled", "get_editor", "get_game", "getattr", "getattr_static",
-    "importlib", "inspect", "log_utils", "open", "OpenLevel", "os", "pathlib", "print", "python_service", "register_log_func", "remove_path",
-    "set_default_log_enabled", "setattr", "shutil", "socket", "subprocess", "sys", "traceback", "unregister_log_func"}
+    "get_default_log_enabled", "get_editor", "get_game", "Instance", "print", "register_log_func", "set_default_log_enabled", "unregister_log_func"}
 
-_exec_namespace_names = [
-    "after_execute", "before_execute", "copy", "datetime", "editor", "game", "instance", "json", "math", "np", "re", "spear", "time", "viewport_desc"]
+_exec_namespace_names = ["after_execute", "before_execute", "editor", "game", "instance", "np", "spear", "viewport_desc"]
 
 _save_dir = spear.path.realpath(os.path.dirname(__file__), "tmp", "spear_mcp")
 _max_image_dim = 512
@@ -57,67 +44,21 @@ _camera_component_names = {
     "world_normal": "DefaultSceneRoot.world_normal"}
 _M_hypersim_camera_from_unreal_camera = np.matrix([[0, 1, 0], [0, 0, 1], [-1, 0, 0]], dtype=np.float32)
 
-
-#
-# Code snippets
-#
-
-# {numpy, spear, unreal} get imported implicitly by PythonService so there is no need to include them here
-_exec_import_str = \
-"""
-import copy
-import datetime
-import json
-import math
-import re
-import time
-"""
-
-_safe_import_func_str = \
-f"""
-import builtins
-
-def _safe_import(name, globals=None, locals=None, fromlist=(), level=0):
-    if level != 0 or name.split(".")[0] not in {_allowed_safe_import_names!r}:
-        message = f"ERROR: import rejected: name={{name!r}}, level={{level}}, fromlist={{fromlist!r}}. When using the spear-mcp __import__ function, the only allowed imports are {_allowed_safe_import_names}."
-        spear.log(message)
-        raise ImportError(message)
-    return builtins.__import__(name, globals=globals, locals=locals, fromlist=fromlist, level=level)
-"""
-
-_exec_namespace_update_str = \
-f"""
-_exec_namespace["__builtins__"] = {_allowed_builtins_str}
-_exec_namespace["__builtins__"]["__import__"] = _safe_import
-_exec_namespace["copy"] = copy
-_exec_namespace["datetime"] = datetime
-_exec_namespace["json"] = json
-_exec_namespace["math"] = math
-_exec_namespace["np"] = np
-_exec_namespace["re"] = re
-_exec_namespace["spear"] = spear
-_exec_namespace["time"] = time
-"""
-
+# {np, spear, unreal} are imported into the editor's persistent namespace by PythonService
 _exec_namespace_initialize_str_editor = \
-f"""
-if "_exec_namespace" not in globals():
-    _exec_namespace = {{}}
 """
-
-_exec_namespace_update_str_editor = \
-f"""
-{_exec_namespace_update_str}
+if "_exec_namespace" not in globals():
+    _exec_namespace = {}
+_exec_namespace["np"] = np
+_exec_namespace["spear"] = spear
 _exec_namespace["unreal"] = unreal
 """
 
-
-#
-# Deferred imports
-#
-
-exec(_exec_import_str)
-exec(_safe_import_func_str)
+_exec_namespace_clear_str_editor = \
+"""
+if "_exec_namespace" in globals():
+    _exec_namespace.clear()
+"""
 
 
 #
@@ -194,7 +135,9 @@ def execute_code(code):
             log("ERROR: Instance is in an error state after executing agent code, attempting to re-initialize the instance in order to clean up...")
             _instance._engine_service.initialize()
         else:
-            log(f'ERROR: Instance is in an unexpected frame state ("{_instance._engine_service._frame_state}"), attempting to re-initialize the instance in order to clean up...')
+            log(
+                f'ERROR: Instance is in an unexpected frame state ("{_instance._engine_service._frame_state}"), ',
+                'attempting to re-initialize the instance in order to clean up...')
             _instance._engine_service.initialize()
 
         # this should always be true at this point, but we avoid asserting since the MCP server needs to keep running even if this assumption is ever violated
@@ -234,13 +177,10 @@ def execute_editor_code(code):
 
         # execute code
         log(f"Executing editor code:\n\n\n{code}\n\n")
-        with _instance.begin_frame():
-            try:
-                _editor.python_service.execute_string(string=f"exec({code!r}, _exec_namespace)")
-            except RuntimeError:
-                log(f"EXCEPTION:\n{traceback.format_exc()}")
-        with _instance.end_frame():
-            pass
+        try:
+            _editor.python_service.execute_string_across_frames(string=f"exec({code!r}, _exec_namespace)")
+        except RuntimeError:
+            log(f"EXCEPTION:\n{traceback.format_exc()}")
 
         _tool_suffix(world_desc=world_desc)
         return _get_log()
@@ -265,6 +205,9 @@ def _tool_prefix():
     if not success:
         return False, None
 
+    # needed in case the segmentation service is still loading its materials (advances a minimum of 4 frames)
+    world_desc["world_scoped_services"].async_loading_service.wait_for_engine_idle()
+
     _get_image_data(world_desc=world_desc, key="before_execute")
     _save_images(world_desc=world_desc, key="before_execute")
     _update_exec_namespace(world_desc=world_desc, key="before_execute")
@@ -273,6 +216,9 @@ def _tool_prefix():
 
 
 def _tool_suffix(world_desc):
+    # needed in case the executed code triggered asynchronous work, e.g., shader compilation for newly spawned components (advances a minimum of 4 frames)
+    world_desc["world_scoped_services"].async_loading_service.wait_for_engine_idle()
+
     _get_image_data(world_desc=world_desc, key="after_execute")
     _save_images(world_desc=world_desc, key="after_execute")
     _update_exec_namespace(world_desc=world_desc, key="after_execute")
@@ -312,8 +258,8 @@ def _initialize_instance():
         return False
 
     # detect world changes and invalidate agent variables if needed
+    world_changed = False
     if _world_descs is not None:
-        world_changed = False
         if set(world_descs.keys()) != set(_world_descs.keys()):
             world_changed = True
         else:
@@ -336,6 +282,11 @@ def _initialize_instance():
     if editor_available:
         _editor = _instance.get_editor()
         log("Editor obtained.")
+        if world_changed:
+            with _instance.begin_frame():
+                _editor.python_service.execute_string(string=_exec_namespace_clear_str_editor)
+            with _instance.end_frame():
+                pass
 
     return True
 
@@ -355,17 +306,15 @@ def _terminate_instance():
 
 def _initialize_namespace():
 
-    exec(_exec_namespace_update_str)
+    _exec_namespace["np"] = np
+    _exec_namespace["spear"] = spear
     _exec_namespace["instance"] = _instance
     _exec_namespace["game"] = _game
     _exec_namespace["editor"] = _editor
 
     if _editor is not None:
         with _instance.begin_frame():
-            _editor.python_service.execute_string(string=_exec_import_str)
-            _editor.python_service.execute_string(string=_safe_import_func_str)
             _editor.python_service.execute_string(string=_exec_namespace_initialize_str_editor)
-            _editor.python_service.execute_string(string=_exec_namespace_update_str_editor)
         with _instance.end_frame():
             pass
 
@@ -435,9 +384,6 @@ def _initialize_actors():
 
     with _instance.end_frame():
         pass
-
-    # needed in case the segmentation service is still loading its materials (advances a minimum of 4 frames)
-    world_scoped_services.async_loading_service.wait_for_engine_idle()
 
     log(f"Actors initialized: {image_width}x{image_height} camera, {'perspective' if viewport_desc['is_perspective'] else 'orthographic'} projection.")
 
@@ -589,12 +535,6 @@ def _validate_code(code):
         return False
 
     for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            log(f"ERROR: Import statement not allowed: import {', '.join(alias.name for alias in node.names)}")
-            return False
-        if isinstance(node, ast.ImportFrom):
-            log(f"ERROR: Import statement not allowed: from {node.module} import ...")
-            return False
         if isinstance(node, ast.Name) and node.id in _banned_names:
             log(f"ERROR: Name not allowed: {node.id}")
             return False

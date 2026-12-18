@@ -61,7 +61,10 @@ public:
     }
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPEAR")
-    int64 ProxyId = 0; // Id gets converted to ID by Unreal's JSON serialization code because of an FName collision
+    int64 ProxyId = 0;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPEAR")
+    int64 InstanceId = -1; // -1 for non-instanced components, or if per-instance IDs are disabled
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPEAR")
     bool bIsValid = false;

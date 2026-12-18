@@ -396,7 +396,7 @@ public:
     }
 
     template <CEnum TEnum>
-    static auto getCombinedEnumFlagValueFromStrings(const std::vector<std::string>& strings)
+    static TEnum getCombinedEnumFlagValueFromStrings(const std::vector<std::string>& strings)
     {
         TEnum combined_value = getEnumValueAs<TEnum>(0);
         for (auto& string : strings) {
@@ -406,7 +406,7 @@ public:
     }
 
     template <typename TDestEnum, CEnum TEnum>
-    static auto getCombinedEnumFlagValueFromStringsAs(const std::vector<std::string>& strings)
+    static TDestEnum getCombinedEnumFlagValueFromStringsAs(const std::vector<std::string>& strings)
     {
         return getEnumValueAs<TDestEnum>(getCombinedEnumFlagValueFromStrings<TEnum>(strings));
     }

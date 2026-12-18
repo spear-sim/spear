@@ -124,7 +124,7 @@ struct FSpRHIMemoryStats
         // Require VK_EXT_memory_budget, equivalent to the engine's FVulkanDevice::GetOptionalExtensions().HasMemoryBudget
         // check. Its heapBudget/heapUsage fields are only meaningful when the extension is present, and chaining
         // its struct in when it's unsupported triggers a validation error.
-        std::vector<std::string> device_extension_names = Std::toVector<std::string>(
+        auto device_extension_names = Std::toVector<std::string>(
             Unreal::toStdVector(vulkan_dynamic_rhi->RHIGetAllDeviceExtensions(vk_physical_device)) |
             std::views::transform([](const VkExtensionProperties& vk_extension_properties) { return std::string(vk_extension_properties.extensionName); }));
         SP_ASSERT(Std::contains(device_extension_names, std::string(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME)));

@@ -14,6 +14,7 @@
 #include <ranges>  // std::views::filter, std::views::transform
 #include <utility> // std::move, std::pair
 
+#include <Application/ThrottleManager.h> // FSlateThrottleManager
 #include <Camera/CameraTypes.h>          // ECameraProjectionMode
 #include <CanvasTypes.h>                 // FCanvas
 #include <Components/PrimitiveComponent.h>
@@ -473,6 +474,16 @@ void USpSceneCaptureComponent2D::Initialize()
 
     if (bCaptureEveryFrame) {
         world_tick_end_handle_ = FWorldDelegates::OnWorldTickEnd.AddUObject(this, &USpSceneCaptureComponent2D::worldTickEndHandler);
+
+        // Slate throttles expensive tasks while the user interacts with editor widgets (e.g., while a mouse button is
+        // held down on a widget or a menu is open), and the throttle can remain engaged if the corresponding mouse up
+        // event is never received (see FSlateApplication::ProcessMouseButtonDownEvent(...) and FSlateApplication::ProcessMouseButtonUpEvent(...)
+        // in Engine/Source/Runtime/Slate/Private/Framework/Application/SlateApplication.cpp). While the throttle is
+        // engaged, UEditorEngine::Tick(...) doesn't tick the editor world or any PIE worlds, so our worldTickEndHandler(...)
+        // wouldn't execute (see Engine/Source/Editor/UnrealEd/Private/EditorEngine.cpp). So we disable the throttle
+        // while this component is initialized. FSlateThrottleManager::DisableThrottle(...) is reference-counted, so
+        // multiple components can be initialized and terminated in any order.
+        FSlateThrottleManager::Get().DisableThrottle(true);
     }
 
     // initialize state for measuring "standalone" and "standalone + extra work" frame rates
@@ -572,6 +583,7 @@ void USpSceneCaptureComponent2D::Terminate()
 
     // terminate state for capturing explicitly at the end of each world tick
     if (bCaptureEveryFrame) {
+        FSlateThrottleManager::Get().DisableThrottle(false);
         FWorldDelegates::OnWorldTickEnd.Remove(world_tick_end_handle_);
         world_tick_end_handle_.Reset();
     }

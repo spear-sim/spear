@@ -178,7 +178,11 @@ class Launcher():
             if pid == self.process.pid:
                 spear.log("Validated engine_globals_service.call_sync_on_worker_thread.get_current_process_id: ", pid)
             else:
-                spear.log(f"ERROR: engine_globals_service.call_sync_on_worker_thread.get_current_process_id returned {pid} but the PID of the process we just launched is {self.process.pid}. The Unreal Editor might be open already, or there might be another SpearSim executable running in the background. Close the Unreal Editor and other SpearSim executables and try launching again.")
+                spear.log(
+                    f"ERROR: engine_globals_service.call_sync_on_worker_thread.get_current_process_id returned {pid} ",
+                    f"but the PID of the process we just launched is {self.process.pid}. ",
+                    "The Unreal Editor might be open already, or there might be another SpearSim executable running in the background. ",
+                    "Close the Unreal Editor and other SpearSim executables and try launching again.")
                 client.terminate()
                 self.kill()
                 assert False

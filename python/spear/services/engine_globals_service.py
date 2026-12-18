@@ -57,9 +57,6 @@ class EngineGlobalsService(spear.Service):
     def is_with_editor(self):
         return self.entry_point_caller.call_on_worker_thread("is_with_editor", None)
 
-    def is_running_commandlet(self):
-        return self.entry_point_caller.call_on_worker_thread("is_running_commandlet", None)
-
     def is_running_game(self):
         return self.entry_point_caller.call_on_worker_thread("is_running_game", None)
 

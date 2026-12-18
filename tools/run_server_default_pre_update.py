@@ -65,5 +65,8 @@ if __name__ == "__main__":
     # local
     spear.server.write_local_output_files(args=args, aws_instance_desc=aws_instance_desc, server_type=server_type)
 
-    spear.log(f"The instance {aws_instance_desc['aws_instance']['InstanceId']} named '{args.aws_instance_name}' passed all checks, and the files for this update were saved to {spear.server.get_local_output_dir(args=args)}. Nothing has been changed yet. To perform the update, run run_server_default_update.py with the same --aws-instance-name and --local-output-dir.")
+    spear.log(
+        f"The instance {aws_instance_desc['aws_instance']['InstanceId']} named '{args.aws_instance_name}' passed all checks, ",
+        f"and the files for this update were saved to {spear.server.get_local_output_dir(args=args)}. Nothing has been changed yet. ",
+        "To perform the update, run run_server_default_update.py with the same --aws-instance-name and --local-output-dir.")
     spear.log("Done.")

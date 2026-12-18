@@ -12,7 +12,7 @@
 
 #include <boost/predef.h> // BOOST_ENDIAN_BIG_BYTE, BOOST_ENDIAN_LITTLE_BYTE
 
-#include <CoreGlobals.h>   // GIsEditor, IsAsyncLoading, IsRunningCommandlet
+#include <CoreGlobals.h>   // GIsEditor, IsAsyncLoading
 #include <Engine/Engine.h> // GEngine
 #include <GenericPlatform/GenericPlatformMisc.h>
 #include <HAL/PlatformProcess.h>
@@ -60,12 +60,12 @@ public:
         // Miscellaneous low-level entry points that interact with Unreal globals and can be called from the
         // worker thread.
         //
-        // By calling GIsEditor, IsRunningCommandlet(), etc. below, we are accessing global variables from
-        // the worker thread that are set on the game thread, and these global variables are not protected
-        // by any synchronization primitive. At first glance, this seems like it would lead to undefined
-        // behavior, but in this case it does not, because all RPC server worker threads are created on the
-        // game thread after these global variables are set, and therefore there is a formal happens-before
-        // relationship between the write operation and subsequent read operations.
+        // By calling GIsEditor, IsRunningGame(), etc. below, we are accessing global variables from the worker thread
+        // that are set on the game thread, and these global variables are not protected by any synchronization
+        // primitive. At first glance, this seems like it would lead to undefined behavior, but in this case it does
+        // not, because all RPC server worker threads are created on the game thread after these global variables are
+        // set, and therefore there is a formal happens-before relationship between the write operation and subsequent
+        // read operations.
         //
         // Calling FGenericPlatformMisc::RequestExit(false) from the worker thread is technically undefined
         // behavior because there isn't a happens-before relationship when accessing Unreal's underlying
@@ -100,14 +100,6 @@ public:
 
         unreal_entry_point_binder->bindFuncToExecuteOnWorkerThread("engine_globals_service", "is_with_editor", []() -> bool {
             return WITH_EDITOR; // defined in an auto-generated header
-        });
-
-        unreal_entry_point_binder->bindFuncToExecuteOnWorkerThread("engine_globals_service", "is_running_commandlet", []() -> bool {
-            #if WITH_EDITOR // defined in an auto-generated header
-                return IsRunningCommandlet();
-            #else
-                return false;
-            #endif
         });
 
         unreal_entry_point_binder->bindFuncToExecuteOnWorkerThread("engine_globals_service", "is_running_game", []() -> bool {

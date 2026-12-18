@@ -1752,7 +1752,7 @@ private:
     template <CMappable TMappable>
     static std::map<std::string, TMappable*> toMap(const std::vector<TMappable*>& objects)
     {
-        std::vector<std::string> names = Std::toVector<std::string>(
+        auto names = Std::toVector<std::string>(
             objects |
             std::views::transform([](auto object) { return toKey(object); }));
 
@@ -1767,7 +1767,7 @@ private:
     template <CStaticStruct TStaticStruct>
     static std::map<std::string, TStaticStruct*> toMap(const std::vector<TStaticStruct*>& static_structs, bool include_path)
     {
-        std::vector<std::string> names = Std::toVector<std::string>(
+        auto names = Std::toVector<std::string>(
             static_structs |
             std::views::transform([include_path](auto static_struct) { return toKey(static_struct, include_path); }));
 
@@ -1779,7 +1779,7 @@ private:
     template <CActor TActor>
     static std::map<std::string, TActor*> toMap(const std::vector<TActor*>& actors, bool include_unreal_id)
     {
-        std::vector<std::string> names = Std::toVector<std::string>(actors | std::views::transform([include_unreal_id](auto actor) { return toKey(actor, include_unreal_id); }));
+        auto names = Std::toVector<std::string>(actors | std::views::transform([include_unreal_id](auto actor) { return toKey(actor, include_unreal_id); }));
 
         bool names_are_case_insensitive_unique = include_unreal_id;
         bool case_insensitive_filter = false;
@@ -1795,7 +1795,7 @@ private:
     template <CComponent TComponent>
     static std::map<std::string, TComponent*> toMap(const std::vector<TComponent*>& components, bool include_actor_stable_name, bool include_actor_unreal_id)
     {
-        std::vector<std::string> names = Std::toVector<std::string>(
+        auto names = Std::toVector<std::string>(
             components |
             std::views::transform([include_actor_stable_name, include_actor_unreal_id](auto component) { return toKey(component, include_actor_stable_name, include_actor_unreal_id); }));
 

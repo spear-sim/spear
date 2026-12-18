@@ -149,7 +149,9 @@ if __name__ == "__main__":
 
     if aws_instance is not None and spear.server.get_aws_tag(resource=aws_instance, key="Name") == args.aws_instance_name:
 
-        spear.log(f"The instance {aws_instance['InstanceId']} is already named '{args.aws_instance_name}', so it has already been created, and there is nothing to do.")
+        spear.log(
+            f"The instance {aws_instance['InstanceId']} is already named '{args.aws_instance_name}', so it has already been created, ",
+            "and there is nothing to do.")
 
     else:
 
