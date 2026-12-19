@@ -689,8 +689,8 @@ protected:
     {
         MeshProxyComponentManager::initializeImpl();
 
-        emissive_material_           = TStrongObjectPtr<UMaterialInterface>(LoadObject<UMaterialInterface>(nullptr, Unreal::toTCharPtr("/SpContent/Materials/M_Emissive.M_Emissive")));
-        emissive_instanced_material_ = TStrongObjectPtr<UMaterialInterface>(LoadObject<UMaterialInterface>(nullptr, Unreal::toTCharPtr("/SpContent/Materials/M_Emissive_Instanced.M_Emissive_Instanced")));
+        emissive_material_           = TStrongObjectPtr<UMaterialInterface>(LoadObject<UMaterialInterface>(nullptr, Unreal::toTCharPtr("/SpContent/Materials/M_SpProxyId_Emissive.M_SpProxyId_Emissive")));
+        emissive_instanced_material_ = TStrongObjectPtr<UMaterialInterface>(LoadObject<UMaterialInterface>(nullptr, Unreal::toTCharPtr("/SpContent/Materials/M_SpProxyId_Emissive_Instanced.M_SpProxyId_Emissive_Instanced")));
 
         SP_ASSERT(emissive_material_.Get());
         SP_ASSERT(emissive_instanced_material_.Get());
@@ -720,8 +720,8 @@ private:
         return new_material;
     }
 
-    // M_Emissive_Instanced computes each instance's ID as InitialId + PerInstanceCustomData[0], so we store each
-    // instance's index as its custom data.
+    // M_SpProxyId_Emissive_Instanced computes each instance's ID as InitialId + PerInstanceCustomData[0], so we store
+    // each instance's index as its custom data.
     void initializeProxyComponentPerInstanceCustomData(UInstancedStaticMeshComponent* proxy_component, int num_material_slots) override
     {
         SP_ASSERT(proxy_component);
@@ -760,8 +760,8 @@ protected:
     {
         MeshProxyComponentManager::initializeImpl();
 
-        diffuse_material_           = TStrongObjectPtr<UMaterialInterface>(LoadObject<UMaterialInterface>(nullptr, Unreal::toTCharPtr("/SpContent/Materials/M_Diffuse.M_Diffuse")));
-        diffuse_instanced_material_ = TStrongObjectPtr<UMaterialInterface>(LoadObject<UMaterialInterface>(nullptr, Unreal::toTCharPtr("/SpContent/Materials/M_Diffuse_Instanced.M_Diffuse_Instanced")));
+        diffuse_material_           = TStrongObjectPtr<UMaterialInterface>(LoadObject<UMaterialInterface>(nullptr, Unreal::toTCharPtr("/SpContent/Materials/M_SpProxyId_Diffuse.M_SpProxyId_Diffuse")));
+        diffuse_instanced_material_ = TStrongObjectPtr<UMaterialInterface>(LoadObject<UMaterialInterface>(nullptr, Unreal::toTCharPtr("/SpContent/Materials/M_SpProxyId_Diffuse_Instanced.M_SpProxyId_Diffuse_Instanced")));
 
         SP_ASSERT(diffuse_material_.Get());
         SP_ASSERT(diffuse_instanced_material_.Get());
@@ -791,8 +791,8 @@ private:
         return material;
     }
 
-    // M_Diffuse_Instanced reads each instance's base color from a table in its per-instance custom data, with one RGB
-    // color for each material slot at index 3*MaterialSlotIndex, so we fill the table with random colors.
+    // M_SpProxyId_Diffuse_Instanced reads each instance's base color from a table in its per-instance custom data, with
+    // one RGB color for each material slot at index 3*MaterialSlotIndex, so we fill the table with random colors.
     void initializeProxyComponentPerInstanceCustomData(UInstancedStaticMeshComponent* proxy_component, int num_material_slots) override
     {
         SP_ASSERT(proxy_component);

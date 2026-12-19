@@ -142,13 +142,15 @@ def script():
     editor = yield from instance.get_editor_in_editor_script()
 
     #
-    # M_Diffuse is used by ProxyIdsVisualizerMeshProxyComponentManager (see MeshProxyComponentManager.h) for static mesh
-    # components. Each material slot is assigned a dynamic material instance whose BaseColor parameter is set to the
-    # visualizer color for its ID.
+    # M_SpProxyId_Diffuse is used by ProxyIdsVisualizerMeshProxyComponentManager (see MeshProxyComponentManager.h) for
+    # static and skeletal mesh components. Each material slot is assigned a dynamic material instance whose BaseColor
+    # parameter is set to the visualizer color for its ID.
     #
 
-    material = create_material(material_name="M_Diffuse")
+    material = create_material(material_name="M_SpProxyId_Diffuse")
     material.set_editor_property(name="used_with_nanite", value=True)
+    material.set_editor_property(name="used_with_skeletal_mesh", value=True)
+    material.set_editor_property(name="used_with_morph_targets", value=True)
 
     base_color = create_vector_parameter_expression(material=material, parameter_name="BaseColor", x=-288, y=-16)
     world_position_offset = create_world_position_offset_expressions(material=material, scale=1.0, x=-176, y=368)
@@ -164,17 +166,18 @@ def script():
     save_material(material=material)
 
     #
-    # M_Emissive is used by ProxyIdsMeshProxyComponentManager (see MeshProxyComponentManager.h) for static mesh
-    # components. Each material slot is assigned a dynamic material instance whose EmissiveColor parameter is set to its
-    # encoded ID (see MeshProxyComponentManager::getIdAsLinearColor(...)).
+    # M_SpProxyId_Emissive is used by ProxyIdsMeshProxyComponentManager (see MeshProxyComponentManager.h) for static and
+    # skeletal mesh components. Each material slot is assigned a dynamic material instance whose EmissiveColor parameter
+    # is set to its encoded ID (see MeshProxyComponentManager::getIdAsLinearColor(...)).
     #
 
-    material = create_material(material_name="M_Emissive")
+    material = create_material(material_name="M_SpProxyId_Emissive")
     material.set_editor_property(name="shading_model", value=unreal.MaterialShadingModel.MSM_UNLIT)
     material.set_editor_property(name="allow_negative_emissive_color", value=True)
     material.set_editor_property(name="pixel_depth_offset_mode", value=unreal.PixelDepthOffsetMode.PDOM_LEGACY)
     material.set_editor_property(name="used_with_nanite", value=True)
     material.set_editor_property(name="used_with_skeletal_mesh", value=True)
+    material.set_editor_property(name="used_with_morph_targets", value=True)
 
     emissive_color = create_vector_parameter_expression(material=material, parameter_name="EmissiveColor", x=-272, y=128)
     world_position_offset = create_world_position_offset_expressions(material=material, scale=0.0, x=-192, y=368)
@@ -190,14 +193,14 @@ def script():
     save_material(material=material)
 
     #
-    # M_Diffuse_Instanced is used by ProxyIdsVisualizerMeshProxyComponentManager (see MeshProxyComponentManager.h) for
-    # instanced static mesh components. Each instance stores a table of colors in its per-instance custom data, with one
-    # RGB color for each material slot, and each material slot looks up its color at index 3*MaterialSlotIndex in the
+    # M_SpProxyId_Diffuse_Instanced is used by ProxyIdsVisualizerMeshProxyComponentManager (see MeshProxyComponentManager.h)
+    # for instanced static mesh components. Each instance stores a table of colors in its per-instance custom data, with
+    # one RGB color for each material slot, and each material slot looks up its color at index 3*MaterialSlotIndex in the
     # table. The built-in PerInstanceCustomData expression only supports a constant index, so we use a Custom expression
     # to look up the color at a parameterized index.
     #
 
-    material = create_material(material_name="M_Diffuse_Instanced")
+    material = create_material(material_name="M_SpProxyId_Diffuse_Instanced")
     material.set_editor_property(name="used_with_nanite", value=True)
     material.set_editor_property(name="used_with_instanced_static_meshes", value=True)
 
@@ -247,14 +250,14 @@ def script():
     save_material(material=material)
 
     #
-    # M_Emissive_Instanced is used by ProxyIdsMeshProxyComponentManager (see MeshProxyComponentManager.h) for instanced
-    # static mesh components. It computes each instance's ID as InitialId + PerInstanceCustomData[0], where PerInstanceCustomData[0]
-    # stores the instance's index, and encodes the ID as an emissive color in the same way as MeshProxyComponentManager::getIdAsLinearColor(...),
-    # i.e., ((id >> 16) & 0xff, (id >> 8) & 0xff, (id >> 0) & 0xff) / 255. IDs are <= 0xffffff, so they are exactly
-    # representable as floats, and can therefore be converted to uints exactly.
+    # M_SpProxyId_Emissive_Instanced is used by ProxyIdsMeshProxyComponentManager (see MeshProxyComponentManager.h) for
+    # instanced static mesh components. It computes each instance's ID as InitialId + PerInstanceCustomData[0], where
+    # PerInstanceCustomData[0] stores the instance's index, and encodes the ID as an emissive color in the same way as
+    # MeshProxyComponentManager::getIdAsLinearColor(...), i.e., ((id >> 16) & 0xff, (id >> 8) & 0xff, (id >> 0) & 0xff) / 255.
+    # IDs are <= 0xffffff, so they are exactly representable as floats, and can therefore be converted to uints exactly.
     #
 
-    material = create_material(material_name="M_Emissive_Instanced")
+    material = create_material(material_name="M_SpProxyId_Emissive_Instanced")
     material.set_editor_property(name="shading_model", value=unreal.MaterialShadingModel.MSM_UNLIT)
     material.set_editor_property(name="allow_negative_emissive_color", value=True)
     material.set_editor_property(name="pixel_depth_offset_mode", value=unreal.PixelDepthOffsetMode.PDOM_LEGACY)

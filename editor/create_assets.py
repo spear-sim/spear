@@ -14,7 +14,7 @@ script_groups = \
         "create_asset_bp_axes.py",
         "create_asset_bp_sphere_agent.py",
         "create_asset_m_ppm_materials.py",
-        "create_asset_m_proxy_id_materials.py"
+        "create_asset_m_sp_proxy_id_materials.py"
     ],
     [   # the scripts in this group must load the PPM_* materials created by create_asset_m_ppm_materials.py
         "create_asset_bp_camera_sensor.py",
