@@ -18,7 +18,7 @@
 #include "SpCore/Unreal.h"
 
 #include "SpUnrealTypes/SpProxyComponentManager.h"
-#include "SpUnrealTypes/SpSegmentationIdDesc.h"
+#include "SpUnrealTypes/SpProxyIdDesc.h"
 
 #include "SpMeshProxyComponentManager.generated.h"
 
@@ -26,7 +26,7 @@ class USceneComponent;
 
 //
 // ASpMeshProxyComponentManager is an abstract ASpProxyComponentManager that exposes a MeshProxyComponentManager's state
-// (segmentation ID descs, allow and ignore lists, unregister delay, per-instance IDs) to Python. Derived classes own a
+// (proxy ID descs, allow and ignore lists, unregister delay, per-instance IDs) to Python. Derived classes own a
 // concrete MeshProxyComponentManager subclass and return it from getProxyComponentManager().
 //
 
@@ -47,7 +47,7 @@ public:
             if (IsInitialized() && bUpdateDebugInfoEveryTick) {
                 UnregisterDelayFrames = GetUnregisterDelayFrames();
                 bUsePerInstanceIds = GetUsePerInstanceIds();
-                SegmentationIdDescs = GetSegmentationIdDescs();
+                ProxyIdDescs = GetSpProxyIdDescs();
             }
         #endif
     }
@@ -57,20 +57,20 @@ public:
     //
 
     UFUNCTION(BlueprintCallable, Category="SPEAR")
-    TArray<FSpSegmentationIdDesc> GetSegmentationIdDescs(bool bIncludeDebugInfo = false) const
+    TArray<FSpProxyIdDesc> GetSpProxyIdDescs(bool bIncludeDebugInfo = false) const
     {
         SP_ASSERT(IsInitialized());
 
-        TArray<FSpSegmentationIdDesc> segmentation_id_descs;
+        TArray<FSpProxyIdDesc> proxy_id_descs;
 
         // explicitly add empty desc at index 0
-        segmentation_id_descs.Add(FSpSegmentationIdDesc());
+        proxy_id_descs.Add(FSpProxyIdDesc());
 
         for (auto& [id, desc] : getProxyComponentManager()->getMeshProxyGeometryDescs()) {
-            FSpSegmentationIdDesc segmentation_id_desc;
-            segmentation_id_desc.ProxyId    = id;
-            segmentation_id_desc.InstanceId = desc.instance_id_;
-            segmentation_id_desc.bIsValid   = desc.is_valid_;
+            FSpProxyIdDesc proxy_id_desc;
+            proxy_id_desc.ProxyId    = id;
+            proxy_id_desc.InstanceId = desc.instance_id_;
+            proxy_id_desc.bIsValid   = desc.is_valid_;
 
             // It is possible for desc.is_valid_ to be true, but for Unreal::toPtr(desc.non_proxy_component_) or
             // Unreal::toPtr(desc.non_proxy_material_) to return nullptr, e.g., if an actor gets destroyed after
@@ -79,20 +79,20 @@ public:
             if (desc.is_valid_) {
                 USceneComponent* component = Unreal::toPtr(desc.non_proxy_component_);
                 if (component) {
-                    segmentation_id_desc.setComponent(component, bIncludeDebugInfo);
-                    segmentation_id_desc.setActor(component->GetOwner(), bIncludeDebugInfo);
+                    proxy_id_desc.setComponent(component, bIncludeDebugInfo);
+                    proxy_id_desc.setActor(component->GetOwner(), bIncludeDebugInfo);
                 }
 
                 UMaterialInterface* material = Unreal::toPtr(desc.non_proxy_material_);
                 if (material) {
-                    segmentation_id_desc.setMaterial(material, bIncludeDebugInfo);
+                    proxy_id_desc.setMaterial(material, bIncludeDebugInfo);
                 }
             }
 
-            segmentation_id_descs.Add(segmentation_id_desc);
+            proxy_id_descs.Add(proxy_id_desc);
         }
 
-        return segmentation_id_descs;
+        return proxy_id_descs;
     }
 
     UFUNCTION(BlueprintCallable, Category="SPEAR")
@@ -211,7 +211,7 @@ protected:
         #if WITH_EDITOR // defined in an auto-generated header
             UnregisterDelayFrames = -1;
             bUsePerInstanceIds = false;
-            SegmentationIdDescs.Empty();
+            ProxyIdDescs.Empty();
         #endif
 
         ASpProxyComponentManager::terminateImpl();
@@ -229,48 +229,48 @@ private:
     bool bUsePerInstanceIds = false;
 
     UPROPERTY(Transient, VisibleAnywhere, Category="SPEAR")
-    TArray<FSpSegmentationIdDesc> SegmentationIdDescs;
+    TArray<FSpProxyIdDesc> ProxyIdDescs;
 
 };
 
 //
-// ASpObjectIdsProxyComponentManager and ASpObjectIdsVisualizerProxyComponentManager choose a proxy strategy by owning an
-// ObjectIdsMeshProxyComponentManager or an ObjectIdsVisualizerMeshProxyComponentManager, see MeshProxyComponentManager.h.
-// ASpObjectIdsProxyComponentManager renders proxy components only in scene captures, and is used by SegmentationService
-// (python/spear/services/segmentation_service.py). ASpObjectIdsVisualizerProxyComponentManager renders proxy components
+// ASpProxyIdsProxyComponentManager and ASpProxyIdsVisualizerProxyComponentManager choose a proxy strategy by owning an
+// ProxyIdsMeshProxyComponentManager or a ProxyIdsVisualizerMeshProxyComponentManager, see MeshProxyComponentManager.h.
+// ASpProxyIdsProxyComponentManager renders proxy components only in scene captures, and is used by SegmentationService
+// (python/spear/services/segmentation_service.py). ASpProxyIdsVisualizerProxyComponentManager renders proxy components
 // with random colors in the viewport, so users can inspect the segmentation in the editor.
 //
 
 UCLASS(ClassGroup="SPEAR", HideCategories=(Actor, Collision, Cooking, DataLayers, HLOD, Input, LevelInstance, Navigation, Networking, Physics, Rendering, Replication, WorldPartition))
-class ASpObjectIdsProxyComponentManager : public ASpMeshProxyComponentManager
+class ASpProxyIdsProxyComponentManager : public ASpMeshProxyComponentManager
 {
     GENERATED_BODY()
 
 protected:
-    ObjectIdsMeshProxyComponentManager* getProxyComponentManager() override { return &object_ids_mesh_proxy_component_manager_; }
-    const ObjectIdsMeshProxyComponentManager* getProxyComponentManager() const override { return &object_ids_mesh_proxy_component_manager_; }
+    ProxyIdsMeshProxyComponentManager* getProxyComponentManager() override { return &proxy_ids_mesh_proxy_component_manager_; }
+    const ProxyIdsMeshProxyComponentManager* getProxyComponentManager() const override { return &proxy_ids_mesh_proxy_component_manager_; }
 
 private:
-    ObjectIdsMeshProxyComponentManager object_ids_mesh_proxy_component_manager_ = ObjectIdsMeshProxyComponentManager(this);
+    ProxyIdsMeshProxyComponentManager proxy_ids_mesh_proxy_component_manager_ = ProxyIdsMeshProxyComponentManager(this);
 };
 
 
 UCLASS(ClassGroup="SPEAR", HideCategories=(Actor, Collision, Cooking, DataLayers, HLOD, Input, LevelInstance, Navigation, Networking, Physics, Rendering, Replication, WorldPartition))
-class ASpObjectIdsVisualizerProxyComponentManager : public ASpMeshProxyComponentManager
+class ASpProxyIdsVisualizerProxyComponentManager : public ASpMeshProxyComponentManager
 {
     GENERATED_BODY()
 
 public:
-    ASpObjectIdsVisualizerProxyComponentManager()
+    ASpProxyIdsVisualizerProxyComponentManager()
     {
-        // ASpObjectIdsVisualizerProxyComponentManager is intended for debugging in the editor, so keep debug info up to date by default.
+        // ASpProxyIdsVisualizerProxyComponentManager is intended for debugging in the editor, so keep debug info up to date by default.
         bUpdateDebugInfoEveryTick = true;
     }
 
 protected:
-    ObjectIdsVisualizerMeshProxyComponentManager* getProxyComponentManager() override { return &object_ids_visualizer_mesh_proxy_component_manager_; }
-    const ObjectIdsVisualizerMeshProxyComponentManager* getProxyComponentManager() const override { return &object_ids_visualizer_mesh_proxy_component_manager_; }
+    ProxyIdsVisualizerMeshProxyComponentManager* getProxyComponentManager() override { return &proxy_ids_visualizer_mesh_proxy_component_manager_; }
+    const ProxyIdsVisualizerMeshProxyComponentManager* getProxyComponentManager() const override { return &proxy_ids_visualizer_mesh_proxy_component_manager_; }
 
 private:
-    ObjectIdsVisualizerMeshProxyComponentManager object_ids_visualizer_mesh_proxy_component_manager_ = ObjectIdsVisualizerMeshProxyComponentManager(this);
+    ProxyIdsVisualizerMeshProxyComponentManager proxy_ids_visualizer_mesh_proxy_component_manager_ = ProxyIdsVisualizerMeshProxyComponentManager(this);
 };

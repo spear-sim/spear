@@ -35,7 +35,7 @@ class UWorld;
 // The proxy component system creates a "proxy" component for each eligible "non-proxy" component in a world (e.g.,
 // each visible static mesh component), and keeps the proxy components in sync as non-proxy components are created,
 // destroyed, shown, and hidden. Each proxy component can be rendered differently from its non-proxy component, e.g.,
-// ASpObjectIdsProxyComponentManager renders each proxy component with materials whose colors encode IDs, so a scene
+// ASpProxyIdsProxyComponentManager renders each proxy component with materials whose colors encode IDs, so a scene
 // capture can render a segmentation image.
 //
 // The system is split into two layers. The UE layer consists of the following actors:
@@ -46,7 +46,7 @@ class UWorld;
 //     ASpMeshProxyComponentManager
 //         Exposes mesh-specific functionality (e.g., segmentation ID descs, allow and ignore lists) to Python.
 //
-//     ASpObjectIdsProxyComponentManager, ASpObjectIdsVisualizerProxyComponentManager
+//     ASpProxyIdsProxyComponentManager, ASpProxyIdsVisualizerProxyComponentManager
 //         Choose a proxy strategy by owning a concrete MeshProxyComponentManager subclass.
 //
 // The plain C++ layer consists of the following classes:
@@ -60,7 +60,7 @@ class UWorld;
 //         Chooses which component types get proxies (UStaticMeshComponent, USkeletalMeshComponent), decides which mesh
 //         components are eligible, and creates and configures mesh proxy components.
 //
-//     ObjectIdsMeshProxyComponentManager, ObjectIdsVisualizerMeshProxyComponentManager
+//     ProxyIdsMeshProxyComponentManager, ProxyIdsVisualizerMeshProxyComponentManager
 //         Choose the material for each proxy component material slot.
 //
 // Keeping UE plumbing (UCLASS, UFUNCTION, ticking, PIE) in the actors and proxy logic in plain C++ classes keeps
@@ -88,8 +88,8 @@ class UWorld;
 //
 // createProxyComponents(...) creates and configures proxy components for a non-proxy component, and allocates any
 // proxy IDs. Each proxy component must be owned by getOwner(), and must have a name that contains
-// getProxyComponentNamePrefix(), so it can be distinguished from non-proxy components (getProxyComponentName(...)
-// returns a suitable name). Each proxy component must also be transient, so it isn't saved into a map, and isn't
+// getProxyComponentNamePrefix(), so it can be distinguished from non-proxy components (getProxyComponentLongNamePrefix(...)
+// returns a suitable prefix). Each proxy component must also be transient, so it isn't saved into a map, and isn't
 // duplicated from the editor world into a PIE world, see AActor::Serialize(...) in
 // Engine/Source/Runtime/Engine/Private/Actor.cpp.
 //
@@ -97,9 +97,9 @@ class UWorld;
 // proxy IDs, because rendered images might still contain them. flushProxyComponents(...) is called later, after
 // unregister_delay_frames_ updates, and frees proxy IDs.
 //
-// ProxyComponentManagerBase is a non-template base class for ProxyComponentManager<...>, so that ASpProxyComponentManager::getProxyComponentManager()
-// can return a common type, and ASpProxyComponentManager can call initialize(), terminate(), and the *ForAllTypes()
-// functions through it.
+// ProxyComponentManagerBase is a non-template interface for ProxyComponentManager<...>, so that
+// ASpProxyComponentManager::getProxyComponentManager() can return a common type, and ASpProxyComponentManager can call
+// initialize(), terminate(), update(), and rebuild() through it.
 //
 
 class ProxyComponentManagerBase
@@ -107,49 +107,30 @@ class ProxyComponentManagerBase
 public:
     virtual ~ProxyComponentManagerBase() = default;
 
-    // Called from ASpProxyComponentManager::initializeImpl() and ASpProxyComponentManager::terminateImpl(). Derived
-    // classes that override initialize() and terminate() should call the base class implementations, first in
-    // initialize() and last in terminate().
-    virtual void initialize() {}
-    virtual void terminate() {}
+    // Called from ASpProxyComponentManager::initializeImpl() and ASpProxyComponentManager::terminateImpl().
+    virtual void initialize() = 0;
+    virtual void terminate() = 0;
 
-    // Proxy component names begin with this prefix, so they can be distinguished from non-proxy components. Called from:
-    //     ASpProxyComponentManager::getNonProxyComponentsForAllTypes()
-    //     ProxyComponentManager<...>::requestCreateProxyComponentsAndRegisterNonProxyComponents<TComponent>(...)
-    //     ProxyComponentManager<...>::requestUnregisterNonProxyComponentsAndDestroyProxyComponents<TComponent>(...)
-    //     ProxyComponentManager<...>::getProxyComponentName(...)
+    // Called from ASpProxyComponentManager::Tick(...) and ASpProxyComponentManager::Update(). Incrementally creates
+    // proxy components for new non-proxy components, and destroys proxy components whose non-proxy components have
+    // been destroyed or are no longer eligible.
+    virtual void update() = 0;
 
-    virtual std::string getProxyComponentNamePrefix() const { return "__SP_PROXY_COMPONENT__"; }
-
-    //
-    // Called from ASpProxyComponentManager. ProxyComponentManager<...> overrides these functions by calling its
-    // lifecycle functions for each non-proxy component type, see TDerivedProxyComponentManager::forEachNonProxyComponentType(...).
-    //
-
-    // Called from ASpProxyComponentManager::getNonProxyComponentsForAllTypes()
-    virtual std::vector<UClass*> getNonProxyComponentClassesForAllTypes() const = 0;
-
-    // Called from ASpProxyComponentManager::Initialize()
-    virtual void initializeNonProxyComponentClassesForAllTypes() = 0;
-
-    // Called from ASpProxyComponentManager::Terminate()
-    virtual void terminateNonProxyComponentClassesForAllTypes() = 0;
-
-    // Called from ASpProxyComponentManager::Initialize(), ASpProxyComponentManager::Tick(...), ASpProxyComponentManager::Update(), ASpProxyComponentManager::Rebuild()
-    virtual void requestCreateProxyComponentsAndRegisterNonProxyComponentsForAllTypes(const std::map<UClass*, std::vector<UActorComponent*>>& non_proxy_components) = 0;
-
-    // Called from ASpProxyComponentManager::Tick(...), ASpProxyComponentManager::Update()
-    virtual void requestUnregisterNonProxyComponentsAndDestroyProxyComponentsForAllTypes(const std::map<UClass*, std::vector<UActorComponent*>>& non_proxy_components) = 0;
-
-    // Called from ASpProxyComponentManager::Terminate(), ASpProxyComponentManager::Rebuild()
-    virtual void unregisterNonProxyComponentsAndDestroyProxyComponentsForAllTypes() = 0;
+    // Called from ASpProxyComponentManager::Rebuild(). Destroys and recreates all proxy components.
+    virtual void rebuild() = 0;
 };
 
 template <typename TDerivedProxyComponentManager, typename TDerivedProxyComponentData>
 class ProxyComponentManager : public ProxyComponentManagerBase
 {
-public:
+private:
 
+    // Only TDerivedProxyComponentManager can construct this class. This guarantees that the static_cast in getPtr() is
+    // valid, e.g., it prevents class B from mistakenly deriving from ProxyComponentManager<A, ...>.
+    friend TDerivedProxyComponentManager;
+    ProxyComponentManager() = default;
+
+public:
     struct NonProxyComponentDesc
     {
         uint32_t id_ = 0;
@@ -160,31 +141,52 @@ public:
     };
 
     //
-    // ProxyComponentManagerBase interface. Called from ASpProxyComponentManager::initializeImpl() and
-    // ASpProxyComponentManager::terminateImpl().
+    // ProxyComponentManagerBase interface. Called from ASpProxyComponentManager.
     //
 
     void initialize() override
     {
-        ProxyComponentManagerBase::initialize();
-
         SP_ASSERT(valid_non_proxy_component_descs_.empty());
         SP_ASSERT(invalid_non_proxy_component_descs_.empty());
         SP_ASSERT(non_proxy_component_ids_.empty());
         SP_ASSERT(non_proxy_component_id_initial_guess_ == 1);
         SP_ASSERT(unregister_delay_frames_ == s_default_unregister_delay_frames_);
+
+        std::map<UClass*, std::vector<UActorComponent*>> non_proxy_components = getNonProxyComponentsForAllTypes();
+
+        initializeImpl();
+        initializeNonProxyComponentClassesForAllTypes();
+        requestCreateProxyComponentsAndRegisterNonProxyComponentsForAllTypes(non_proxy_components);
     }
 
     void terminate() override
     {
+        unregisterNonProxyComponentsAndDestroyProxyComponentsForAllTypes();
+        terminateNonProxyComponentClassesForAllTypes();
+        terminateImpl();
+
         SP_ASSERT(valid_non_proxy_component_descs_.empty());
         SP_ASSERT(invalid_non_proxy_component_descs_.empty());
         SP_ASSERT(non_proxy_component_ids_.empty());
 
         non_proxy_component_id_initial_guess_ = 1;
         unregister_delay_frames_ = s_default_unregister_delay_frames_;
+    }
 
-        ProxyComponentManagerBase::terminate();
+    void update() override
+    {
+        std::map<UClass*, std::vector<UActorComponent*>> non_proxy_components = getNonProxyComponentsForAllTypes();
+
+        requestUnregisterNonProxyComponentsAndDestroyProxyComponentsForAllTypes(non_proxy_components); // incremental update
+        requestCreateProxyComponentsAndRegisterNonProxyComponentsForAllTypes(non_proxy_components);
+    }
+
+    void rebuild() override
+    {
+        std::map<UClass*, std::vector<UActorComponent*>> non_proxy_components = getNonProxyComponentsForAllTypes();
+
+        unregisterNonProxyComponentsAndDestroyProxyComponentsForAllTypes(); // full update
+        requestCreateProxyComponentsAndRegisterNonProxyComponentsForAllTypes(non_proxy_components);
     }
 
     //
@@ -198,55 +200,142 @@ public:
     int getUnregisterDelayFrames() const { return unregister_delay_frames_; }
     void setUnregisterDelayFrames(int value) { SP_ASSERT(value >= 0); unregister_delay_frames_ = value; }
 
+protected:
+
     //
-    // ProxyComponentManagerBase interface. Called from ASpProxyComponentManager.
+    // Called from initialize() and terminate(). Derived classes override these functions to set up and tear down their
+    // own state. initializeImpl() is called before any proxy components are created, and terminateImpl() is called
+    // after all proxy components have been destroyed.
     //
 
-    std::vector<UClass*> getNonProxyComponentClassesForAllTypes() const override
+    virtual void initializeImpl() {}
+    virtual void terminateImpl() {}
+
+    //
+    // Called from createProxyComponents(...) to get a unique proxy component name for a
+    // non-proxy component. If TDerivedProxyComponentManager creates multiple proxy components for a non-proxy
+    // component, then it must make each name unique, e.g., by appending a suffix.
+    //
+
+    std::string getProxyComponentLongNamePrefix(UActorComponent* non_proxy_component) const
     {
-        std::vector<UClass*> non_proxy_component_classes;
-        TDerivedProxyComponentManager::forEachNonProxyComponentType([&non_proxy_component_classes]<CComponent TComponent>() {
-            non_proxy_component_classes.push_back(TComponent::StaticClass());
-        });
-        return non_proxy_component_classes;
+        return getProxyComponentNamePrefix() + getManagerName() + "_" + Std::toStringFromPtr(non_proxy_component) + "__";
     }
 
-    void initializeNonProxyComponentClassesForAllTypes() override
+    //
+    // Called from getNonProxyComponentId() to allocate non-proxy component IDs, and from derived classes to allocate
+    // their own IDs (e.g., MeshProxyComponentManager allocates an ID for each proxy component material slot).
+    //
+
+    static uint32_t getId(uint32_t initial_guess_id = 1, const std::set<uint32_t>& already_allocated_ids = {}, uint32_t max_id = 0x00ffffff)
+    {
+        return getContiguousIds(1, initial_guess_id, already_allocated_ids, max_id);
+    }
+
+    // Returns the initial ID in a block of num_ids contiguous IDs that are not in already_allocated_ids. Searches from
+    // initial_guess_id to max_id, and then wraps around and searches from 1. Called from getId(...), and from derived
+    // classes that need contiguous IDs (e.g., MeshProxyComponentManager allocates a contiguous block of IDs for the
+    // instances in each instanced static mesh material slot).
+    static uint32_t getContiguousIds(uint32_t num_ids, uint32_t initial_guess_id = 1, const std::set<uint32_t>& already_allocated_ids = {}, uint32_t max_id = 0x00ffffff)
+    {
+        SP_ASSERT(num_ids >= 1);
+        SP_ASSERT(initial_guess_id >= 1);
+        SP_ASSERT(max_id >= 1);
+
+        // We use 64-bit integers for candidate IDs so we don't need to worry about overflow when computing the final ID
+        // in a candidate block.
+        std::vector<uint64_t> search_start_ids = {initial_guess_id, 1};
+        for (auto search_start_id : search_start_ids) {
+            uint64_t candidate_block_initial_id = search_start_id;
+            uint64_t candidate_block_final_id   = candidate_block_initial_id + num_ids - 1;
+            while (candidate_block_final_id <= max_id) {
+                // std::set is sorted, so lower_bound(...) efficiently returns the smallest allocated ID that is >= candidate_block_initial_id.
+                // If there is no such ID, or if it is beyond the end of the candidate block, then the candidate block
+                // is free. Otherwise, the next candidate block starts just after the allocated ID.
+                auto itr = already_allocated_ids.lower_bound(static_cast<uint32_t>(candidate_block_initial_id));
+                if (itr == already_allocated_ids.end() || *itr > candidate_block_final_id) {
+                    return static_cast<uint32_t>(candidate_block_initial_id);
+                }
+                candidate_block_initial_id = static_cast<uint64_t>(*itr) + 1;
+                candidate_block_final_id   = candidate_block_initial_id + num_ids - 1;
+            }
+        }
+
+        SP_ASSERT(false);
+        return 0;
+    }
+
+private:
+
+    //
+    // Called from initialize(), terminate(), update(), and rebuild(). Each *ForAllTypes() function calls the
+    // corresponding lifecycle function below for each non-proxy component type, see TDerivedProxyComponentManager::forEachNonProxyComponentType(...).
+    //
+
+    // Called from initialize(), update(), and rebuild()
+    std::map<UClass*, std::vector<UActorComponent*>> getNonProxyComponentsForAllTypes() const
+    {
+        // We only support exact class matches, because derived classes (e.g., instanced foliage) can store their
+        // geometry in derived-only data structures that aren't visible to the base class, so creating a proxy for them
+        // using the base class interface isn't meaningful.
+        std::map<UClass*, std::vector<UActorComponent*>> non_proxy_components;
+        TDerivedProxyComponentManager::forEachNonProxyComponentType([&non_proxy_components]<CComponent TComponent>() {
+            Std::insert(non_proxy_components, TComponent::StaticClass(), std::vector<UActorComponent*>());
+        });
+
+        std::vector<AActor*> actors = UnrealUtils::findActors(getPtr()->getWorld());
+        for (auto actor : actors) {
+            for (auto component : UnrealUtils::getComponents(actor)) {
+                if (!Std::contains(Unreal::getUnrealName(component), getProxyComponentNamePrefix())) {
+                    if (Std::containsKey(non_proxy_components, component->GetClass())) {
+                        non_proxy_components.at(component->GetClass()).push_back(component);
+                    }
+                }
+            }
+        }
+
+        return non_proxy_components;
+    }
+
+    // Called from initialize()
+    void initializeNonProxyComponentClassesForAllTypes()
     {
         TDerivedProxyComponentManager::forEachNonProxyComponentType([this]<CComponent TComponent>() {
             initializeNonProxyComponentClass<TComponent>();
         });
     }
 
-    void terminateNonProxyComponentClassesForAllTypes() override
+    // Called from terminate()
+    void terminateNonProxyComponentClassesForAllTypes()
     {
         TDerivedProxyComponentManager::forEachNonProxyComponentType([this]<CComponent TComponent>() {
             terminateNonProxyComponentClass<TComponent>();
         });
     }
 
-    void requestCreateProxyComponentsAndRegisterNonProxyComponentsForAllTypes(const std::map<UClass*, std::vector<UActorComponent*>>& non_proxy_components) override
+    // Called from initialize(), update(), and rebuild()
+    void requestCreateProxyComponentsAndRegisterNonProxyComponentsForAllTypes(const std::map<UClass*, std::vector<UActorComponent*>>& non_proxy_components)
     {
         TDerivedProxyComponentManager::forEachNonProxyComponentType([this, &non_proxy_components]<CComponent TComponent>() {
             requestCreateProxyComponentsAndRegisterNonProxyComponents<TComponent>(non_proxy_components.at(TComponent::StaticClass()));
         });
     }
 
-    void requestUnregisterNonProxyComponentsAndDestroyProxyComponentsForAllTypes(const std::map<UClass*, std::vector<UActorComponent*>>& non_proxy_components) override
+    // Called from update()
+    void requestUnregisterNonProxyComponentsAndDestroyProxyComponentsForAllTypes(const std::map<UClass*, std::vector<UActorComponent*>>& non_proxy_components)
     {
         TDerivedProxyComponentManager::forEachNonProxyComponentType([this, &non_proxy_components]<CComponent TComponent>() {
             requestUnregisterNonProxyComponentsAndDestroyProxyComponents<TComponent>(non_proxy_components.at(TComponent::StaticClass()));
         });
     }
 
-    void unregisterNonProxyComponentsAndDestroyProxyComponentsForAllTypes() override
+    // Called from terminate() and rebuild()
+    void unregisterNonProxyComponentsAndDestroyProxyComponentsForAllTypes()
     {
         TDerivedProxyComponentManager::forEachNonProxyComponentType([this]<CComponent TComponent>() {
             unregisterNonProxyComponentsAndDestroyProxyComponents<TComponent>();
         });
     }
-
-private:
 
     //
     // Lifecycle functions. Called from the *ForAllTypes() functions above for each non-proxy component type. initializeNonProxyComponentClass<TComponent>()
@@ -517,69 +606,6 @@ private:
         }
     }
 
-protected:
-
-    //
-    // Called from getNonProxyComponentId() to allocate non-proxy component IDs, and from derived classes to allocate
-    // their own IDs (e.g., MeshProxyComponentManager allocates an ID for each proxy component material slot).
-    //
-
-    static uint32_t getId(uint32_t initial_guess_id = 1, const std::set<uint32_t>& already_allocated_ids = {}, uint32_t max_id = 0x00ffffff)
-    {
-        return getContiguousIds(1, initial_guess_id, already_allocated_ids, max_id);
-    }
-
-    // Returns the initial ID in a block of num_ids contiguous IDs that are not in already_allocated_ids. Searches from
-    // initial_guess_id to max_id, and then wraps around and searches from 1. Called from getId(...), and from derived
-    // classes that need contiguous IDs (e.g., MeshProxyComponentManager allocates a contiguous block of IDs for the
-    // instances in each instanced static mesh material slot).
-    static uint32_t getContiguousIds(uint32_t num_ids, uint32_t initial_guess_id = 1, const std::set<uint32_t>& already_allocated_ids = {}, uint32_t max_id = 0x00ffffff)
-    {
-        SP_ASSERT(num_ids >= 1);
-        SP_ASSERT(initial_guess_id >= 1);
-        SP_ASSERT(max_id >= 1);
-
-        // We use 64-bit integers for candidate IDs so we don't need to worry about overflow when computing the final ID
-        // in a candidate block.
-        std::vector<uint64_t> search_start_ids = {initial_guess_id, 1};
-        for (auto search_start_id : search_start_ids) {
-            uint64_t candidate_block_initial_id = search_start_id;
-            uint64_t candidate_block_final_id   = candidate_block_initial_id + num_ids - 1;
-            while (candidate_block_final_id <= max_id) {
-                // std::set is sorted, so lower_bound(...) efficiently returns the smallest allocated ID that is >= candidate_block_initial_id.
-                // If there is no such ID, or if it is beyond the end of the candidate block, then the candidate block
-                // is free. Otherwise, the next candidate block starts just after the allocated ID.
-                auto itr = already_allocated_ids.lower_bound(static_cast<uint32_t>(candidate_block_initial_id));
-                if (itr == already_allocated_ids.end() || *itr > candidate_block_final_id) {
-                    return static_cast<uint32_t>(candidate_block_initial_id);
-                }
-                candidate_block_initial_id = static_cast<uint64_t>(*itr) + 1;
-                candidate_block_final_id   = candidate_block_initial_id + num_ids - 1;
-            }
-        }
-
-        SP_ASSERT(false);
-        return 0;
-    }
-
-    //
-    // Called from createProxyComponents(...) to get a unique proxy component name for a
-    // non-proxy component. If TDerivedProxyComponentManager creates multiple proxy components for a non-proxy
-    // component, then it must make each name unique, e.g., by appending a suffix.
-    //
-
-    std::string getProxyComponentLongNamePrefix(UActorComponent* non_proxy_component) const
-    {
-        return getProxyComponentNamePrefix() + getManagerName() + "_" + Std::toStringFromPtr(non_proxy_component) + "__";
-    }
-
-private:
-
-    // Only TDerivedProxyComponentManager can construct this class. This guarantees that the static_cast in getPtr() is
-    // valid, e.g., it prevents class B from mistakenly deriving from ProxyComponentManager<A, ...>.
-    friend TDerivedProxyComponentManager;
-    ProxyComponentManager() = default;
-
     std::string getManagerName() const
     {
         AActor* actor = getPtr()->getOwner();
@@ -594,6 +620,14 @@ private:
         return non_proxy_component_id;
     }
 
+    TDerivedProxyComponentManager* getPtr() { return static_cast<TDerivedProxyComponentManager*>(this); }
+    const TDerivedProxyComponentManager* getPtr() const { return static_cast<const TDerivedProxyComponentManager*>(this); }
+
+    // Proxy component names begin with this prefix, so they can be distinguished from non-proxy components. Called from
+    // getNonProxyComponentsForAllTypes(), requestCreateProxyComponentsAndRegisterNonProxyComponents<TComponent>(...),
+    // requestUnregisterNonProxyComponentsAndDestroyProxyComponents<TComponent>(...), and getProxyComponentLongNamePrefix(...).
+    static std::string getProxyComponentNamePrefix() { return "__SP_PROXY_COMPONENT__"; }
+
     static std::string getLongComponentName(const UWorld* world, const UActorComponent* component)
     {
         SP_ASSERT(world);
@@ -605,9 +639,6 @@ private:
 
         return Unreal::toStdString(world->GetPathName()) + ":" + actor_and_component_name + ":" + Std::toString(component->GetUniqueID()) + ":" + Std::toStringFromPtr(component);
     }
-
-    TDerivedProxyComponentManager* getPtr() { return static_cast<TDerivedProxyComponentManager*>(this); }
-    const TDerivedProxyComponentManager* getPtr() const { return static_cast<const TDerivedProxyComponentManager*>(this); }
 
     // Valid descs are keyed by non-proxy component name, because we need to query them by name when comparing against
     // the non-proxy components in the world. Invalid descs are keyed by non-proxy component ID, because names aren't

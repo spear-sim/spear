@@ -14,6 +14,6 @@ SPEAR:
 
   CLIENT:
     # This example does a lot of off-screen rendering, and on some machines this can cause the Unreal frame
-    # time to be more than the default client timeout value of 2 seconds. So we increase the client timeout
+    # time to be more than the default client timeout value of 4 seconds. So we increase the client timeout
     # value to accommodate these machines.
     INTERNAL_TIMEOUT_SECONDS: 10.0

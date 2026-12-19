@@ -389,9 +389,7 @@ def check_aws_backup_vault(aws_session):
     try:
         spear.server.call_aws_func(func=backup.describe_backup_vault, BackupVaultName=backup_vault_name)
     except botocore.exceptions.ClientError:
-        spear.log(
-            f"Couldn't find the AWS Backup vault '{backup_vault_name}'. ",
-            f"In the AWS Backup console, check that it exists in {args.aws_region}, and try again.")
+        spear.log(f"Couldn't find the AWS Backup vault '{backup_vault_name}'. In the AWS Backup console, check that it exists in {args.aws_region}, and try again.")
         raise
     spear.log(f"Finished checking AWS Backup vault '{backup_vault_name}'.")
 
@@ -460,9 +458,7 @@ def update_aws_backup_plan(aws_session, account_id):
         response = spear.server.call_aws_func(func=backup.get_backup_plan, BackupPlanId=backup_plan_id)
         rules = sorted([ { key: rule.get(key) for key in backup_rules[0].keys() } for rule in response["BackupPlan"]["Rules"] ], key=lambda rule: rule["RuleName"])
         if rules != sorted(backup_rules, key=lambda rule: rule["RuleName"]):
-            spear.log(
-                f"The rules of backup plan '{backup_plan_name}' don't match backup_rules. ",
-                "Update the backup plan in the AWS Backup console, and try again.")
+            spear.log(f"The rules of backup plan '{backup_plan_name}' don't match backup_rules. Update the backup plan in the AWS Backup console, and try again.")
         assert rules == sorted(backup_rules, key=lambda rule: rule["RuleName"])
 
     selection_name = spear.server.get_aws_backup_selection_name(args=args)
@@ -487,9 +483,7 @@ def update_aws_backup_plan(aws_session, account_id):
         response = spear.server.call_aws_func(func=backup.get_backup_selection, BackupPlanId=backup_plan_id, SelectionId=selections[0]["SelectionId"])
         selection = response["BackupSelection"]
         if [selection["Resources"], selection.get("NotResources", []), selection.get("ListOfTags", []), selection.get("Conditions")] != [resources, [], [], conditions]:
-            spear.log(
-                f"Backup selection '{selection_name}' doesn't select exactly the instance named '{args.aws_instance_name}'. ",
-                "Delete the selection in the AWS Backup console, and try again.")
+            spear.log(f"Backup selection '{selection_name}' doesn't select exactly the instance named '{args.aws_instance_name}'. Delete the selection in the AWS Backup console, and try again.")
         assert [selection["Resources"], selection.get("NotResources", []), selection.get("ListOfTags", []), selection.get("Conditions")] == [resources, [], [], conditions]
 
     spear.log("Finished updating backup plan.")
@@ -557,9 +551,7 @@ if __name__ == "__main__":
 
     if aws_instance is not None and spear.server.get_aws_tag(resource=aws_instance, key="Name") == args.aws_instance_name:
 
-        spear.log(
-            f"The instance {aws_instance['InstanceId']} is already named '{args.aws_instance_name}', so it has already been created, ",
-            "and there is nothing to do.")
+        spear.log(f"The instance {aws_instance['InstanceId']} is already named '{args.aws_instance_name}', so it has already been created, and there is nothing to do.")
 
     else:
 

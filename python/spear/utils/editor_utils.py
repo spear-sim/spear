@@ -26,9 +26,7 @@ def script(func):
         # Scripts decorated with @spear.editor.script execute across multiple frames, but commandlets don't tick the
         # engine, so the script would never advance past its first yield.
         if unreal.SpCoreGlobals.is_running_commandlet():
-            spear.log(
-                "ERROR: Editor scripts that use @spear.editor.script must not be executed inside a commandlet. Use -ExecutePythonScript=path/to/script.py ",
-                "instead of -run=pythonscript -script=path/to/script.py, or use --launch-mode full if using SPEAR's run_editor_script.py.")
+            spear.log("ERROR: Editor scripts that use @spear.editor.script must not be executed inside a commandlet. Use -ExecutePythonScript=path/to/script.py instead of -run=pythonscript -script=path/to/script.py, or use --launch-mode full if using SPEAR's run_editor_script.py.")
             assert False
         runner = ScriptRunner(generator=func(*args, **kwargs))
         runner.start()
@@ -1086,9 +1084,7 @@ class Client:
                 spear.log(f"ERROR: Type ID/name mismatch at id={i} (server={server_type_name}, client={client_type_name})")
                 success = False
         if not success:
-            spear.log(
-                "ERROR: The editor client is out of sync with the server. ",
-                "Make sure the return value converters in spear/utils/editor_utils.py match the type names in SpServices/FuncSignatureRegistry.h.")
+            spear.log("ERROR: The editor client is out of sync with the server. Make sure the return value converters in spear/utils/editor_utils.py match the type names in SpServices/FuncSignatureRegistry.h.")
         assert success
 
     #

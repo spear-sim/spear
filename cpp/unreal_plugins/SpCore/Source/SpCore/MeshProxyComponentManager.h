@@ -61,7 +61,7 @@ struct MeshProxyGeometryDesc
 
 //
 // MeshProxyComponentManager inherits ProxyComponentManager<MeshProxyComponentManager, MeshProxyComponentData>
-// (CRTP) and owns per-material-slot proxy geometry bookkeeping. Derived classes (e.g., ObjectIdsMeshProxyComponentManager)
+// (CRTP) and owns per-material-slot proxy geometry bookkeeping. Derived classes (e.g., ProxyIdsMeshProxyComponentManager)
 // override the virtual methods to customize material creation.
 //
 
@@ -77,13 +77,16 @@ public:
 
     virtual ~MeshProxyComponentManager() = default;
 
+protected:
+
     //
-    // ProxyComponentManagerBase interface. Called from ASpProxyComponentManager.
+    // ProxyComponentManager<...> interface. Called from ProxyComponentManager<...>::initialize() and
+    // ProxyComponentManager<...>::terminate().
     //
 
-    void initialize() override
+    void initializeImpl() override
     {
-        ProxyComponentManager::initialize();
+        ProxyComponentManager::initializeImpl();
 
         SP_ASSERT(mesh_proxy_geometry_descs_.empty());
         SP_ASSERT(proxy_ids_.empty());
@@ -99,7 +102,7 @@ public:
         Std::insert(proxy_ids_, getReservedId());
     }
 
-    void terminate() override
+    void terminateImpl() override
     {
         SP_ASSERT(mesh_proxy_geometry_descs_.empty());
         SP_ASSERT(proxy_ids_ == std::set<uint32_t>({getReservedId()}));
@@ -112,8 +115,10 @@ public:
         ignored_actors_.clear();
         ignored_components_.clear();
 
-        ProxyComponentManager::terminate();
+        ProxyComponentManager::terminateImpl();
     }
+
+public:
 
     //
     // Called from ASpMeshProxyComponentManager, e.g., when returning proxy geometry descs, allow lists, and ignore lists
@@ -532,7 +537,7 @@ protected:
 private:
 
     //
-    // MeshProxyComponentManager interface. Derived classes (e.g., ObjectIdsMeshProxyComponentManager) override these
+    // MeshProxyComponentManager interface. Derived classes (e.g., ProxyIdsMeshProxyComponentManager) override these
     // functions to choose whether proxy components are hidden in the viewport, and which material to use for each proxy
     // component material slot. Called from createProxyComponents(...). These functions are private because derived
     // classes override them but don't call them.
@@ -660,27 +665,29 @@ private:
 };
 
 //
-// ObjectIdsMeshProxyComponentManager and ObjectIdsVisualizerMeshProxyComponentManager implement two proxy strategies by
-// overriding the MeshProxyComponentManager interface. ObjectIdsMeshProxyComponentManager assigns each proxy component
+// ProxyIdsMeshProxyComponentManager and ProxyIdsVisualizerMeshProxyComponentManager implement two proxy strategies by
+// overriding the MeshProxyComponentManager interface. ProxyIdsMeshProxyComponentManager assigns each proxy component
 // material slot an emissive material whose color encodes the slot's ID, and hides proxy components in the viewport, so
 // they are only visible to scene captures. This way, a scene capture can render a segmentation image whose pixels can
 // be mapped back to non-proxy components and materials via getMeshProxyGeometryDescs(). For instanced static mesh
 // components, each slot can instead get a per-instance emissive material that computes a different ID for each
-// instance. ObjectIdsVisualizerMeshProxyComponentManager assigns each slot a diffuse material with a random color (a
+// instance. ProxyIdsVisualizerMeshProxyComponentManager assigns each slot a diffuse material with a random color (a
 // different random color for each instance in instanced static mesh components), and keeps proxy components visible in
 // the viewport, so users can inspect the segmentation in the editor.
 //
 
-class ObjectIdsMeshProxyComponentManager : public MeshProxyComponentManager
+class ProxyIdsMeshProxyComponentManager : public MeshProxyComponentManager
 {
 public:
-    ObjectIdsMeshProxyComponentManager(AActor* owner) : MeshProxyComponentManager(owner) {}
+    ProxyIdsMeshProxyComponentManager(AActor* owner) : MeshProxyComponentManager(owner) {}
 
-    // ProxyComponentManagerBase interface
+protected:
 
-    void initialize() override
+    // ProxyComponentManager<...> interface
+
+    void initializeImpl() override
     {
-        MeshProxyComponentManager::initialize();
+        MeshProxyComponentManager::initializeImpl();
 
         emissive_material_           = TStrongObjectPtr<UMaterialInterface>(LoadObject<UMaterialInterface>(nullptr, Unreal::toTCharPtr("/SpContent/Materials/M_Emissive.M_Emissive")));
         emissive_instanced_material_ = TStrongObjectPtr<UMaterialInterface>(LoadObject<UMaterialInterface>(nullptr, Unreal::toTCharPtr("/SpContent/Materials/M_Emissive_Instanced.M_Emissive_Instanced")));
@@ -689,12 +696,12 @@ public:
         SP_ASSERT(emissive_instanced_material_.Get());
     }
 
-    void terminate() override
+    void terminateImpl() override
     {
         emissive_instanced_material_.Reset();
         emissive_material_.Reset();
 
-        MeshProxyComponentManager::terminate();
+        MeshProxyComponentManager::terminateImpl();
     }
 
 private:
@@ -740,16 +747,18 @@ private:
 };
 
 
-class ObjectIdsVisualizerMeshProxyComponentManager : public MeshProxyComponentManager
+class ProxyIdsVisualizerMeshProxyComponentManager : public MeshProxyComponentManager
 {
 public:
-    ObjectIdsVisualizerMeshProxyComponentManager(AActor* owner) : MeshProxyComponentManager(owner) {}
+    ProxyIdsVisualizerMeshProxyComponentManager(AActor* owner) : MeshProxyComponentManager(owner) {}
 
-    // ProxyComponentManagerBase interface
+protected:
 
-    void initialize() override
+    // ProxyComponentManager<...> interface
+
+    void initializeImpl() override
     {
-        MeshProxyComponentManager::initialize();
+        MeshProxyComponentManager::initializeImpl();
 
         diffuse_material_           = TStrongObjectPtr<UMaterialInterface>(LoadObject<UMaterialInterface>(nullptr, Unreal::toTCharPtr("/SpContent/Materials/M_Diffuse.M_Diffuse")));
         diffuse_instanced_material_ = TStrongObjectPtr<UMaterialInterface>(LoadObject<UMaterialInterface>(nullptr, Unreal::toTCharPtr("/SpContent/Materials/M_Diffuse_Instanced.M_Diffuse_Instanced")));
@@ -758,12 +767,12 @@ public:
         SP_ASSERT(diffuse_instanced_material_.Get());
     }
 
-    void terminate() override
+    void terminateImpl() override
     {
         diffuse_instanced_material_.Reset();
         diffuse_material_.Reset();
 
-        MeshProxyComponentManager::terminate();
+        MeshProxyComponentManager::terminateImpl();
     }
 
 private:

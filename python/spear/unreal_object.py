@@ -410,6 +410,11 @@ class UnrealObject:
 
             self._unreal_service.set_property_value_for_object(uobject=self.uobject, property_name=property_name, property_value=attr_value)
 
+    # If the user calls an attribute that isn't the name of a UFUNCTION or an SpFunc, then __getattr__(...) will have
+    # interpreted the attribute as a property, so we raise a more informative error than Python's default error.
+    def __call__(self, *args, **kwargs):
+        raise TypeError(f'Attempted to call "{self.property_name}", but it is not the name of a UFUNCTION or an SpFunc on this object.')
+
     # Two UnrealObjects are equal if they refer to the same UObject (and the same property path, and are both top-level or
     # both not top-level), regardless of whether they are distinct Python objects, so expressions like "actor in actors"
     # behave as expected.

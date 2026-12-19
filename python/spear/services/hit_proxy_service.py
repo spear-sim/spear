@@ -32,7 +32,7 @@ class HitProxyService(spear.Service):
             cdo=cdo,
             config=config)
 
-    def get_segmentation_id_descs(self, include_debug_info=False, raw_segmentation_id_descs=None, as_raw=None, as_global=None, as_visible=None):
+    def get_segmentation_id_descs(self, include_debug_info=False, hit_proxy_id_descs=None, as_raw=None, as_global=None, as_visible=None):
         if as_raw is not None:
             assert as_raw
             assert as_global is None
@@ -45,44 +45,43 @@ class HitProxyService(spear.Service):
         else:
             as_global = True
 
-        # get raw descs from Unreal or use caller-provided raw descs (we treat raw descs as read-only)
-        if raw_segmentation_id_descs is not None:
+        # get descs from Unreal if the caller didn't provide them (we treat caller-provided descs as read-only)
+        if hit_proxy_id_descs is not None:
             assert not include_debug_info
-            raw_descs = raw_segmentation_id_descs
         else:
             spear.log("Getting segmentation ID descs...")
-            raw_descs = self.cdo.USpHitProxy.GetSegmentationIdDescs(bIncludeDebugInfo=include_debug_info)
+            hit_proxy_id_descs = self.cdo.USpHitProxy.GetHitProxyIdDescs(bIncludeDebugInfo=include_debug_info)
             spear.log("Finished getting segmentation ID descs.")
 
-        descs = []
-        for raw_desc in raw_descs:
-            desc = dict(raw_desc)
+        segmentation_id_descs = []
+        for hit_proxy_id_desc in hit_proxy_id_descs:
+            segmentation_id_desc = dict(hit_proxy_id_desc) # shallow copy to avoid mutating the input
 
             # Unreal allocates hit proxy IDs starting at 0, and the background desc has an ID of -1 (i.e., INDEX_NONE),
             # so we add 1 to all IDs so the background desc has an ID of 0, which matches SegmentationService. We add 1
             # to the IDs in hit proxy images in the same way in get_segmentation_data(...).
-            desc["ProxyId"] = raw_desc["ProxyId"] + 1
+            segmentation_id_desc["ProxyId"] = hit_proxy_id_desc["ProxyId"] + 1
 
             # convert pointer strings to handles
-            desc["Component"] = spear.to_handle(obj=raw_desc["Component"])
-            desc["Material"] = spear.to_handle(obj=raw_desc["Material"])
-            desc["Actor"] = spear.to_handle(obj=raw_desc["Actor"])
+            segmentation_id_desc["Component"] = spear.to_handle(obj=hit_proxy_id_desc["Component"])
+            segmentation_id_desc["Material"] = spear.to_handle(obj=hit_proxy_id_desc["Material"])
+            segmentation_id_desc["Actor"] = spear.to_handle(obj=hit_proxy_id_desc["Actor"])
 
             # parse property JSON strings into dicts and relabel (the strings are "{}" if debug info wasn't requested)
-            desc["ComponentProperties"] = json.loads(desc.pop("ComponentPropertiesString"))
-            desc["MaterialProperties"] = json.loads(desc.pop("MaterialPropertiesString"))
-            desc["ActorProperties"] = json.loads(desc.pop("ActorPropertiesString"))
+            segmentation_id_desc["ComponentProperties"] = json.loads(segmentation_id_desc.pop("ComponentPropertiesString"))
+            segmentation_id_desc["MaterialProperties"] = json.loads(segmentation_id_desc.pop("MaterialPropertiesString"))
+            segmentation_id_desc["ActorProperties"] = json.loads(segmentation_id_desc.pop("ActorPropertiesString"))
 
-            descs.append(desc)
+            segmentation_id_descs.append(segmentation_id_desc)
 
         if as_raw:
             # as_raw: don't sort descs
-            return descs
+            return segmentation_id_descs
         else:
             # as_global or as_visible: sort descs by ID, the background desc has an ID of 0 so it is always first
-            descs_sort_indices = np.argsort([ desc["ProxyId"] for desc in descs ])
-            descs = [ descs[i] for i in descs_sort_indices ]
-            return descs
+            segmentation_id_descs_sort_indices = np.argsort([ segmentation_id_desc["ProxyId"] for segmentation_id_desc in segmentation_id_descs ])
+            segmentation_id_descs = [ segmentation_id_descs[i] for i in segmentation_id_descs_sort_indices ]
+            return segmentation_id_descs
 
     def get_segmentation_data(self, hit_proxy_ids_bgra_uint8_image, include_debug_info=False, segmentation_id_descs=None, as_raw=None, as_global=None, as_visible=None):
         if as_raw is not None:

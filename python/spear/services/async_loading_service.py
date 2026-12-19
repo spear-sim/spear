@@ -110,7 +110,12 @@ class AsyncLoadingService(spear.Service):
                 spear.log(f"    pipeline_state_cache_idle       = {pipeline_state_cache_idle} (num_active_pipeline_precompile_tasks = {pipeline_state_cache_detailed_info['num_active_pipeline_precompile_tasks']}, is_precaching = {pipeline_state_cache_detailed_info['is_precaching']}, num_active_precache_requests = {pipeline_state_cache_detailed_info['num_active_precache_requests']})")
                 spear.log(f"    shader_compiling_manager_idle   = {shader_compiling_manager_idle} (num_remaining_jobs = {shader_compiling_manager_detailed_info['num_remaining_jobs']}, is_initialized = {is_shader_compiling_manager_initialized})")
                 spear.log(f"    streaming_manager_idle          = {streaming_manager_idle} (num_pending_render_asset_requests = {streaming_manager_detailed_info['num_pending_render_asset_requests']}, num_wanting_resources = {streaming_manager_detailed_info['num_wanting_resources']})")
-                spear.log(f"    streaming_levels_idle           = {streaming_levels_idle}")
+                spear.log(f"    streaming_levels_idle           = {streaming_levels_idle} (is_game_world = {streaming_levels_detailed_info['is_game_world']}, num_pending_streaming_levels = {len(streaming_levels_detailed_info['pending_streaming_levels'])})")
+                for pending_streaming_level in streaming_levels_detailed_info["pending_streaming_levels"]:
+                    spear.log(f"        {pending_streaming_level['world_asset_package_name']}:")
+                    key_width = max(len(key) for key in pending_streaming_level.keys())
+                    for key, value in pending_streaming_level.items():
+                        spear.log(f"            {key:<{key_width}} = {value}")
                 spear.log(f"    world_partition_streaming_idle  = {world_partition_streaming_idle}")
 
         if return_detailed_info:
@@ -209,17 +214,55 @@ class AsyncLoadingService(spear.Service):
             return shader_compiling_manager_idle
 
     def are_streaming_levels_idle(self, verbose=False, return_detailed_info=False):
-        are_streaming_levels_loading = False
         world = self.get_world()
+        is_game_world = self.cdo.USpWorld.IsGameWorld(World=spear.to_handle(obj=world))
         streaming_levels = self.cdo.USpWorld.GetStreamingLevels(World=spear.to_handle(obj=world))
+        pending_streaming_levels = []
         for streaming_level in streaming_levels:
-            if self.cdo.USpLevelStreaming.IsStreamingStatePending(LevelStreaming=streaming_level):
-                are_streaming_levels_loading = True
-        streaming_levels_idle = not are_streaming_levels_loading
+            world_asset_package_name  = self.cdo.USpLevelStreaming.GetWorldAssetPackageName(LevelStreaming=streaming_level)
+            loaded_level_package_name = self.cdo.USpLevelStreaming.GetLoadedLevelPackageName(LevelStreaming=streaming_level)
+            should_be_loaded          = self.cdo.USpLevelStreaming.ShouldBeLoaded(LevelStreaming=streaming_level)
+            is_level_loaded           = self.cdo.USpLevelStreaming.IsLevelLoaded(LevelStreaming=streaming_level)
+            should_be_visible         = self.cdo.USpLevelStreaming.ShouldBeVisible(LevelStreaming=streaming_level)
+            is_level_visible          = self.cdo.USpLevelStreaming.IsLevelVisible(LevelStreaming=streaming_level)
+
+            # In game worlds (including PIE), we defer to ULevelStreaming::IsStreamingStatePending. But in editor worlds,
+            # IsStreamingStatePending can return true indefinitely, because it requires IsLevelLoaded() == ShouldBeLoaded(),
+            # and the editor ignores ShouldBeLoaded(). More specifically, UWorld::LoadSecondaryLevels loads every sublevel when
+            # a map is opened in the editor, and ULevelStreaming::DetermineTargetState never unloads a sublevel in a non-game
+            # world. So a sublevel that uses the "Blueprint" streaming method (i.e., ULevelStreamingDynamic) is loaded in the
+            # editor even though ShouldBeLoaded() returns false. ShouldBeVisible() doesn't have this problem because it returns
+            # bShouldBeVisibleInEditor in editor worlds. So in editor worlds, we consider a sublevel to be pending if it isn't
+            # loaded yet, if its visibility doesn't match ShouldBeVisible(), or if its loaded package doesn't match its world
+            # asset package.
+            if is_game_world:
+                is_pending = self.cdo.USpLevelStreaming.IsStreamingStatePending(LevelStreaming=streaming_level)
+            else:
+                is_pending = \
+                    not is_level_loaded or \
+                    is_level_visible != should_be_visible or \
+                    loaded_level_package_name != world_asset_package_name
+
+            if is_pending:
+                pending_streaming_levels.append({
+                    "world_asset_package_name": world_asset_package_name,
+                    "loaded_level_package_name": loaded_level_package_name,
+                    "should_be_loaded": should_be_loaded,
+                    "is_level_loaded": is_level_loaded,
+                    "should_be_visible": should_be_visible,
+                    "is_level_visible": is_level_visible})
+        streaming_levels_idle = len(pending_streaming_levels) == 0
         if verbose:
-            spear.log(f"streaming_levels_idle = {streaming_levels_idle}")
+            spear.log(f"streaming_levels_idle = {streaming_levels_idle} (is_game_world = {is_game_world}, num_pending_streaming_levels = {len(pending_streaming_levels)})")
+            for pending_streaming_level in pending_streaming_levels:
+                spear.log(f"    {pending_streaming_level['world_asset_package_name']}:")
+                key_width = max(len(key) for key in pending_streaming_level.keys())
+                for key, value in pending_streaming_level.items():
+                    spear.log(f"        {key:<{key_width}} = {value}")
         if return_detailed_info:
-            detailed_info = {}
+            detailed_info = {
+                "is_game_world": is_game_world,
+                "pending_streaming_levels": pending_streaming_levels}
             return {"idle": streaming_levels_idle, "detailed_info": detailed_info}
         else:
             return streaming_levels_idle

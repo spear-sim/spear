@@ -30,6 +30,7 @@ spatial_supersampling_factor = 2
 
 user_scene_texture_material_names = \
 [
+    "BaseColorAsStoredInGBuffer",
     "CustomStencil",
     "DiffuseColor",
     "MaterialAO",
@@ -75,7 +76,7 @@ engine_show_flag_settings["diffuse_only"] = \
 # hit_proxy_ids
 
 #
-# For the hit_proxy_ids settings, we use the same show flags as sp_object_ids_uint8, except we enable HitProxies.
+# For the hit_proxy_ids settings, we use the same show flags as sp_proxy_ids_uint8, except we enable HitProxies.
 #
 
 engine_show_flag_settings["hit_proxy_ids"] = \
@@ -128,16 +129,24 @@ engine_show_flag_settings["hit_proxy_ids"] = \
 
 # lighting_only
 
+#
+# LightingOnlyOverride replaces the diffuse color in the GBuffer, but it doesn't affect materials that use a subsurface
+# profile (e.g., skin), because the subsurface recombine pass multiplies by the original base color. So we also disable
+# Materials, which replaces all lit opaque materials with a default lit material, to match the "Lighting Only" view mode
+# in the editor (see Source/Runtime/Engine/Private/ShowFlags.cpp and PrimitiveDrawingUtils.cpp).
+#
+
 engine_show_flag_settings["lighting_only"] = \
 [
     unreal.EngineShowFlagsSetting(show_flag_name="LightingOnlyOverride", enabled=True),
+    unreal.EngineShowFlagsSetting(show_flag_name="Materials", enabled=False),
     unreal.EngineShowFlagsSetting(show_flag_name="TemporalAA", enabled=False)
 ]
 
-# sp_object_ids_uint8
+# sp_proxy_ids_uint8
 
 #
-# For the sp_object_ids_uint8 settings, we mimic various locations in the UE source code that turn off show
+# For the sp_proxy_ids_uint8 settings, we mimic various locations in the UE source code that turn off show
 # flags, we disable various show flags that are visible in the editor:
 #
 #   - FEngineShowFlags::DisableAdvancedFeatures()
@@ -146,7 +155,7 @@ engine_show_flag_settings["lighting_only"] = \
 #     Lighting Features Show Flags, Post Processing Show Flags, Hidden Show Flags
 #
 
-engine_show_flag_settings["sp_object_ids_uint8"] = \
+engine_show_flag_settings["sp_proxy_ids_uint8"] = \
 [
     unreal.EngineShowFlagsSetting(show_flag_name="AmbientCubemap", enabled=False),
     unreal.EngineShowFlagsSetting(show_flag_name="AmbientOcclusion", enabled=False),
@@ -329,15 +338,15 @@ blueprint_desc = \
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA8_SRGB
         },
         {
-            "name": "sp_object_ids_uint8",
+            "name": "sp_proxy_ids_uint8",
             "width": width,
             "height": height,
             "fov_angle": fov_angle,
             "num_channels_per_pixel": 4,
             "channel_data_type": unreal.SpArrayDataType.U_INT8,
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
-            "show_flag_settings": engine_show_flag_settings["sp_object_ids_uint8"],
-            "mesh_proxy_component_manager_class": unreal.SpObjectIdsProxyComponentManager,
+            "show_flag_settings": engine_show_flag_settings["sp_proxy_ids_uint8"],
+            "mesh_proxy_component_manager_class": unreal.SpProxyIdsProxyComponentManager,
             "override_texture_render_target_format": True,
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA8,
             "override_texture_render_target_srgb": True,

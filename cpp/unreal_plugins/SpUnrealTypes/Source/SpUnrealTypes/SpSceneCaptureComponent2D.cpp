@@ -67,6 +67,10 @@
 
 class UMaterialInterface;
 
+// See USpSceneCaptureComponent2D::Initialize() for details.
+static int hair_strands_write_gbuffer_data_ref_count   = 0;
+static int hair_strands_write_gbuffer_data_saved_value = 0;
+
 FSpSceneViewExtensionBase::FSpSceneViewExtensionBase(const FAutoRegister& auto_register) : FSceneViewExtensionBase(auto_register)
 {
     SP_LOG_CURRENT_FUNCTION();
@@ -286,7 +290,7 @@ void USpSceneCaptureComponent2D::Initialize()
     // The clear color is copied into the render target resource when it is created in InitAutoFormat(...), so we need
     // to set it before calling InitAutoFormat(...).
     if (MeshProxyComponentManagerClass) {
-        TextureTarget->ClearColor = ASpMeshProxyComponentManager::GetReservedIdAsLinearColor(); // never allocated as an object ID, so it can't be confused with rendered geometry
+        TextureTarget->ClearColor = ASpMeshProxyComponentManager::GetReservedIdAsLinearColor(); // never allocated as a proxy ID, so it can't be confused with rendered geometry
     } else {
         TextureTarget->ClearColor = FLinearColor(1.0f, 0.0f, 1.0f, 1.0f);                       // bright pink, so it is easy to distinguish from rendered pixels
     }
@@ -486,6 +490,21 @@ void USpSceneCaptureComponent2D::Initialize()
         FSlateThrottleManager::Get().DisableThrottle(true);
     }
 
+    // By default (r.HairStrands.WriteGBufferData=1), hair strands only write a dummy normal and shading model into the
+    // GBuffer, so our post-process materials would read a constant WorldNormal and no other GBuffer data for hair
+    // pixels. The editor's buffer visualization modes write the entire GBuffer instead (see RenderHairComposition(...)
+    // in Engine/Source/Runtime/Renderer/Private/HairStrands/HairStrandsComposition.cpp). So we set r.HairStrands.WriteGBufferData=3
+    // to write the entire GBuffer while any component is initialized, and restore the previous value when the last
+    // component is terminated. The renderer reads this variable directly on the render thread, but it doesn't have the
+    // ECVF_RenderThreadSafe flag, so setting it on the game thread takes effect immediately.
+    if (hair_strands_write_gbuffer_data_ref_count == 0) {
+        IConsoleVariable* cvar = IConsoleManager::Get().FindConsoleVariable(Unreal::toTCharPtr("r.HairStrands.WriteGBufferData"));
+        SP_ASSERT(cvar);
+        hair_strands_write_gbuffer_data_saved_value = cvar->GetInt();
+        cvar->SetWithCurrentPriority(3);
+    }
+    hair_strands_write_gbuffer_data_ref_count++;
+
     // initialize state for measuring "standalone" and "standalone + extra work" frame rates
 
     if (bPrintFrameTimeEveryFrame || bReadPixelsEveryFrame) {
@@ -579,6 +598,15 @@ void USpSceneCaptureComponent2D::Terminate()
     if (bReadPixelsEveryFrame) {
         FCoreDelegates::OnEndFrame.Remove(end_frame_handle_);
         end_frame_handle_.Reset();
+    }
+
+    // restore r.HairStrands.WriteGBufferData
+    SP_ASSERT(hair_strands_write_gbuffer_data_ref_count > 0);
+    hair_strands_write_gbuffer_data_ref_count--;
+    if (hair_strands_write_gbuffer_data_ref_count == 0) {
+        IConsoleVariable* cvar = IConsoleManager::Get().FindConsoleVariable(Unreal::toTCharPtr("r.HairStrands.WriteGBufferData"));
+        SP_ASSERT(cvar);
+        cvar->SetWithCurrentPriority(hair_strands_write_gbuffer_data_saved_value);
     }
 
     // terminate state for capturing explicitly at the end of each world tick
@@ -1402,14 +1430,18 @@ void USpSceneCaptureComponent2D::copyPixelsFromStagingToCPU_RenderThread(FRHIGPU
 #if WITH_EDITOR // defined in an auto-generated header
     void USpSceneCaptureComponent2D::renderHitProxies(FSceneInterface* scene)
     {
-        // Scene captures always render the scene, even when the HitProxies show flag is enabled (see FScene::UpdateSceneCaptureContents(...)
-        // in Engine/Source/Runtime/Renderer/Private/SceneCaptureRendering.cpp), so we construct our own view family and
-        // render it directly, which dispatches to FSceneRenderer::RenderHitProxies(...) when the HitProxies show flag is
-        // enabled (see RenderViewFamilies_RenderThread(...) in Engine/Source/Runtime/Renderer/Private/SceneRendering.cpp).
-        // Our implementation is based on FScene::UpdateSceneCaptureContents(...), CreateSceneRendererForSceneCapture(...),
+        // A regular scene capture can't render hit proxies, because it always calls FSceneRenderer::Render(...), even
+        // when the HitProxies show flag is enabled (see UpdateSceneCaptureContentDeferred_RenderThread(...) in
+        // Engine/Source/Runtime/Renderer/Private/SceneCaptureRendering.cpp). The engine only calls
+        // FSceneRenderer::RenderHitProxies(...) when a view family with the HitProxies show flag enabled is rendered
+        // via FRendererModule::BeginRenderingViewFamily(...), e.g., when the editor viewport renders its hit proxies
+        // (see RenderViewFamilies_RenderThread(...) in Engine/Source/Runtime/Renderer/Private/SceneRendering.cpp). So
+        // we construct our own view family and render it that way.
+        //
+        // We construct our view family by mimicking FScene::UpdateSceneCaptureContents(...), CreateSceneRendererForSceneCapture(...),
         // and SetupViewFamilyForSceneCapture(...) in Engine/Source/Runtime/Renderer/Private/SceneCaptureRendering.cpp, and
-        // on UMoviePipelineObjectIdRenderPass::GetViewShowFlags(...) and UMoviePipelineObjectIdRenderPass::RenderSample_GameThreadImpl(...)
-        // in Engine/Plugins/MovieScene/MoviePipelineMaskRenderPass/Source/MoviePipelineMaskRenderPass/Private/MoviePipelineObjectIdPass.cpp.
+        // Movie Render Queue's object ID pass, which also renders hit proxies (see UMoviePipelineObjectIdRenderPass::GetViewShowFlags(...)
+        // and UMoviePipelineObjectIdRenderPass::RenderSample_GameThreadImpl(...) in Engine/Plugins/MovieScene/MoviePipelineMaskRenderPass/Source/MoviePipelineMaskRenderPass/Private/MoviePipelineObjectIdPass.cpp).
 
         // The hit proxy pass clears to white (see DoRenderHitProxies(...) in Engine/Source/Runtime/Renderer/Private/SceneHitProxyRendering.cpp),
         // and writes each hit proxy ID as a BGRA color (see FHitProxyId::GetColor() in Engine/Source/Runtime/Engine/Private/HitProxies.cpp),
@@ -1427,9 +1459,19 @@ void USpSceneCaptureComponent2D::copyPixelsFromStagingToCPU_RenderThread(FRHIGPU
         // So we render a regular scene capture with the same view immediately before our hit proxy pass, which also
         // ensures that groom LODs are selected for our view. Both renders are enqueued from the game thread without
         // any game thread work in between, so no swaps can happen between them. The hit proxy pass overwrites the
-        // render target, so the regular scene capture output is discarded. Note that the regular scene capture
-        // ignores the HitProxies show flag (see the comment at the top of this function).
+        // render target, so the regular scene capture output is discarded.
+
+        // We must disable the HitProxies show flag for the regular scene capture. Otherwise, Unreal crashes when there
+        // are grooms in the scene. This is because, when the HitProxies show flag is enabled, Unreal skips some groom
+        // setup work (see FSceneRenderer::PreVisibilityFrameSetup(...) in Engine/Source/Runtime/Renderer/Private/SceneVisibility.cpp),
+        // but then still renders the grooms later in the frame, which relies on the skipped setup work (see
+        // RunHairStrandsInterpolation_Strands(...) in Engine/Plugins/Runtime/HairStrands/Source/HairStrandsCore/Private/GroomManager.cpp).
+        // UpdateSceneCaptureContents(...) copies the show flags before returning, so we can re-enable the HitProxies
+        // show flag immediately afterwards.
+
+        ShowFlags.SetHitProxies(false);
         USceneCaptureComponent2D::UpdateSceneCaptureContents(scene);
+        ShowFlags.SetHitProxies(true);
 
         UWorld* world = scene->GetWorld();
         SP_ASSERT(world);

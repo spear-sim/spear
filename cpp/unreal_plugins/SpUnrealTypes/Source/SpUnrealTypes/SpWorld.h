@@ -40,6 +40,20 @@ public:
     }
 
     UFUNCTION(BlueprintCallable, Category="SPEAR")
+    static bool IsEditorWorld(UWorld* World)
+    {
+        SP_ASSERT(World);
+        return World->IsEditorWorld();
+    }
+
+    UFUNCTION(BlueprintCallable, Category="SPEAR")
+    static bool IsGameWorld(UWorld* World)
+    {
+        SP_ASSERT(World);
+        return World->IsGameWorld();
+    }
+
+    UFUNCTION(BlueprintCallable, Category="SPEAR")
     static TArray<ULevelStreaming*> GetStreamingLevels(UWorld* World)
     {
         SP_ASSERT(World);

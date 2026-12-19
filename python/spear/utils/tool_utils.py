@@ -238,9 +238,7 @@ def validate_build_environment():
     if sys.platform == "win32":
         cxx_compiler_path = shutil.which("cl")
         if cxx_compiler_path is None:
-            spear.log(
-                "ERROR: Can't find the Visual Studio command-line tools. ",
-                "All SPEAR build steps must run in a terminal where the Visual Studio command-line tools are visible. Giving up...")
+            spear.log("ERROR: Can't find the Visual Studio command-line tools. All SPEAR build steps must run in a terminal where the Visual Studio command-line tools are visible. Giving up...")
             assert False
         if cxx_compiler_path.lower().endswith("hostx86\\x86\\cl.exe") or cxx_compiler_path.lower().endswith("hostx86\\x64\\cl.exe"):
             spear.log("ERROR: 32-bit terminal detected. All SPEAR build steps must run in a 64-bit terminal. Giving up...")
@@ -260,9 +258,7 @@ def validate_build_environment():
             current_user = pwd.getpwuid(os.getuid()).pw_name
             config_dir_owner = pwd.getpwuid(os.stat(config_dir).st_uid).pw_name
             if current_user != config_dir_owner:
-                spear.log(
-                    f"ERROR: The Unreal Build Tool expects {current_user} to be the owner of {config_dir}, but the current owner is {config_dir_owner}. ",
-                    "To update, run the following command:")
+                spear.log(f"ERROR: The Unreal Build Tool expects {current_user} to be the owner of {config_dir}, but the current owner is {config_dir_owner}. To update, run the following command:")
                 spear.log(f"    sudo chown {current_user} {config_dir}")
                 assert False
 

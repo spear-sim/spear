@@ -20,8 +20,8 @@ component_descs = \
         "visualize_func": lambda data : data
     },
     {
-        "name": "sp_object_ids_uint8",
-        "long_name": "DefaultSceneRoot.sp_object_ids_uint8",
+        "name": "sp_proxy_ids_uint8",
+        "long_name": "DefaultSceneRoot.sp_proxy_ids_uint8",
         "visualize_func": lambda data : data
     },
     {
@@ -206,8 +206,8 @@ if __name__ == "__main__":
             data_bundle = component_desc["component"].read_pixels()
             component_desc["data"] = data_bundle["arrays"]["data"]
 
-        object_ids_bgra_uint8_image = component_desc_map["sp_object_ids_uint8"]["data"]
-        segmentation_data = game.segmentation_service.get_segmentation_data(object_ids_bgra_uint8_image=object_ids_bgra_uint8_image)
+        sp_proxy_ids_bgra_uint8_image = component_desc_map["sp_proxy_ids_uint8"]["data"]
+        segmentation_data = game.segmentation_service.get_segmentation_data(sp_proxy_ids_bgra_uint8_image=sp_proxy_ids_bgra_uint8_image)
         proxy_id_image = segmentation_data["id_image"]
         proxy_id_descs = segmentation_data["id_descs"]
 

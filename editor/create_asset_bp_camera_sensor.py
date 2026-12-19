@@ -43,13 +43,21 @@ engine_show_flag_settings["diffuse_only"] = \
 
 # lighting_only
 
+#
+# LightingOnlyOverride replaces the diffuse color in the GBuffer, but it doesn't affect materials that use a subsurface
+# profile (e.g., skin), because the subsurface recombine pass multiplies by the original base color. So we also disable
+# Materials, which replaces all lit opaque materials with a default lit material, to match the "Lighting Only" view mode
+# in the editor (see Source/Runtime/Engine/Private/ShowFlags.cpp and PrimitiveDrawingUtils.cpp).
+#
+
 engine_show_flag_settings["lighting_only"] = \
 [
     unreal.EngineShowFlagsSetting(show_flag_name="LightingOnlyOverride", enabled=True),
+    unreal.EngineShowFlagsSetting(show_flag_name="Materials", enabled=False),
     unreal.EngineShowFlagsSetting(show_flag_name="TemporalAA", enabled=False)
 ]
 
-# lighting_only_diffuse_color == disable_all_except_post_processing_material + LightingOnlyOverride=True
+# lighting_only_diffuse_color == disable_all_except_post_processing_material + LightingOnlyOverride=True + Materials=False
 
 engine_show_flag_settings["lighting_only_diffuse_color"] = \
 [
@@ -78,6 +86,7 @@ engine_show_flag_settings["lighting_only_diffuse_color"] = \
     unreal.EngineShowFlagsSetting(show_flag_name="LocalExposure", enabled=False),
     unreal.EngineShowFlagsSetting(show_flag_name="LumenGlobalIllumination", enabled=False),
     unreal.EngineShowFlagsSetting(show_flag_name="LumenReflections", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="Materials", enabled=False),
     unreal.EngineShowFlagsSetting(show_flag_name="MegaLights", enabled=False),
     unreal.EngineShowFlagsSetting(show_flag_name="MotionBlur", enabled=False),
     unreal.EngineShowFlagsSetting(show_flag_name="OnScreenDebug", enabled=False),
@@ -461,7 +470,7 @@ blueprint_desc = \
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_R32F
         },
         {
-            "name": "sp_object_ids_float16",
+            "name": "sp_proxy_ids_float16",
             "width": width,
             "height": height,
             "fov_angle": fov_angle,
@@ -469,12 +478,12 @@ blueprint_desc = \
             "channel_data_type": unreal.SpArrayDataType.FLOAT16,
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
             "show_flag_settings": engine_show_flag_settings["disable_all"],
-            "mesh_proxy_component_manager_class": unreal.SpObjectIdsProxyComponentManager,
+            "mesh_proxy_component_manager_class": unreal.SpProxyIdsProxyComponentManager,
             "override_texture_render_target_format": True,
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA16F
         },
         {
-            "name": "sp_object_ids_uint8",
+            "name": "sp_proxy_ids_uint8",
             "width": width,
             "height": height,
             "fov_angle": fov_angle,
@@ -482,7 +491,7 @@ blueprint_desc = \
             "channel_data_type": unreal.SpArrayDataType.U_INT8,
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
             "show_flag_settings": engine_show_flag_settings["disable_all"],
-            "mesh_proxy_component_manager_class": unreal.SpObjectIdsProxyComponentManager,
+            "mesh_proxy_component_manager_class": unreal.SpProxyIdsProxyComponentManager,
             "override_texture_render_target_format": True,
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA8,
             "override_texture_render_target_srgb": True,

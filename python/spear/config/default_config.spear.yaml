@@ -156,6 +156,6 @@ SPEAR:
   HIT_PROXY_SERVICE:
     VISUAL_DEBUGGING: False
 
-  # Show debug images when SegmentationService encounters unexpected object IDs.
+  # Show debug images when SegmentationService encounters unexpected proxy IDs.
   SEGMENTATION_SERVICE:
     VISUAL_DEBUGGING: False

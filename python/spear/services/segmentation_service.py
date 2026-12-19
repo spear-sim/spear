@@ -7,7 +7,7 @@ import numpy as np
 import spear
 
 
-_sp_object_ids_proxy_component_manager_name = "__SP_OBJECT_IDS_PROXY_COMPONENT_MANAGER__"
+_sp_proxy_ids_proxy_component_manager_name = "__SP_PROXY_IDS_PROXY_COMPONENT_MANAGER__"
 
 class SegmentationService(spear.Service):
     def __init__(self, entry_point_caller, sp_func_service, unreal_service, config):
@@ -24,17 +24,17 @@ class SegmentationService(spear.Service):
         self._reserved_id = None
 
     def initialize(self):
-        proxy_component_managers = self.unreal_service.find_actors_by_class_as_dict(uclass="ASpObjectIdsProxyComponentManager")
+        proxy_component_managers = self.unreal_service.find_actors_by_class_as_dict(uclass="ASpProxyIdsProxyComponentManager")
         if len(proxy_component_managers) == 0:
             spear.log("No proxy component manager detected, spawning...")
-            self._proxy_component_manager = self.unreal_service.spawn_actor(uclass="ASpObjectIdsProxyComponentManager", spawn_parameters={"ObjectFlags": ["RF_Transient"], "bHideFromSceneOutliner": True})
-            self.unreal_service.try_set_stable_name_for_actor(actor=self._proxy_component_manager, stable_name=_sp_object_ids_proxy_component_manager_name)
+            self._proxy_component_manager = self.unreal_service.spawn_actor(uclass="ASpProxyIdsProxyComponentManager", spawn_parameters={"ObjectFlags": ["RF_Transient"], "bHideFromSceneOutliner": True})
+            self.unreal_service.try_set_stable_name_for_actor(actor=self._proxy_component_manager, stable_name=_sp_proxy_ids_proxy_component_manager_name)
             self._proxy_component_manager.Initialize()
             spear.log("Finished spawning.")
         elif len(proxy_component_managers) == 1:
-            if _sp_object_ids_proxy_component_manager_name in proxy_component_managers.keys():
+            if _sp_proxy_ids_proxy_component_manager_name in proxy_component_managers.keys():
                 spear.log("Proxy component manager detected, reinitializing...")
-                self._proxy_component_manager = proxy_component_managers[_sp_object_ids_proxy_component_manager_name]
+                self._proxy_component_manager = proxy_component_managers[_sp_proxy_ids_proxy_component_manager_name]
                 self._proxy_component_manager.Terminate()
                 self._proxy_component_manager.Initialize()
                 spear.log("Finished reinitializing.")
@@ -55,7 +55,7 @@ class SegmentationService(spear.Service):
             self.unreal_service.destroy_actor(actor=self._proxy_component_manager)
             self._proxy_component_manager = None
 
-    def get_segmentation_id_descs(self, include_debug_info=False, raw_segmentation_id_descs=None, as_raw=None, as_global=None, as_visible=None):
+    def get_segmentation_id_descs(self, include_debug_info=False, sp_proxy_id_descs=None, as_raw=None, as_global=None, as_visible=None):
         assert self._proxy_component_manager is not None
 
         if as_raw is not None:
@@ -70,47 +70,46 @@ class SegmentationService(spear.Service):
         else:
             as_global = True
 
-        # get raw descs from the manager or use caller-provided raw descs (we treat raw descs as read-only)
-        if raw_segmentation_id_descs is not None:
+        # get descs from the manager if the caller didn't provide them (we treat caller-provided descs as read-only)
+        if sp_proxy_id_descs is not None:
             assert not include_debug_info
-            raw_descs = raw_segmentation_id_descs
         else:
             spear.log("Getting segmentation ID descs...")
-            raw_descs = self._proxy_component_manager.GetSegmentationIdDescs(bIncludeDebugInfo=include_debug_info)
+            sp_proxy_id_descs = self._proxy_component_manager.GetSpProxyIdDescs(bIncludeDebugInfo=include_debug_info)
             spear.log("Finished getting segmentation ID descs.")
 
-        descs = []
-        for raw_desc in raw_descs:
-            desc = dict(raw_desc)
+        segmentation_id_descs = []
+        for sp_proxy_id_desc in sp_proxy_id_descs:
+            segmentation_id_desc = dict(sp_proxy_id_desc) # shallow copy to avoid mutating the input
 
             # convert pointer strings to handles
-            desc["Component"] = spear.to_handle(obj=raw_desc["Component"])
-            desc["Material"] = spear.to_handle(obj=raw_desc["Material"])
-            desc["Actor"] = spear.to_handle(obj=raw_desc["Actor"])
+            segmentation_id_desc["Component"] = spear.to_handle(obj=sp_proxy_id_desc["Component"])
+            segmentation_id_desc["Material"] = spear.to_handle(obj=sp_proxy_id_desc["Material"])
+            segmentation_id_desc["Actor"] = spear.to_handle(obj=sp_proxy_id_desc["Actor"])
 
             # parse property JSON strings into dicts and relabel (the strings are "{}" if debug info wasn't requested)
-            desc["ComponentProperties"] = json.loads(desc.pop("ComponentPropertiesString"))
-            desc["MaterialProperties"] = json.loads(desc.pop("MaterialPropertiesString"))
-            desc["ActorProperties"] = json.loads(desc.pop("ActorPropertiesString"))
+            segmentation_id_desc["ComponentProperties"] = json.loads(segmentation_id_desc.pop("ComponentPropertiesString"))
+            segmentation_id_desc["MaterialProperties"] = json.loads(segmentation_id_desc.pop("MaterialPropertiesString"))
+            segmentation_id_desc["ActorProperties"] = json.loads(segmentation_id_desc.pop("ActorPropertiesString"))
 
-            descs.append(desc)
+            segmentation_id_descs.append(segmentation_id_desc)
 
         if as_raw:
             # as_raw: don't sort descs
-            return descs
+            return segmentation_id_descs
         else:
             # as_global or as_visible: sort descs by ID
-            descs_sort_indices = np.argsort([ desc["ProxyId"] for desc in descs ])
-            descs = [ descs[i] for i in descs_sort_indices ]
-            return descs
+            segmentation_id_descs_sort_indices = np.argsort([ segmentation_id_desc["ProxyId"] for segmentation_id_desc in segmentation_id_descs ])
+            segmentation_id_descs = [ segmentation_id_descs[i] for i in segmentation_id_descs_sort_indices ]
+            return segmentation_id_descs
 
-    def get_segmentation_data(self, object_ids_bgra_uint8_image=None, object_ids_rgba_float16_image=None, include_debug_info=False, segmentation_id_descs=None, as_raw=None, as_global=None, as_visible=None):
+    def get_segmentation_data(self, sp_proxy_ids_bgra_uint8_image=None, sp_proxy_ids_rgba_float16_image=None, include_debug_info=False, segmentation_id_descs=None, as_raw=None, as_global=None, as_visible=None):
         assert self._proxy_component_manager is not None
 
-        if object_ids_bgra_uint8_image is not None:
-            assert object_ids_rgba_float16_image is None
-        elif object_ids_rgba_float16_image is not None:
-            assert object_ids_bgra_uint8_image is None
+        if sp_proxy_ids_bgra_uint8_image is not None:
+            assert sp_proxy_ids_rgba_float16_image is None
+        elif sp_proxy_ids_rgba_float16_image is not None:
+            assert sp_proxy_ids_bgra_uint8_image is None
         else:
             assert False
 
@@ -127,10 +126,10 @@ class SegmentationService(spear.Service):
             as_visible = True
 
         # decode raw segmentation image to raw IDs
-        if object_ids_bgra_uint8_image is not None:
-            raw_id_image = spear.image.get_object_ids_bgra_uint8_as_uint32(object_ids_bgra_uint8=object_ids_bgra_uint8_image)
-        elif object_ids_rgba_float16_image is not None:
-            raw_id_image = spear.image.get_object_ids_rgba_float16_as_uint32(object_ids_rgba_float16=object_ids_rgba_float16_image)
+        if sp_proxy_ids_bgra_uint8_image is not None:
+            raw_id_image = spear.image.get_proxy_ids_bgra_uint8_as_uint32(proxy_ids_bgra_uint8=sp_proxy_ids_bgra_uint8_image)
+        elif sp_proxy_ids_rgba_float16_image is not None:
+            raw_id_image = spear.image.get_proxy_ids_rgba_float16_as_uint32(proxy_ids_rgba_float16=sp_proxy_ids_rgba_float16_image)
         else:
             assert False
 
@@ -162,10 +161,10 @@ class SegmentationService(spear.Service):
                 # Show both debug images in their own windows and wait for a keypress. cv2 displays BGRA uint8
                 # images natively, but doesn't support float16 images, so we convert RGBA float16 images to BGRA
                 # float32 images.
-                if object_ids_bgra_uint8_image is not None:
-                    cv2.imshow("object_ids_bgra_uint8_image", object_ids_bgra_uint8_image)
-                elif object_ids_rgba_float16_image is not None:
-                    cv2.imshow("object_ids_rgba_float16_image", object_ids_rgba_float16_image[:,:,[2,1,0,3]].astype(np.float32))
+                if sp_proxy_ids_bgra_uint8_image is not None:
+                    cv2.imshow("sp_proxy_ids_bgra_uint8_image", sp_proxy_ids_bgra_uint8_image)
+                elif sp_proxy_ids_rgba_float16_image is not None:
+                    cv2.imshow("sp_proxy_ids_rgba_float16_image", sp_proxy_ids_rgba_float16_image[:,:,[2,1,0,3]].astype(np.float32))
                 else:
                     assert False
 

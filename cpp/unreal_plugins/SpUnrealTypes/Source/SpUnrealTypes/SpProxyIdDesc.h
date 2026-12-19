@@ -15,16 +15,16 @@
 #include "SpCore/Unreal.h"
 #include "SpCore/UnrealUtils.h"
 
-#include "SpSegmentationIdDesc.generated.h"
+#include "SpProxyIdDesc.generated.h"
 
 //
-// FSpSegmentationIdDesc describes the component, material, and actor corresponding to an ID in a segmentation image.
-// It is returned by ASpMeshProxyComponentManager::GetSegmentationIdDescs(), and is the base struct for FSpHitProxyDesc,
-// which is returned by USpHitProxy::GetSegmentationIdDescs().
+// FSpProxyIdDesc describes the component, material, and actor corresponding to an ID in a proxy ID image. It is
+// returned by ASpMeshProxyComponentManager::GetSpProxyIdDescs(), and is the base struct for FSpHitProxyIdDesc, which is
+// returned by USpHitProxy::GetHitProxyIdDescs().
 //
 
 USTRUCT(BlueprintType)
-struct FSpSegmentationIdDesc
+struct FSpProxyIdDesc
 {
     GENERATED_BODY()
 public:

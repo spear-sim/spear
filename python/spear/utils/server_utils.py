@@ -478,9 +478,7 @@ def check_remote_volumes(args, data_volume_ids):
             assert fstab_entry[0] in stable_ids
             assert stable_ids[fstab_entry[0]] == 1
             if "nofail" not in fstab_entry[3].split(","):
-                spear.log(
-                    f"Note: /etc/fstab entry for {mount_point} on volume {volume_id} doesn't use 'nofail', ",
-                    "so the instance won't boot if this volume is missing.")
+                spear.log(f"Note: /etc/fstab entry for {mount_point} on volume {volume_id} doesn't use 'nofail', so the instance won't boot if this volume is missing.")
 
         all_mount_points.extend(mount_points)
 
@@ -704,9 +702,7 @@ def get_remote_new_server_saved(args, data_volumes, data_volume_ids, spconfig_st
             lines = rules_str.splitlines()
             ssh_rule_indices = [ i for i, line in enumerate(lines) if line == ssh_rule ]
             if len(ssh_rule_indices) != 1:
-                spear.log(
-                    f"Expected exactly one '{ssh_rule}' rule in /etc/iptables/rules.v4, so we know where to add the rules for ports {firewall_ports}. ",
-                    f"Add {new_rules} to /etc/iptables/rules.v4 yourself, and try again.")
+                spear.log(f"Expected exactly one '{ssh_rule}' rule in /etc/iptables/rules.v4, so we know where to add the rules for ports {firewall_ports}. Add {new_rules} to /etc/iptables/rules.v4 yourself, and try again.")
             assert len(ssh_rule_indices) == 1
             lines[ssh_rule_indices[0] + 1:ssh_rule_indices[0] + 1] = new_rules
             rules_str = "\n".join(lines) + "\n"
@@ -833,9 +829,7 @@ def wait_for_remote_ssh(args):
         spear.log("SSH failed: ", result.stderr.strip())
         time.sleep(_ssh_attempt_delay_seconds)
     if not connected:
-        spear.log(
-            f"Timed out waiting for SSH connection to {args.ssh_user}@{args.ssh_host}. ",
-            "Check the SSH errors above (e.g., if SSH is restricted to a VPN, connect to it), and try again.")
+        spear.log(f"Timed out waiting for SSH connection to {args.ssh_user}@{args.ssh_host}. Check the SSH errors above (e.g., if SSH is restricted to a VPN, connect to it), and try again.")
         assert False
     spear.log(f"Finished waiting for SSH connection to {args.ssh_user}@{args.ssh_host}.")
 
@@ -1198,9 +1192,7 @@ def check_aws_ami(args, aws_session, root_volume_config, os_volume_configs, data
     assert image_ebs_configs[image["RootDeviceName"]]["VolumeSize"] <= root_volume_config["VolumeSize"]
     for device_name, os_volume_config in os_volume_configs.items():
         if device_name not in image_ebs_configs:
-            spear.log(
-                f"AMI {args.aws_ami_id} doesn't provide an EBS volume as {device_name}, so we can't apply its entry in os_volume_configs. ",
-                "Remove the entry, or use a different AMI, and try again.")
+            spear.log(f"AMI {args.aws_ami_id} doesn't provide an EBS volume as {device_name}, so we can't apply its entry in os_volume_configs. Remove the entry, or use a different AMI, and try again.")
         assert device_name in image_ebs_configs
         assert image_ebs_configs[device_name]["VolumeSize"] <= os_volume_config["VolumeSize"]
     image_device_names = [ mapping["DeviceName"] for mapping in image["BlockDeviceMappings"] ]
@@ -1670,9 +1662,7 @@ def update_aws_data_volumes(args, aws_session, aws_instance, data_volumes, data_
 
         volume = call_aws_func(func=ec2.describe_volumes, VolumeIds=[volume_id])["Volumes"][0]
         if volume["AvailabilityZone"] != availability_zone:
-            spear.log(
-                f"Data volume {volume_id} is in {volume['AvailabilityZone']}, but the instance is in {availability_zone}. ",
-                "Delete the data volume or the instance, and try again.")
+            spear.log(f"Data volume {volume_id} is in {volume['AvailabilityZone']}, but the instance is in {availability_zone}. Delete the data volume or the instance, and try again.")
         assert volume["AvailabilityZone"] == availability_zone
         assert [volume["Size"], volume["VolumeType"], volume["Iops"], volume["Throughput"]] == [data_volume["size"], data_volume_config["VolumeType"], data_volume_config["Iops"], data_volume_config["Throughput"]]
 
@@ -1761,9 +1751,7 @@ def wait_for_aws_instance(aws_session, instance_id, condition_func):
             break
         time.sleep(_poll_delay_seconds)
     if not updated:
-        spear.log(
-            f"Timed out waiting for instance {instance_id} to be updated. ",
-            "In the EC2 console, check whether the change requested above has been applied to the instance, and try again.")
+        spear.log(f"Timed out waiting for instance {instance_id} to be updated. In the EC2 console, check whether the change requested above has been applied to the instance, and try again.")
         assert False
     spear.log(f"Finished waiting for instance {instance_id} to be updated.")
     return aws_instance
@@ -2228,16 +2216,11 @@ def _check_aws_volumes(aws_session, aws_instance):
             other_volume_ids.append(volume_id)
             not_moved_reasons[volume_id] = "provided by AMI"
             if not delete_on_termination:
-                spear.log(
-                    f"Note: Volume {volume_id} ({mapping['DeviceName']}) is provided by the AMI, but DeleteOnTermination is False, ",
-                    "so it will remain after the old instance is terminated.")
+                spear.log(f"Note: Volume {volume_id} ({mapping['DeviceName']}) is provided by the AMI, but DeleteOnTermination is False, so it will remain after the old instance is terminated.")
         elif delete_on_termination:
             other_volume_ids.append(volume_id)
             not_moved_reasons[volume_id] = "DeleteOnTermination"
-            spear.log(
-                f"WARNING: Volume {volume_id} ({mapping['DeviceName']}) isn't provided by the AMI, but it is marked DeleteOnTermination, ",
-                "so it will NOT be moved to the new instance. ",
-                "If it contains data you want to keep, set DeleteOnTermination to False and run this script again.")
+            spear.log(f"WARNING: Volume {volume_id} ({mapping['DeviceName']}) isn't provided by the AMI, but it is marked DeleteOnTermination, so it will NOT be moved to the new instance. If it contains data you want to keep, set DeleteOnTermination to False and run this script again.")
         else:
             data_volume_ids.append(volume_id)
             assert volume["AvailabilityZone"] == availability_zone
@@ -2386,10 +2369,7 @@ def _get_aws_instance(aws_session, aws_instance_name):
     names = [ get_aws_tag(resource=aws_instance, key="Name") for aws_instance in instances ]
     spear.log(f"Found {len(instances)} instances: ", [ f"{aws_instance['InstanceId']} ({name})" for aws_instance, name in zip(instances, names) ])
     if names != [aws_instance_name]:
-        spear.log(
-            f"Expected exactly one instance named '{aws_instance_name}' and none named '{new_instance_name}'. ",
-            f"An update of '{aws_instance_name}' might be in progress. Finish or abandon it and try again. ",
-            "See spear.server.get_aws_new_instance_name(...) for details.")
+        spear.log(f"Expected exactly one instance named '{aws_instance_name}' and none named '{new_instance_name}'. An update of '{aws_instance_name}' might be in progress. Finish or abandon it and try again. See spear.server.get_aws_new_instance_name(...) for details.")
     assert names == [aws_instance_name]
     aws_instance = instances[0]
 
@@ -2634,10 +2614,7 @@ def _attach_aws_data_volumes(aws_session, saved, new_instance_id):
                 break
             time.sleep(_poll_delay_seconds)
         if not attached:
-            spear.log(
-                "Timed out waiting for data volumes to finish attaching. ",
-                "In the EC2 console, check the state of the data volumes under Elastic Block Store > Volumes, ",
-                "and try again once they are attached to the new instance.")
+            spear.log("Timed out waiting for data volumes to finish attaching. In the EC2 console, check the state of the data volumes under Elastic Block Store > Volumes, and try again once they are attached to the new instance.")
             assert False
         spear.log("Finished waiting for data volumes to finish attaching.")
     else:
@@ -2742,10 +2719,7 @@ def _terminate_aws_previous_old_instance(args, aws_session, saved):
                 break
             time.sleep(_poll_delay_seconds)
         if not deleted:
-            spear.log(
-                "Timed out waiting for the previous old instance's volumes to be deleted. ",
-                "In the EC2 console, check the state of the volumes listed above under Elastic Block Store > Volumes, delete any that are still available, ",
-                "and try again.")
+            spear.log("Timed out waiting for the previous old instance's volumes to be deleted. In the EC2 console, check the state of the volumes listed above under Elastic Block Store > Volumes, delete any that are still available, and try again.")
             assert False
         spear.log("Finished waiting for the previous old instance's volumes to be deleted.")
     else:
@@ -2816,10 +2790,7 @@ def _wait_for_aws_volume_modification(aws_session, volume_id, modification_reque
             break
         time.sleep(_poll_delay_seconds)
     if not finished:
-        spear.log(
-            f"Timed out waiting for the modification of volume {volume_id} to finish. ",
-            "In the EC2 console, check the volume's state under Elastic Block Store > Volumes, ",
-            "and try again once its modification is optimizing or completed.")
+        spear.log(f"Timed out waiting for the modification of volume {volume_id} to finish. In the EC2 console, check the volume's state under Elastic Block Store > Volumes, and try again once its modification is optimizing or completed.")
         assert False
     spear.log(f"Finished waiting for any modification of volume {volume_id} to finish.")
 
@@ -2836,9 +2807,7 @@ def _wait_for_aws_snapshots_to_exist(aws_session, snapshot_ids):
             break
         time.sleep(_poll_delay_seconds)
     if not exist:
-        spear.log(
-            "Timed out waiting for snapshots to exist. ",
-            "In the EC2 console, check whether the snapshots listed above exist under Elastic Block Store > Snapshots, and try again.")
+        spear.log("Timed out waiting for snapshots to exist. In the EC2 console, check whether the snapshots listed above exist under Elastic Block Store > Snapshots, and try again.")
         assert False
     spear.log("Finished waiting for snapshots to exist.")
 
@@ -2860,9 +2829,7 @@ def _check_aws_instances_to_destroy(args, aws_session, aws_instances):
         spear.log(f"Volumes attached to {aws_instance['InstanceId']}: ", [ f"{volume['VolumeId']} ({name})" for volume, name in zip(volumes, names) ])
         unexpected_names = [ name for name in names if name is not None and not name.startswith(volume_name_prefix) ]
         if len(unexpected_names) > 0:
-            spear.log(
-                f"Expected every volume attached to {aws_instance['InstanceId']} to be unnamed or named '{volume_name_prefix}*', ",
-                "so the instance might not have been created by a run_server_<server-type>_create.py script.")
+            spear.log(f"Expected every volume attached to {aws_instance['InstanceId']} to be unnamed or named '{volume_name_prefix}*', so the instance might not have been created by a run_server_<server-type>_create.py script.")
         assert len(unexpected_names) == 0
 
     spear.log("Finished checking instances.")
@@ -2873,9 +2840,7 @@ def _check_aws_instance_server_type(args, aws_session, aws_instance, server_type
     spear.log(f"Checking server type of instance {aws_instance['InstanceId']}...")
 
     if aws_instance["State"]["Name"] != "running":
-        spear.log(
-            f"The instance {aws_instance['InstanceId']} is {aws_instance['State']['Name']}, so we can't check its ~/.spconfig via SSH. ",
-            "Start it, and try again.")
+        spear.log(f"The instance {aws_instance['InstanceId']} is {aws_instance['State']['Name']}, so we can't check its ~/.spconfig via SSH. Start it, and try again.")
     assert aws_instance["State"]["Name"] == "running"
 
     args.ssh_host = aws_instance["PublicIpAddress"]

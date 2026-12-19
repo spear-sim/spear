@@ -7,13 +7,13 @@ import numpy as np
 import spear
 
 
-def get_object_ids_bgra_uint8_as_uint32(object_ids_bgra_uint8):
-    return object_ids_bgra_uint8.view(np.uint32).reshape(object_ids_bgra_uint8.shape[:2]) & 0x00ffffff
+def get_proxy_ids_bgra_uint8_as_uint32(proxy_ids_bgra_uint8):
+    return proxy_ids_bgra_uint8.view(np.uint32).reshape(proxy_ids_bgra_uint8.shape[:2]) & 0x00ffffff
 
-def get_object_ids_rgba_float16_as_uint32(object_ids_rgba_float16):
-    object_ids_bgra_float16 = object_ids_rgba_float16[:,:,[2,1,0,3]]
-    object_ids_bgra_uint8 = np.round(object_ids_bgra_float16*255.0).astype(np.uint8)
-    return get_object_ids_bgra_uint8_as_uint32(object_ids_bgra_uint8=object_ids_bgra_uint8)
+def get_proxy_ids_rgba_float16_as_uint32(proxy_ids_rgba_float16):
+    proxy_ids_bgra_float16 = proxy_ids_rgba_float16[:,:,[2,1,0,3]]
+    proxy_ids_bgra_uint8 = np.round(proxy_ids_bgra_float16*255.0).astype(np.uint8)
+    return get_proxy_ids_bgra_uint8_as_uint32(proxy_ids_bgra_uint8=proxy_ids_bgra_uint8)
 
 def tone_map_hypersim(image, mask, as_dict=None):
 
@@ -58,6 +58,9 @@ def tone_map_hypersim(image, mask, as_dict=None):
 # left unmodified, so they can be visualized as errors by save_image(...). If there aren't any finite data values, there
 # is nothing to normalize, so we return the input data unmodified.
 def normalize(data, min=None, max=None):
+
+    # compute in at least float32, because float16 data (e.g., from 16-bit render targets) can overflow when we subtract min
+    data = data.astype(np.promote_types(data.dtype, np.float32))
 
     finite_mask = np.isfinite(data)
     finite_data = data[finite_mask]

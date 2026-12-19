@@ -69,7 +69,7 @@ def process_scene():
 
     # Spawn a camera sensor and configure its segmentation capture component (a square perspective render at our
     # resolution and field of view). The segmentation service must be initialized before the component so that the
-    # rendered object-ids pass contains valid per-component-material segment ids.
+    # rendered proxy IDs pass contains valid per-component-material segment ids.
     with instance.begin_frame():
 
         # The default behavior of SegmentationService is to automatically update its internal segmentation book-keeping
@@ -81,7 +81,7 @@ def process_scene():
 
         camera_sensor_uclass = game.unreal_service.load_class(uclass="AActor", name="/SpContent/Blueprints/BP_CameraSensor.BP_CameraSensor_C")
         camera_sensor = game.unreal_service.spawn_actor(uclass=camera_sensor_uclass)
-        segmentation_component = game.unreal_service.get_component_by_name(actor=camera_sensor, component_name="DefaultSceneRoot.sp_object_ids_uint8", uclass="USpSceneCaptureComponent2D")
+        segmentation_component = game.unreal_service.get_component_by_name(actor=camera_sensor, component_name="DefaultSceneRoot.sp_proxy_ids_uint8", uclass="USpSceneCaptureComponent2D")
         segmentation_component.Width = camera_resolution
         segmentation_component.Height = camera_resolution
         segmentation_component.ProjectionType = "Perspective"
@@ -109,7 +109,7 @@ def process_scene():
             location = locations[location_index]
 
             # Render each candidate view from this location and count the number of distinct segments it sees (a
-            # segment is a component-material pair; each is a distinct nonzero id in the rendered object-ids pass).
+            # segment is a component-material pair; each is a distinct nonzero id in the rendered proxy IDs pass).
             num_segments = np.zeros(num_candidate_views)
             render_start_time = time.time()
             for view_index in range(num_candidate_views):
@@ -119,8 +119,8 @@ def process_scene():
                         NewRotation=spear.math.to_spear_rotator_from_numpy_matrix(numpy_matrix=candidate_view_rotations[view_index]),
                         bSweep=False, bTeleport=True)
                 with instance.end_frame():
-                    object_ids_bgra_uint8_image = segmentation_component.read_pixels()["arrays"]["data"]
-                    raw_id_image = spear.image.get_object_ids_bgra_uint8_as_uint32(object_ids_bgra_uint8=object_ids_bgra_uint8_image)
+                    proxy_ids_bgra_uint8_image = segmentation_component.read_pixels()["arrays"]["data"]
+                    raw_id_image = spear.image.get_proxy_ids_bgra_uint8_as_uint32(proxy_ids_bgra_uint8=proxy_ids_bgra_uint8_image)
                     num_segments[view_index] = np.count_nonzero(np.unique(raw_id_image))
 
             # The rate at which we rendered the candidate views (one rendered frame each), for basic throughput info.

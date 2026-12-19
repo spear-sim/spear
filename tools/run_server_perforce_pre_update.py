@@ -139,9 +139,6 @@ if __name__ == "__main__":
     spear.server.write_local_output_files(args=args, aws_instance_desc=aws_instance_desc, server_type=server_type)
     spear.server.write_local_perforce_output_files(args=args, p4d_server=p4d_server, perforce_remote=perforce_remote, perforce_dirs=perforce_dirs, p4_port=p4_port)
 
-    spear.log(
-        f"The instance {aws_instance['InstanceId']} named '{args.aws_instance_name}' passed all checks, ",
-        f"and the files for this update were saved to {spear.server.get_local_output_dir(args=args)}. Nothing has been changed yet. ",
-        "To perform the update, run run_server_perforce_update.py with the same --aws-instance-name and --local-output-dir.")
+    spear.log(f"The instance {aws_instance['InstanceId']} named '{args.aws_instance_name}' passed all checks, and the files for this update were saved to {spear.server.get_local_output_dir(args=args)}. Nothing has been changed yet. To perform the update, run run_server_perforce_update.py with the same --aws-instance-name and --local-output-dir.")
 
     spear.log("Done.")

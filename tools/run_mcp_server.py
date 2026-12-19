@@ -38,7 +38,7 @@ _max_image_dim = 512
 _stable_name_camera_sensor = "__SP_CAMERA_SENSOR__"
 _camera_component_names = {
     "final_tone_curve_hdr": "DefaultSceneRoot.final_tone_curve_hdr",
-    "object_ids_uint8": "DefaultSceneRoot.sp_object_ids_uint8",
+    "sp_proxy_ids_uint8": "DefaultSceneRoot.sp_proxy_ids_uint8",
     "sp_depth_meters": "DefaultSceneRoot.sp_depth_meters",
     "sp_world_position": "DefaultSceneRoot.sp_world_position",
     "world_normal": "DefaultSceneRoot.world_normal"}
@@ -135,9 +135,7 @@ def execute_code(code):
             log("ERROR: Instance is in an error state after executing agent code, attempting to re-initialize the instance in order to clean up...")
             _instance._engine_service.initialize()
         else:
-            log(
-                f'ERROR: Instance is in an unexpected frame state ("{_instance._engine_service._frame_state}"), ',
-                'attempting to re-initialize the instance in order to clean up...')
+            log(f'ERROR: Instance is in an unexpected frame state ("{_instance._engine_service._frame_state}"), attempting to re-initialize the instance in order to clean up...')
             _instance._engine_service.initialize()
 
         # this should always be true at this point, but we avoid asserting since the MCP server needs to keep running even if this assumption is ever violated
@@ -423,13 +421,13 @@ def _get_image_data(world_desc, key):
         pass
     with _instance.end_frame():
         raw_final_tone_curve_hdr = camera_components["final_tone_curve_hdr"].read_pixels()["arrays"]["data"].copy()
-        raw_object_ids_uint8 = camera_components["object_ids_uint8"].read_pixels()["arrays"]["data"].copy()
+        raw_sp_proxy_ids_uint8 = camera_components["sp_proxy_ids_uint8"].read_pixels()["arrays"]["data"].copy()
         raw_sp_depth_meters = camera_components["sp_depth_meters"].read_pixels()["arrays"]["data"].copy()
         raw_sp_world_position = camera_components["sp_world_position"].read_pixels()["arrays"]["data"].copy()
         raw_world_normal = camera_components["world_normal"].read_pixels()["arrays"]["data"].copy()
 
         # get segmentation data via segmentation service
-        segmentation_data = world_scoped_services.segmentation_service.get_segmentation_data(object_ids_bgra_uint8_image=raw_object_ids_uint8)
+        segmentation_data = world_scoped_services.segmentation_service.get_segmentation_data(sp_proxy_ids_bgra_uint8_image=raw_sp_proxy_ids_uint8)
         segmentation_id_image = segmentation_data["id_image"]
         segmentation_id_descs = segmentation_data["id_descs"]
 
