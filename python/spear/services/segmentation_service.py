@@ -24,10 +24,10 @@ class SegmentationService(spear.Service):
         self._reserved_id = None
 
     def initialize(self):
-        proxy_component_managers = self.unreal_service.find_actors_by_class_as_dict(uclass="ASpProxyIdsProxyComponentManager")
+        proxy_component_managers = self.unreal_service.find_actors_by_class_as_dict(uclass="ASpProxyIdsComponentManager")
         if len(proxy_component_managers) == 0:
             spear.log("No proxy component manager detected, spawning...")
-            self._proxy_component_manager = self.unreal_service.spawn_actor(uclass="ASpProxyIdsProxyComponentManager", spawn_parameters={"ObjectFlags": ["RF_Transient"], "bHideFromSceneOutliner": True})
+            self._proxy_component_manager = self.unreal_service.spawn_actor(uclass="ASpProxyIdsComponentManager", spawn_parameters={"ObjectFlags": ["RF_Transient"], "bHideFromSceneOutliner": True})
             self.unreal_service.try_set_stable_name_for_actor(actor=self._proxy_component_manager, stable_name=_sp_proxy_ids_proxy_component_manager_name)
             self._proxy_component_manager.Initialize()
             spear.log("Finished spawning.")
@@ -45,7 +45,7 @@ class SegmentationService(spear.Service):
             spear.log("Multiple proxy component managers detected, giving up...")
             assert False
 
-        # cache the reserved ID, which is never allocated and is used as the clear color (see MeshProxyComponentManager::getReservedId())
+        # cache the reserved ID, which is never allocated and is used as the clear color (see ProxyMeshComponentManager::getReservedId())
         self._reserved_id = self._proxy_component_manager.GetReservedId()
 
     def terminate(self):

@@ -123,7 +123,7 @@ if __name__ == "__main__":
 
         assert final_tone_curve_hdr_component is not None
 
-        # configure components to match the viewport (width, height, FOV, post-processing settings, etc)
+        # configure components to match the viewport (width, height, FOV, etc)
         viewport_desc = sp_game.viewport_service.get_current_viewport_desc()
         components = [ desc["component"] for desc in component_descs ]
         sp_game.viewport_service.align_camera_with_viewport(camera_sensor=bp_camera_sensor, camera_components=components, viewport_desc=viewport_desc, widths=width, heights=height)

@@ -214,9 +214,8 @@ class AsyncLoadingService(spear.Service):
             return shader_compiling_manager_idle
 
     def are_streaming_levels_idle(self, verbose=False, return_detailed_info=False):
-        world = self.get_world()
-        is_game_world = self.cdo.USpWorld.IsGameWorld(World=spear.to_handle(obj=world))
-        streaming_levels = self.cdo.USpWorld.GetStreamingLevels(World=spear.to_handle(obj=world))
+        is_game_world = self.cdo.USpWorld.IsGameWorld()
+        streaming_levels = self.cdo.USpWorld.GetStreamingLevels()
         pending_streaming_levels = []
         for streaming_level in streaming_levels:
             world_asset_package_name  = self.cdo.USpLevelStreaming.GetWorldAssetPackageName(LevelStreaming=streaming_level)
@@ -370,9 +369,8 @@ class AsyncLoadingService(spear.Service):
 
     def _force_update_engine(self):
         # Force update async-loading engine systems in the same order as UMoviePipeline::FlushAsyncEngineSystems()
-        world = self.get_world()
-        feature_level = self.cdo.USpWorld.GetFeatureLevel(World=spear.to_handle(obj=world))
-        self.cdo.USpMaterialInterface.SubmitRemainingJobsForWorld(World=spear.to_handle(obj=world), CompileMode="Background")
+        feature_level = self.cdo.USpWorld.GetFeatureLevel()
+        self.cdo.USpMaterialInterface.SubmitRemainingJobsForWorld(CompileMode="Background")
         self.cdo.USpStreamingManager.StreamAllResources(TimeLimit=0.1)
         self.cdo.USpLandscapeSubsystem.RegenerateGrass(LandscapeSubsystem=self._landscape_subsystem, bFlushGrass=False, bForceSync=True, bOverrideCameraLocations=True, CameraLocations=[])
         self.cdo.USpRendererModule.LoadPendingVirtualTextureTiles(FeatureLevel=feature_level)

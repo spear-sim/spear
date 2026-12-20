@@ -24,7 +24,7 @@
 #include <Engine/EngineBaseTypes.h>       // ELevelTick
 #include <Engine/EngineTypes.h>           // EEndPlayReason
 #include <Engine/TextureRenderTarget2D.h> // ETextureRenderTargetFormat
-#include <HAL/Platform.h>                 // int32, uint32
+#include <HAL/Platform.h>                 // int32, SPCORE_API, uint32
 #include <RHIGPUReadback.h>               // FRHIGPUTextureReadback
 #include <RendererInterface.h>            // IPooledRenderTarget
 #include <SceneTypes.h>                   // FSceneViewStateReference
@@ -33,17 +33,18 @@
 #include <Templates/RefCounting.h>        // TRefCountPtr
 #include <Templates/SharedPointer.h>      // TSharedPtr
 #include <Templates/SharedPointerFwd.h>   // ESPMode
+#include <Templates/SubclassOf.h>         // TSubclassOf
 #include <TextureResource.h>              // FTextureRenderTargetResource
 #include <UObject/ObjectMacros.h>         // GENERATED_BODY, UCLASS, UFUNCTION, UPROPERTY
+#include <UObject/ObjectPtr.h>            // TObjectPtr
 
 #include "SpCore/Assert.h"
 #include "SpCore/Boost.h"
 #include "SpCore/SharedMemory.h"
 #include "SpCore/SpArray.h"
 #include "SpCore/SpFuncComponent.h"
+#include "SpCore/SpProxyMeshComponentManager.h"
 #include "SpCore/Std.h"
-
-#include "SpUnrealTypes/SpMeshProxyComponentManager.h"
 
 #include "SpSceneCaptureComponent2D.generated.h"
 
@@ -235,13 +236,13 @@ enum class ESpBufferingMode : uint8
 };
 
 USTRUCT(BlueprintType)
-struct FSpUserSceneTextureMaterialDesc
+struct SPCORE_API FSpUserSceneTextureMaterialDesc
 {
     GENERATED_BODY()
 
     // Post-process material (may be a UMaterial or a UMaterialInstance, since post-process blendables accept either).
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPEAR")
-    UMaterialInterface* Material = nullptr;
+    TObjectPtr<UMaterialInterface> Material = nullptr;
 
     // The UserSceneTexture output name specified in the material editor.
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPEAR")
@@ -260,7 +261,7 @@ struct FSpUserSceneTextureMaterialDesc
 
 // We need meta=(BlueprintSpawnableComponent) for the component to show up when using the "+Add" button in the editor.
 UCLASS(ClassGroup="SPEAR", HideCategories=(Activation, AssetUserData, Collision, Cooking, LOD, Navigation, Physics, Rendering, Tags), meta=(BlueprintSpawnableComponent))
-class USpSceneCaptureComponent2D : public USceneCaptureComponent2D
+class SPCORE_API USpSceneCaptureComponent2D : public USceneCaptureComponent2D
 {
     GENERATED_BODY()
 public:
@@ -348,10 +349,19 @@ public:
     float TextureRenderTargetGamma = 0.0;
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPEAR")
-    UMaterialInterface* Material = nullptr;
+    TObjectPtr<UMaterialInterface> Material = nullptr;
+
+    // If true (the default), the post-process volumes in the scene are blended into this component's view as usual, and
+    // this component's PostProcessSettings are applied on top of them. If false, the post-process volumes in the scene
+    // are ignored, so this component's PostProcessSettings are applied on top of the engine's defaults instead. Setting
+    // this to false is useful when reading clean scene radiance (e.g., from PostProcessInput2), because post-process
+    // volumes can modify it in ways that can't be undone by this component's PostProcessSettings, e.g., by adding
+    // post-process materials, or by modifying exposure, which scales PostProcessInput2 through pre-exposure.
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPEAR")
+    bool bUseScenePostProcessVolumes = true;
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPEAR")
-    TSubclassOf<ASpMeshProxyComponentManager> MeshProxyComponentManagerClass;
+    TSubclassOf<ASpProxyMeshComponentManager> ProxyMeshComponentManagerClass;
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPEAR")
     ESpBufferingMode BufferingMode = ESpBufferingMode::SingleBuffered;
@@ -515,7 +525,7 @@ private:
     bool bIsInitialized = false;
 
     UPROPERTY(VisibleAnywhere, Category="SPEAR")
-    USpFuncComponent* SpFuncComponent = nullptr;
+    TObjectPtr<USpFuncComponent> SpFuncComponent = nullptr;
 
     // The user's state that Initialize() modifies, saved so Terminate() can restore it exactly. These are UPROPERTYs
     // so the garbage collector clears references to destroyed objects, and Transient because they're only meaningful

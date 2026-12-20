@@ -4,61 +4,30 @@
 
 #pragma once
 
-#include <Components/ActorComponent.h>
 #include <Containers/UnrealString.h> // FString
-#include <GameFramework/Actor.h>
-#include <HAL/Platform.h>            // int64
-#include <Materials/MaterialInterface.h>
+#include <HAL/Platform.h>            // int64, SPCORE_API
 #include <UObject/ObjectMacros.h>    // GENERATED_BODY, UPROPERTY, USTRUCT
-
-#include "SpCore/Assert.h"
-#include "SpCore/Unreal.h"
-#include "SpCore/UnrealUtils.h"
 
 #include "SpProxyIdDesc.generated.h"
 
+class AActor;
+class UActorComponent;
+class UMaterialInterface;
+
 //
 // FSpProxyIdDesc describes the component, material, and actor corresponding to an ID in a proxy ID image. It is
-// returned by ASpMeshProxyComponentManager::GetSpProxyIdDescs(), and is the base struct for FSpHitProxyIdDesc, which is
+// returned by ASpProxyMeshComponentManager::GetSpProxyIdDescs(), and is the base struct for FSpHitProxyIdDesc, which is
 // returned by USpHitProxy::GetHitProxyIdDescs().
 //
 
 USTRUCT(BlueprintType)
-struct FSpProxyIdDesc
+struct SPCORE_API FSpProxyIdDesc
 {
     GENERATED_BODY()
 public:
-    void setComponent(const UActorComponent* component, bool include_debug_info)
-    {
-        SP_ASSERT(Unreal::isValid(component));
-        Component           = Unreal::toFString(UnrealUtils::toStringFromPtr(component));
-        ComponentStableName = Unreal::toFString(UnrealUtils::getStableName(component));
-        ComponentUnrealName = Unreal::toFString(Unreal::getUnrealName(component));
-        if (include_debug_info) {
-            ComponentPropertiesString = Unreal::toFString(UnrealUtils::getObjectPropertiesAsString(component));
-        }
-    }
-
-    void setMaterial(const UMaterialInterface* material, bool include_debug_info)
-    {
-        SP_ASSERT(Unreal::isValid(material));
-        Material           = Unreal::toFString(UnrealUtils::toStringFromPtr(material));
-        MaterialUnrealName = Unreal::toFString(Unreal::getUnrealName(material));
-        if (include_debug_info) {
-            MaterialPropertiesString = Unreal::toFString(UnrealUtils::getObjectPropertiesAsString(material));
-        }
-    }
-
-    void setActor(const AActor* actor, bool include_debug_info)
-    {
-        SP_ASSERT(Unreal::isValid(actor));
-        Actor               = Unreal::toFString(UnrealUtils::toStringFromPtr(actor));
-        ActorStableName     = Unreal::toFString(UnrealUtils::getStableName(actor, false)); // include_unreal_id=false
-        ActorUnrealIdString = Unreal::toFString(Unreal::getUnrealIdString(actor));
-        if (include_debug_info) {
-            ActorPropertiesString = Unreal::toFString(UnrealUtils::getObjectPropertiesAsString(actor));
-        }
-    }
+    void setComponent(const UActorComponent* component, bool include_debug_info);
+    void setMaterial(const UMaterialInterface* material, bool include_debug_info);
+    void setActor(const AActor* actor, bool include_debug_info);
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPEAR")
     int64 ProxyId = 0;

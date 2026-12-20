@@ -62,6 +62,7 @@ engine_show_flag_settings["final_tone_curve_hdr"] = \
 
 engine_show_flag_settings["diffuse_and_specular"] = \
 [
+    unreal.EngineShowFlagsSetting(show_flag_name="AntiAliasing", enabled=False),
     unreal.EngineShowFlagsSetting(show_flag_name="TemporalAA", enabled=False)
 ]
 
@@ -69,6 +70,7 @@ engine_show_flag_settings["diffuse_and_specular"] = \
 
 engine_show_flag_settings["diffuse_only"] = \
 [
+    unreal.EngineShowFlagsSetting(show_flag_name="AntiAliasing", enabled=False),
     unreal.EngineShowFlagsSetting(show_flag_name="Specular", enabled=False),
     unreal.EngineShowFlagsSetting(show_flag_name="TemporalAA", enabled=False)
 ]
@@ -138,6 +140,7 @@ engine_show_flag_settings["hit_proxy_ids"] = \
 
 engine_show_flag_settings["lighting_only"] = \
 [
+    unreal.EngineShowFlagsSetting(show_flag_name="AntiAliasing", enabled=False),
     unreal.EngineShowFlagsSetting(show_flag_name="LightingOnlyOverride", enabled=True),
     unreal.EngineShowFlagsSetting(show_flag_name="Materials", enabled=False),
     unreal.EngineShowFlagsSetting(show_flag_name="TemporalAA", enabled=False)
@@ -273,8 +276,8 @@ blueprint_desc = \
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_TONE_CURVE_HDR,
             "dynamic_global_illumination_method": unreal.DynamicGlobalIlluminationMethod.LUMEN,
             "reflection_method": unreal.ReflectionMethod.LUMEN,
+            "lumen_surface_cache_resolution": 1.0,
             "show_flag_settings": engine_show_flag_settings["final_tone_curve_hdr"],
-            "override_texture_render_target_format": True,
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA8_SRGB
         },
         {
@@ -285,10 +288,11 @@ blueprint_desc = \
             "num_channels_per_pixel": 4,
             "channel_data_type": unreal.SpArrayDataType.U_INT8,
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_TONE_CURVE_HDR,
+            "use_scene_post_process_volumes": False,
             "dynamic_global_illumination_method": unreal.DynamicGlobalIlluminationMethod.LUMEN,
             "reflection_method": unreal.ReflectionMethod.LUMEN,
+            "lumen_surface_cache_resolution": 1.0,
             "show_flag_settings": engine_show_flag_settings["diffuse_and_specular"],
-            "override_texture_render_target_format": True,
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA8_SRGB
         },
         {
@@ -299,10 +303,11 @@ blueprint_desc = \
             "num_channels_per_pixel": 4,
             "channel_data_type": unreal.SpArrayDataType.U_INT8,
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_TONE_CURVE_HDR,
+            "use_scene_post_process_volumes": False,
             "dynamic_global_illumination_method": unreal.DynamicGlobalIlluminationMethod.LUMEN,
             "reflection_method": unreal.ReflectionMethod.LUMEN,
+            "lumen_surface_cache_resolution": 1.0,
             "show_flag_settings": engine_show_flag_settings["diffuse_only"],
-            "override_texture_render_target_format": True,
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA8_SRGB
         },
         {
@@ -314,13 +319,9 @@ blueprint_desc = \
             "channel_data_type": unreal.SpArrayDataType.U_INT8,
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
             "show_flag_settings": engine_show_flag_settings["hit_proxy_ids"],
-            "override_texture_render_target_format": True,
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA8,
-            "override_texture_render_target_srgb": True,
             "texture_render_target_srgb": False,
-            "override_texture_render_target_force_linear_gamma": True,
             "texture_render_target_force_linear_gamma": True,
-            "override_texture_render_target_gamma": True,
             "texture_render_target_gamma": 1.0
         },
         {
@@ -331,10 +332,11 @@ blueprint_desc = \
             "num_channels_per_pixel": 4,
             "channel_data_type": unreal.SpArrayDataType.U_INT8,
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_TONE_CURVE_HDR,
+            "use_scene_post_process_volumes": False,
             "dynamic_global_illumination_method": unreal.DynamicGlobalIlluminationMethod.LUMEN,
             "reflection_method": unreal.ReflectionMethod.LUMEN,
+            "lumen_surface_cache_resolution": 1.0,
             "show_flag_settings": engine_show_flag_settings["lighting_only"],
-            "override_texture_render_target_format": True,
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA8_SRGB
         },
         {
@@ -346,14 +348,10 @@ blueprint_desc = \
             "channel_data_type": unreal.SpArrayDataType.U_INT8,
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
             "show_flag_settings": engine_show_flag_settings["sp_proxy_ids_uint8"],
-            "mesh_proxy_component_manager_class": unreal.SpProxyIdsProxyComponentManager,
-            "override_texture_render_target_format": True,
+            "proxy_mesh_component_manager_class": unreal.SpProxyIdsComponentManager,
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA8,
-            "override_texture_render_target_srgb": True,
             "texture_render_target_srgb": False,
-            "override_texture_render_target_force_linear_gamma": True,
             "texture_render_target_force_linear_gamma": True,
-            "override_texture_render_target_gamma": True,
             "texture_render_target_gamma": 1.0
         },
         {
@@ -364,8 +362,8 @@ blueprint_desc = \
             "num_channels_per_pixel": 1,
             "channel_data_type": unreal.SpArrayDataType.U_INT8,
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
+            "use_scene_post_process_volumes": False,
             "show_flag_settings": engine_show_flag_settings["sp_ust_only"],
-            "override_texture_render_target_format": True,
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_R8
         }
     ]
@@ -459,23 +457,26 @@ if __name__ == "__main__":
 
         # SpSceneCaptureComponent2D properties (optional)
 
-        if "mesh_proxy_component_manager_class" in component_desc:
-            sp_scene_capture_component_2d.set_editor_property(name="mesh_proxy_component_manager_class", value=component_desc["mesh_proxy_component_manager_class"])
+        if "proxy_mesh_component_manager_class" in component_desc:
+            sp_scene_capture_component_2d.set_editor_property(name="proxy_mesh_component_manager_class", value=component_desc["proxy_mesh_component_manager_class"])
 
-        if "override_texture_render_target_format" in component_desc:
-            sp_scene_capture_component_2d.set_editor_property(name="override_texture_render_target_format", value=component_desc["override_texture_render_target_format"])
+        if "use_scene_post_process_volumes" in component_desc:
+            sp_scene_capture_component_2d.set_editor_property(name="use_scene_post_process_volumes", value=component_desc["use_scene_post_process_volumes"])
+
+        if "texture_render_target_format" in component_desc:
+            sp_scene_capture_component_2d.set_editor_property(name="override_texture_render_target_format", value=True)
             sp_scene_capture_component_2d.set_editor_property(name="texture_render_target_format", value=component_desc["texture_render_target_format"])
 
-        if "override_texture_render_target_srgb" in component_desc:
-            sp_scene_capture_component_2d.set_editor_property(name="override_texture_render_target_srgb", value=component_desc["override_texture_render_target_srgb"])
+        if "texture_render_target_srgb" in component_desc:
+            sp_scene_capture_component_2d.set_editor_property(name="override_texture_render_target_srgb", value=True)
             sp_scene_capture_component_2d.set_editor_property(name="texture_render_target_srgb", value=component_desc["texture_render_target_srgb"])
 
-        if "override_texture_render_target_force_linear_gamma" in component_desc:
-            sp_scene_capture_component_2d.set_editor_property(name="override_texture_render_target_force_linear_gamma", value=component_desc["override_texture_render_target_force_linear_gamma"])
+        if "texture_render_target_force_linear_gamma" in component_desc:
+            sp_scene_capture_component_2d.set_editor_property(name="override_texture_render_target_force_linear_gamma", value=True)
             sp_scene_capture_component_2d.set_editor_property(name="texture_render_target_force_linear_gamma", value=component_desc["texture_render_target_force_linear_gamma"])
 
-        if "override_texture_render_target_gamma" in component_desc:
-            sp_scene_capture_component_2d.set_editor_property(name="override_texture_render_target_gamma", value=component_desc["override_texture_render_target_gamma"])
+        if "texture_render_target_gamma" in component_desc:
+            sp_scene_capture_component_2d.set_editor_property(name="override_texture_render_target_gamma", value=True)
             sp_scene_capture_component_2d.set_editor_property(name="texture_render_target_gamma", value=component_desc["texture_render_target_gamma"])
 
         # SceneCaptureComponent2D properties (optional)
@@ -499,6 +500,11 @@ if __name__ == "__main__":
             post_process_settings = sp_scene_capture_component_2d.get_editor_property(name="post_process_settings") # returns a reference, so edits persist on the parent
             post_process_settings.set_editor_property(name="override_reflection_method", value=True)
             post_process_settings.set_editor_property(name="reflection_method", value=component_desc["reflection_method"])
+
+        if "lumen_surface_cache_resolution" in component_desc:
+            post_process_settings = sp_scene_capture_component_2d.get_editor_property(name="post_process_settings") # returns a reference, so edits persist on the parent
+            post_process_settings.set_editor_property(name="override_lumen_surface_cache_resolution", value=True)
+            post_process_settings.set_editor_property(name="lumen_surface_cache_resolution", value=component_desc["lumen_surface_cache_resolution"])
 
         # UserSceneTexture universe (applied to every component; enabled set left empty)
 

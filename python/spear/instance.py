@@ -161,12 +161,17 @@ class Instance():
 
             # Initialize services that require a reference to EngineService, SpFuncService, UnrealService, and ClassDefaultObjectService.
 
-            self.hit_proxy_service = spear.HitProxyService(
-                entry_point_caller=entry_point_caller_type(service_name="hit_proxy_service", engine_service=engine_service),
-                sp_func_service=self._sp_func_service,
-                unreal_service=self.unreal_service,
-                cdo=self.class_default_object_service,
-                config=self._config)
+            # Hit proxies are only allocated when running the editor (regardless of whether or not we're in a PIE session),
+            # so we only create HitProxyService in this case (see FScene::RequiresHitProxies() in Engine/Source/Runtime/Renderer/Private/RendererScene.cpp).
+            # We check is_editor() rather than is_with_editor() for the same reason as in Instance.__init__(...).
+            self._is_editor = engine_globals_service.is_editor()
+            if self._is_editor:
+                self.hit_proxy_service = spear.HitProxyService(
+                    entry_point_caller=entry_point_caller_type(service_name="hit_proxy_service", engine_service=engine_service),
+                    sp_func_service=self._sp_func_service,
+                    unreal_service=self.unreal_service,
+                    cdo=self.class_default_object_service,
+                    config=self._config)
 
             # Initialize services that require a reference to EngineService, SpFuncService, UnrealService, EngineGlobalsService, and ClassDefaultObjectService.
 
@@ -248,7 +253,8 @@ class Instance():
             self.console_service.set_world(world=world)
             self.navigation_service.set_world(world=world)
             self.segmentation_service.set_world(world=world)
-            self.hit_proxy_service.set_world(world=world)
+            if self._is_editor:
+                self.hit_proxy_service.set_world(world=world)
             self.async_loading_service.set_world(world=world)
             self.rendering_quality_service.set_world(world=world)
 
@@ -267,12 +273,13 @@ class Instance():
             else:
                 entry_point_caller_type = spear.CallSyncEntryPointCaller
 
-            # Initialize services that require a reference to EngineService, SpFuncService, UnrealService, and ClassDefaultObjectService.
+            # Initialize services that require a reference to EngineService, SpFuncService, UnrealService, ConsoleService, and ClassDefaultObjectService.
 
             self.viewport_service = spear.GameViewportService(
                 entry_point_caller=entry_point_caller_type(service_name="viewport_service", engine_service=engine_service),
                 sp_func_service=sp_func_service,
                 unreal_service=self.unreal_service,
+                console_service=self.console_service,
                 cdo=self.class_default_object_service,
                 config=config)
 
@@ -312,10 +319,13 @@ class Instance():
                 cdo=self.class_default_object_service,
                 config=config)
 
+            # Initialize services that require a reference to EngineService, SpFuncService, UnrealService, ConsoleService, and ClassDefaultObjectService.
+
             self.viewport_service = spear.EditorViewportService(
                 entry_point_caller=entry_point_caller_type(service_name="viewport_service", engine_service=engine_service),
                 sp_func_service=sp_func_service,
                 unreal_service=self.unreal_service,
+                console_service=self.console_service,
                 cdo=self.class_default_object_service,
                 config=config)
 

@@ -27,7 +27,10 @@ class RenderingQualityService(spear.Service):
     # set_default_mrq_rendering_quality(...) mirrors UMoviePipelineGameOverrideSetting::ApplyCVarSettings(bOverrideValues=true).
     # The default arguments match the switches and values in the UMoviePipelineGameOverrideSetting constructor. Each
     # call stores the previous state of everything it overrides, and restore_rendering_quality() undoes the most recent
-    # call.
+    # call. Additionally, if enable_temporal_accumulation_when_paused is true, we enable temporal accumulation (e.g.,
+    # temporal anti-aliasing, soft shadows, etc) while the world is paused, which MRQ doesn't need to do because it never
+    # renders while the world is paused (see USpWorld::SetIsCameraMoveableWhenPaused(...) in
+    # cpp/unreal_plugins/SpUnrealTypes/Source/SpUnrealTypes/SpWorld.h).
     #
 
     def set_default_mrq_rendering_quality(
@@ -43,7 +46,8 @@ class RenderingQualityService(spear.Service):
         disable_gpu_timeout=True,
         flush_streaming_managers=True,
         enable_vt_invalidate_on_nanite_lod=True,
-        disable_hlods=True):
+        disable_hlods=True,
+        enable_temporal_accumulation_when_paused=True):
 
         spear.log_current_function()
 
@@ -169,19 +173,26 @@ class RenderingQualityService(spear.Service):
                 spear.log("Executing console command: r.HLOD 0")
                 self._console_service.execute_command(command="r.HLOD 0")
 
+        previous_is_camera_moveable_when_paused = None
+        if enable_temporal_accumulation_when_paused:
+            previous_is_camera_moveable_when_paused = self.cdo.USpWorld.GetIsCameraMoveableWhenPaused()
+            spear.log("Calling function: USpWorld::SetIsCameraMoveableWhenPaused(bIsCameraMoveableWhenPaused=True)")
+            self.cdo.USpWorld.SetIsCameraMoveableWhenPaused(bIsCameraMoveableWhenPaused=True)
+
         self._restore_stack.append({
             "quality_levels": previous_quality_levels,
             "scalability_cvar_descs": previous_scalability_cvar_descs,
             "cvar_descs": previous_cvar_descs,
-            "disable_hlods": disable_hlods})
+            "disable_hlods": disable_hlods,
+            "is_camera_moveable_when_paused": previous_is_camera_moveable_when_paused})
 
 
     #
     # restore_rendering_quality(...) restores state in the reverse order that set_default_mrq_rendering_quality(...)
-    # overrides it, i.e., r.HLOD, then individual cvars, then quality levels. Restoring quality levels overwrites the
-    # cvars in the corresponding scalability INI sections, so we restore these scalability cvars immediately after
-    # restoring quality levels. If enable_hlods is None, we execute r.HLOD 1 only if the corresponding call to
-    # set_default_mrq_rendering_quality(...) executed r.HLOD 0.
+    # overrides it, i.e., IsCameraMoveableWhenPaused, then r.HLOD, then individual cvars, then quality levels.
+    # Restoring quality levels overwrites the cvars in the corresponding scalability INI sections, so we restore these
+    # scalability cvars immediately after restoring quality levels. If enable_hlods is None, we execute r.HLOD 1 only if
+    # the corresponding call to set_default_mrq_rendering_quality(...) executed r.HLOD 0.
     #
 
     def restore_rendering_quality(self, enable_hlods=None):
@@ -193,9 +204,9 @@ class RenderingQualityService(spear.Service):
         if enable_hlods is None:
             enable_hlods = restore_data["disable_hlods"]
 
-        self.log_cvar_descs(label="Restoring cvars:", cvar_descs=restore_data["cvar_descs"])
-        self.log_quality_levels(label="Restoring quality levels:", quality_levels=restore_data["quality_levels"])
-        self.log_cvar_descs(label="Restoring scalability cvars:", cvar_descs=restore_data["scalability_cvar_descs"])
+        if restore_data["is_camera_moveable_when_paused"] is not None:
+            spear.log(f"Calling function: USpWorld::SetIsCameraMoveableWhenPaused(bIsCameraMoveableWhenPaused={restore_data['is_camera_moveable_when_paused']})")
+            self.cdo.USpWorld.SetIsCameraMoveableWhenPaused(bIsCameraMoveableWhenPaused=restore_data["is_camera_moveable_when_paused"])
 
         if enable_hlods:
             if self._engine_globals_service.get_ue_build() == "shipping":
@@ -204,11 +215,14 @@ class RenderingQualityService(spear.Service):
                 spear.log("Executing console command: r.HLOD 1")
                 self._console_service.execute_command(command="r.HLOD 1")
 
+        self.log_cvar_descs(label="Restoring cvars:", cvar_descs=restore_data["cvar_descs"])
         for cvar_desc in restore_data["cvar_descs"]:
             self._console_service.set_cvar(name=cvar_desc["name"], value=cvar_desc["value"], set_with_current_priority=True)
 
         if restore_data["quality_levels"] is not None:
+            self.log_quality_levels(label="Restoring quality levels:", quality_levels=restore_data["quality_levels"])
             self.cdo.USpScalability.SetQualityLevels(QualityLevels=restore_data["quality_levels"])
+            self.log_cvar_descs(label="Restoring scalability cvars:", cvar_descs=restore_data["scalability_cvar_descs"])
             for cvar_desc in restore_data["scalability_cvar_descs"]:
                 self._console_service.set_cvar(name=cvar_desc["name"], value=cvar_desc["value"], set_with_current_priority=True)
 

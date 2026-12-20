@@ -30,6 +30,7 @@ engine_show_flag_settings["final_tone_curve_hdr"] = \
 
 engine_show_flag_settings["diffuse_and_specular"] = \
 [
+    unreal.EngineShowFlagsSetting(show_flag_name="AntiAliasing", enabled=False),
     unreal.EngineShowFlagsSetting(show_flag_name="TemporalAA", enabled=False)
 ]
 
@@ -37,8 +38,59 @@ engine_show_flag_settings["diffuse_and_specular"] = \
 
 engine_show_flag_settings["diffuse_only"] = \
 [
+    unreal.EngineShowFlagsSetting(show_flag_name="AntiAliasing", enabled=False),
     unreal.EngineShowFlagsSetting(show_flag_name="Specular", enabled=False),
     unreal.EngineShowFlagsSetting(show_flag_name="TemporalAA", enabled=False)
+]
+
+# hit_proxy_ids == disable_all + HitProxies=True
+
+engine_show_flag_settings["hit_proxy_ids"] = \
+[
+    unreal.EngineShowFlagsSetting(show_flag_name="AmbientCubemap", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="AmbientOcclusion", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="AntiAliasing", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="Atmosphere", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="Bloom", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="CameraImperfections", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="ColorGrading", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="DepthOfField", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="DistanceFieldAO", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="DynamicShadows", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="EyeAdaptation", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="Fog", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="Grain", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="HighResScreenshotMask", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="HitProxies", enabled=True),
+    unreal.EngineShowFlagsSetting(show_flag_name="HMDDistortion", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="IndirectLightingCache", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="LensFlares", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="LightFunctions", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="Lighting", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="LightShafts", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="LocalExposure", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="LumenGlobalIllumination", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="LumenReflections", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="MegaLights", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="MotionBlur", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="OnScreenDebug", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="PostProcessing", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="PostProcessMaterial", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="ReflectionEnvironment", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="ScreenPercentage", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="ScreenSpaceReflections", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="SeparateTranslucency", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="ShaderPrint", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="SkyLighting", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="StereoRendering", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="TemporalAA", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="TexturedLightProfiles", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="ToneCurve", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="Tonemapper", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="Vignette", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="VirtualShadowMapPersistentData", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="VolumetricFog", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="VolumetricLightmap", enabled=False)
 ]
 
 # lighting_only
@@ -52,6 +104,7 @@ engine_show_flag_settings["diffuse_only"] = \
 
 engine_show_flag_settings["lighting_only"] = \
 [
+    unreal.EngineShowFlagsSetting(show_flag_name="AntiAliasing", enabled=False),
     unreal.EngineShowFlagsSetting(show_flag_name="LightingOnlyOverride", enabled=True),
     unreal.EngineShowFlagsSetting(show_flag_name="Materials", enabled=False),
     unreal.EngineShowFlagsSetting(show_flag_name="TemporalAA", enabled=False)
@@ -171,56 +224,6 @@ engine_show_flag_settings["disable_all"] = \
     unreal.EngineShowFlagsSetting(show_flag_name="VolumetricLightmap", enabled=False)
 ]
 
-# hit_proxy_ids == disable_all + HitProxies=True
-
-engine_show_flag_settings["hit_proxy_ids"] = \
-[
-    unreal.EngineShowFlagsSetting(show_flag_name="AmbientCubemap", enabled=False),
-    unreal.EngineShowFlagsSetting(show_flag_name="AmbientOcclusion", enabled=False),
-    unreal.EngineShowFlagsSetting(show_flag_name="AntiAliasing", enabled=False),
-    unreal.EngineShowFlagsSetting(show_flag_name="Atmosphere", enabled=False),
-    unreal.EngineShowFlagsSetting(show_flag_name="Bloom", enabled=False),
-    unreal.EngineShowFlagsSetting(show_flag_name="CameraImperfections", enabled=False),
-    unreal.EngineShowFlagsSetting(show_flag_name="ColorGrading", enabled=False),
-    unreal.EngineShowFlagsSetting(show_flag_name="DepthOfField", enabled=False),
-    unreal.EngineShowFlagsSetting(show_flag_name="DistanceFieldAO", enabled=False),
-    unreal.EngineShowFlagsSetting(show_flag_name="DynamicShadows", enabled=False),
-    unreal.EngineShowFlagsSetting(show_flag_name="EyeAdaptation", enabled=False),
-    unreal.EngineShowFlagsSetting(show_flag_name="Fog", enabled=False),
-    unreal.EngineShowFlagsSetting(show_flag_name="Grain", enabled=False),
-    unreal.EngineShowFlagsSetting(show_flag_name="HighResScreenshotMask", enabled=False),
-    unreal.EngineShowFlagsSetting(show_flag_name="HitProxies", enabled=True),
-    unreal.EngineShowFlagsSetting(show_flag_name="HMDDistortion", enabled=False),
-    unreal.EngineShowFlagsSetting(show_flag_name="IndirectLightingCache", enabled=False),
-    unreal.EngineShowFlagsSetting(show_flag_name="LensFlares", enabled=False),
-    unreal.EngineShowFlagsSetting(show_flag_name="LightFunctions", enabled=False),
-    unreal.EngineShowFlagsSetting(show_flag_name="Lighting", enabled=False),
-    unreal.EngineShowFlagsSetting(show_flag_name="LightShafts", enabled=False),
-    unreal.EngineShowFlagsSetting(show_flag_name="LocalExposure", enabled=False),
-    unreal.EngineShowFlagsSetting(show_flag_name="LumenGlobalIllumination", enabled=False),
-    unreal.EngineShowFlagsSetting(show_flag_name="LumenReflections", enabled=False),
-    unreal.EngineShowFlagsSetting(show_flag_name="MegaLights", enabled=False),
-    unreal.EngineShowFlagsSetting(show_flag_name="MotionBlur", enabled=False),
-    unreal.EngineShowFlagsSetting(show_flag_name="OnScreenDebug", enabled=False),
-    unreal.EngineShowFlagsSetting(show_flag_name="PostProcessing", enabled=False),
-    unreal.EngineShowFlagsSetting(show_flag_name="PostProcessMaterial", enabled=False),
-    unreal.EngineShowFlagsSetting(show_flag_name="ReflectionEnvironment", enabled=False),
-    unreal.EngineShowFlagsSetting(show_flag_name="ScreenPercentage", enabled=False),
-    unreal.EngineShowFlagsSetting(show_flag_name="ScreenSpaceReflections", enabled=False),
-    unreal.EngineShowFlagsSetting(show_flag_name="SeparateTranslucency", enabled=False),
-    unreal.EngineShowFlagsSetting(show_flag_name="ShaderPrint", enabled=False),
-    unreal.EngineShowFlagsSetting(show_flag_name="SkyLighting", enabled=False),
-    unreal.EngineShowFlagsSetting(show_flag_name="StereoRendering", enabled=False),
-    unreal.EngineShowFlagsSetting(show_flag_name="TemporalAA", enabled=False),
-    unreal.EngineShowFlagsSetting(show_flag_name="TexturedLightProfiles", enabled=False),
-    unreal.EngineShowFlagsSetting(show_flag_name="ToneCurve", enabled=False),
-    unreal.EngineShowFlagsSetting(show_flag_name="Tonemapper", enabled=False),
-    unreal.EngineShowFlagsSetting(show_flag_name="Vignette", enabled=False),
-    unreal.EngineShowFlagsSetting(show_flag_name="VirtualShadowMapPersistentData", enabled=False),
-    unreal.EngineShowFlagsSetting(show_flag_name="VolumetricFog", enabled=False),
-    unreal.EngineShowFlagsSetting(show_flag_name="VolumetricLightmap", enabled=False)
-]
-
 # disable_all_except_post_processing_material
 
 engine_show_flag_settings["disable_all_except_post_processing_material"] = \
@@ -298,8 +301,8 @@ blueprint_desc = \
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_TONE_CURVE_HDR,
             "dynamic_global_illumination_method": unreal.DynamicGlobalIlluminationMethod.LUMEN,
             "reflection_method": unreal.ReflectionMethod.LUMEN,
+            "lumen_surface_cache_resolution": 1.0,
             "show_flag_settings": engine_show_flag_settings["final_tone_curve_hdr"],
-            "override_texture_render_target_format": True,
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA8_SRGB
         },
         {
@@ -312,7 +315,6 @@ blueprint_desc = \
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
             "material_path": "/SpContent/Materials/PPM_CustomStencil",
             "show_flag_settings": engine_show_flag_settings["disable_all_except_post_processing_material"],
-            "override_texture_render_target_format": True,
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_R8
         },
         {
@@ -324,10 +326,11 @@ blueprint_desc = \
             "channel_data_type": unreal.SpArrayDataType.FLOAT16,
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
             "material_path": "/SpContent/Materials/PPM_PostProcessInput2",
+            "use_scene_post_process_volumes": False,
             "dynamic_global_illumination_method": unreal.DynamicGlobalIlluminationMethod.LUMEN,
             "reflection_method": unreal.ReflectionMethod.LUMEN,
+            "lumen_surface_cache_resolution": 1.0,
             "show_flag_settings": engine_show_flag_settings["diffuse_and_specular"],
-            "override_texture_render_target_format": True,
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA16F
         },
         {
@@ -340,7 +343,6 @@ blueprint_desc = \
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
             "material_path": "/SpContent/Materials/PPM_DiffuseColor",
             "show_flag_settings": engine_show_flag_settings["disable_all_except_post_processing_material"],
-            "override_texture_render_target_format": True,
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA32F
         },
         {
@@ -352,10 +354,11 @@ blueprint_desc = \
             "channel_data_type": unreal.SpArrayDataType.FLOAT16,
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
             "material_path": "/SpContent/Materials/PPM_PostProcessInput2",
+            "use_scene_post_process_volumes": False,
             "dynamic_global_illumination_method": unreal.DynamicGlobalIlluminationMethod.LUMEN,
             "reflection_method": unreal.ReflectionMethod.LUMEN,
+            "lumen_surface_cache_resolution": 1.0,
             "show_flag_settings": engine_show_flag_settings["diffuse_only"],
-            "override_texture_render_target_format": True,
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA16F
         },
         {
@@ -367,13 +370,9 @@ blueprint_desc = \
             "channel_data_type": unreal.SpArrayDataType.U_INT8,
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
             "show_flag_settings": engine_show_flag_settings["hit_proxy_ids"],
-            "override_texture_render_target_format": True,
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA8,
-            "override_texture_render_target_srgb": True,
             "texture_render_target_srgb": False,
-            "override_texture_render_target_force_linear_gamma": True,
             "texture_render_target_force_linear_gamma": True,
-            "override_texture_render_target_gamma": True,
             "texture_render_target_gamma": 1.0
         },
         {
@@ -386,7 +385,6 @@ blueprint_desc = \
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
             "material_path": "/SpContent/Materials/PPM_DiffuseColor",
             "show_flag_settings": engine_show_flag_settings["lighting_only_diffuse_color"],
-            "override_texture_render_target_format": True,
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA32F
         },
         {
@@ -398,10 +396,11 @@ blueprint_desc = \
             "channel_data_type": unreal.SpArrayDataType.FLOAT16,
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
             "material_path": "/SpContent/Materials/PPM_PostProcessInput2",
+            "use_scene_post_process_volumes": False,
             "dynamic_global_illumination_method": unreal.DynamicGlobalIlluminationMethod.LUMEN,
             "reflection_method": unreal.ReflectionMethod.LUMEN,
+            "lumen_surface_cache_resolution": 1.0,
             "show_flag_settings": engine_show_flag_settings["lighting_only"],
-            "override_texture_render_target_format": True,
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA16F
         },
         {
@@ -414,7 +413,6 @@ blueprint_desc = \
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
             "material_path": "/SpContent/Materials/PPM_MaterialAO",
             "show_flag_settings": engine_show_flag_settings["disable_all_except_post_processing_material"],
-            "override_texture_render_target_format": True,
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_R8
         },
         {
@@ -427,7 +425,6 @@ blueprint_desc = \
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
             "material_path": "/SpContent/Materials/PPM_Metallic",
             "show_flag_settings": engine_show_flag_settings["disable_all_except_post_processing_material"],
-            "override_texture_render_target_format": True,
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_R8
         },
         {
@@ -440,7 +437,6 @@ blueprint_desc = \
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
             "material_path": "/SpContent/Materials/PPM_Roughness",
             "show_flag_settings": engine_show_flag_settings["disable_all_except_post_processing_material"],
-            "override_texture_render_target_format": True,
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_R8
         },
         {
@@ -453,7 +449,6 @@ blueprint_desc = \
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
             "material_path": "/SpContent/Materials/PPM_SceneDepth",
             "show_flag_settings": engine_show_flag_settings["disable_all_except_post_processing_material"],
-            "override_texture_render_target_format": True,
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_R32F
         },
         {
@@ -466,7 +461,6 @@ blueprint_desc = \
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
             "material_path": "/SpContent/Materials/PPM_SpDepthMeters",
             "show_flag_settings": engine_show_flag_settings["disable_all_except_post_processing_material"],
-            "override_texture_render_target_format": True,
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_R32F
         },
         {
@@ -478,8 +472,7 @@ blueprint_desc = \
             "channel_data_type": unreal.SpArrayDataType.FLOAT16,
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
             "show_flag_settings": engine_show_flag_settings["disable_all"],
-            "mesh_proxy_component_manager_class": unreal.SpProxyIdsProxyComponentManager,
-            "override_texture_render_target_format": True,
+            "proxy_mesh_component_manager_class": unreal.SpProxyIdsComponentManager,
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA16F
         },
         {
@@ -491,14 +484,10 @@ blueprint_desc = \
             "channel_data_type": unreal.SpArrayDataType.U_INT8,
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
             "show_flag_settings": engine_show_flag_settings["disable_all"],
-            "mesh_proxy_component_manager_class": unreal.SpProxyIdsProxyComponentManager,
-            "override_texture_render_target_format": True,
+            "proxy_mesh_component_manager_class": unreal.SpProxyIdsComponentManager,
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA8,
-            "override_texture_render_target_srgb": True,
             "texture_render_target_srgb": False,
-            "override_texture_render_target_force_linear_gamma": True,
             "texture_render_target_force_linear_gamma": True,
-            "override_texture_render_target_gamma": True,
             "texture_render_target_gamma": 1.0
         },
         {
@@ -510,7 +499,6 @@ blueprint_desc = \
             "channel_data_type": unreal.SpArrayDataType.FLOAT16,
             "capture_source": unreal.SceneCaptureSource.SCS_SCENE_COLOR_HDR, # needed to access negative values when there is no post-processing material
             "show_flag_settings": engine_show_flag_settings["disable_all"],
-            "override_texture_render_target_format": True,
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA16F
         },
         {
@@ -522,13 +510,9 @@ blueprint_desc = \
             "channel_data_type": unreal.SpArrayDataType.U_INT8,
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
             "show_flag_settings": engine_show_flag_settings["disable_all"],
-            "override_texture_render_target_format": True,
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA8,
-            "override_texture_render_target_srgb": True,
             "texture_render_target_srgb": False,
-            "override_texture_render_target_force_linear_gamma": True,
             "texture_render_target_force_linear_gamma": True,
-            "override_texture_render_target_gamma": True,
             "texture_render_target_gamma": 1.0
         },
         {
@@ -541,7 +525,6 @@ blueprint_desc = \
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
             "material_path": "/SpContent/Materials/PPM_SpViewNormal",
             "show_flag_settings": engine_show_flag_settings["disable_all_except_post_processing_material"],
-            "override_texture_render_target_format": True,
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA32F
         },
         {
@@ -554,7 +537,6 @@ blueprint_desc = \
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
             "material_path": "/SpContent/Materials/PPM_SpWorldPosition",
             "show_flag_settings": engine_show_flag_settings["disable_all_except_post_processing_material"],
-            "override_texture_render_target_format": True,
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA32F
         },
         {
@@ -567,7 +549,6 @@ blueprint_desc = \
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
             "material_path": "/SpContent/Materials/PPM_SpecularForLighting",
             "show_flag_settings": engine_show_flag_settings["disable_all_except_post_processing_material"],
-            "override_texture_render_target_format": True,
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_R8
         },
         {
@@ -580,7 +561,6 @@ blueprint_desc = \
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
             "material_path": "/SpContent/Materials/PPM_WorldNormal",
             "show_flag_settings": engine_show_flag_settings["disable_all_except_post_processing_material"],
-            "override_texture_render_target_format": True,
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA16F
         }
     ]
@@ -653,23 +633,26 @@ if __name__ == "__main__":
             material = unreal.load_asset(name=component_desc["material_path"])
             sp_scene_capture_component_2d.set_editor_property(name="material", value=material)
 
-        if "mesh_proxy_component_manager_class" in component_desc:
-            sp_scene_capture_component_2d.set_editor_property(name="mesh_proxy_component_manager_class", value=component_desc["mesh_proxy_component_manager_class"])
+        if "proxy_mesh_component_manager_class" in component_desc:
+            sp_scene_capture_component_2d.set_editor_property(name="proxy_mesh_component_manager_class", value=component_desc["proxy_mesh_component_manager_class"])
 
-        if "override_texture_render_target_format" in component_desc:
-            sp_scene_capture_component_2d.set_editor_property(name="override_texture_render_target_format", value=component_desc["override_texture_render_target_format"])
+        if "use_scene_post_process_volumes" in component_desc:
+            sp_scene_capture_component_2d.set_editor_property(name="use_scene_post_process_volumes", value=component_desc["use_scene_post_process_volumes"])
+
+        if "texture_render_target_format" in component_desc:
+            sp_scene_capture_component_2d.set_editor_property(name="override_texture_render_target_format", value=True)
             sp_scene_capture_component_2d.set_editor_property(name="texture_render_target_format", value=component_desc["texture_render_target_format"])
 
-        if "override_texture_render_target_srgb" in component_desc:
-            sp_scene_capture_component_2d.set_editor_property(name="override_texture_render_target_srgb", value=component_desc["override_texture_render_target_srgb"])
+        if "texture_render_target_srgb" in component_desc:
+            sp_scene_capture_component_2d.set_editor_property(name="override_texture_render_target_srgb", value=True)
             sp_scene_capture_component_2d.set_editor_property(name="texture_render_target_srgb", value=component_desc["texture_render_target_srgb"])
 
-        if "override_texture_render_target_force_linear_gamma" in component_desc:
-            sp_scene_capture_component_2d.set_editor_property(name="override_texture_render_target_force_linear_gamma", value=component_desc["override_texture_render_target_force_linear_gamma"])
+        if "texture_render_target_force_linear_gamma" in component_desc:
+            sp_scene_capture_component_2d.set_editor_property(name="override_texture_render_target_force_linear_gamma", value=True)
             sp_scene_capture_component_2d.set_editor_property(name="texture_render_target_force_linear_gamma", value=component_desc["texture_render_target_force_linear_gamma"])
 
-        if "override_texture_render_target_gamma" in component_desc:
-            sp_scene_capture_component_2d.set_editor_property(name="override_texture_render_target_gamma", value=component_desc["override_texture_render_target_gamma"])
+        if "texture_render_target_gamma" in component_desc:
+            sp_scene_capture_component_2d.set_editor_property(name="override_texture_render_target_gamma", value=True)
             sp_scene_capture_component_2d.set_editor_property(name="texture_render_target_gamma", value=component_desc["texture_render_target_gamma"])
 
         # SceneCaptureComponent2D properties (optional)
@@ -693,6 +676,11 @@ if __name__ == "__main__":
             post_process_settings = sp_scene_capture_component_2d.get_editor_property(name="post_process_settings") # returns a reference, so edits persist on the parent
             post_process_settings.set_editor_property(name="override_reflection_method", value=True)
             post_process_settings.set_editor_property(name="reflection_method", value=component_desc["reflection_method"])
+
+        if "lumen_surface_cache_resolution" in component_desc:
+            post_process_settings = sp_scene_capture_component_2d.get_editor_property(name="post_process_settings") # returns a reference, so edits persist on the parent
+            post_process_settings.set_editor_property(name="override_lumen_surface_cache_resolution", value=True)
+            post_process_settings.set_editor_property(name="lumen_surface_cache_resolution", value=component_desc["lumen_surface_cache_resolution"])
 
     # compile blueprint
     unreal.BlueprintEditorLibrary.compile_blueprint(blueprint=blueprint_asset)

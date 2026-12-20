@@ -72,6 +72,7 @@ blueprint_desc = \
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA8_SRGB,
             "dynamic_global_illumination_method": unreal.DynamicGlobalIlluminationMethod.LUMEN,
             "reflection_method": unreal.ReflectionMethod.LUMEN,
+            "lumen_surface_cache_resolution": 1.0,
             "show_flag_settings": [unreal.EngineShowFlagsSetting(show_flag_name="TemporalAA", enabled=True)],
             "location": {"x": 0.0, "y": 0.0, "z": 45.0},
             "rotation": {"pitch": 0.0, "yaw": 0.0, "roll": 0.0}
@@ -242,6 +243,11 @@ if __name__ == "__main__":
             post_process_settings = sp_scene_capture_component_2d.get_editor_property(name="post_process_settings") # returns a reference, so edits persist on the parent
             post_process_settings.set_editor_property(name="override_reflection_method", value=True)
             post_process_settings.set_editor_property(name="reflection_method", value=component_desc["reflection_method"])
+
+        if "lumen_surface_cache_resolution" in component_desc:
+            post_process_settings = sp_scene_capture_component_2d.get_editor_property(name="post_process_settings") # returns a reference, so edits persist on the parent
+            post_process_settings.set_editor_property(name="override_lumen_surface_cache_resolution", value=True)
+            post_process_settings.set_editor_property(name="lumen_surface_cache_resolution", value=component_desc["lumen_surface_cache_resolution"])
 
     # compile blueprint
     unreal.BlueprintEditorLibrary.compile_blueprint(blueprint=blueprint_asset)

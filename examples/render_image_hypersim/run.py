@@ -181,7 +181,7 @@ if __name__ == "__main__":
         # # we set cinematic_quality_settings=False because we already do our own customization above
         # game.rendering_quality_service.set_default_mrq_rendering_quality(cinematic_quality_settings=False)
 
-        # alternatively we can just set default MRQ quality if we know our viewport isn't too big
+        # alternatively we can just set default MRQ quality because game.viewport_service.align_camera_with_viewport() will limit the size of our camera components if they're too big
         game.rendering_quality_service.set_default_mrq_rendering_quality()
 
         # initialize segmentation service
@@ -204,7 +204,7 @@ if __name__ == "__main__":
 
         assert final_tone_curve_hdr_component is not None
 
-        # configure components to match the viewport (width, height, FOV, post-processing settings, etc)
+        # configure components to match the viewport (width, height, FOV, etc)
 
         viewport_desc = game.viewport_service.get_current_viewport_desc()
         R_world_from_camera = spear.math.to_numpy_matrix_from_spear_rotator(spear_rotator=viewport_desc["camera_rotation"], as_matrix=True)

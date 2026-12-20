@@ -44,7 +44,7 @@ if __name__ == "__main__":
         bp_camera_sensor = game.unreal_service.spawn_actor(uclass=bp_camera_sensor_uclass)
         final_tone_curve_hdr_component = game.unreal_service.get_component_by_name(actor=bp_camera_sensor, component_name="DefaultSceneRoot.final_tone_curve_hdr", uclass="USpSceneCaptureComponent2D")
 
-        # configure the final_tone_curve_hdr component to match the viewport (width, height, FOV, post-processing settings, etc)
+        # configure the final_tone_curve_hdr component to match the viewport (width, height, FOV, etc)
         viewport_desc = game.viewport_service.get_current_viewport_desc()
         game.viewport_service.align_camera_with_viewport(camera_sensor=bp_camera_sensor, camera_components=final_tone_curve_hdr_component, viewport_desc=viewport_desc, widths=width, heights=height)
 

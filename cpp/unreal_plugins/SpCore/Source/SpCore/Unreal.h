@@ -596,6 +596,14 @@ public:
         return Std::toVector<std::string>(toStdVector(component->ComponentTags) | std::views::transform([](const auto& tag) { return toStdString(tag); }));
     }
 
+    static UWorld* getWorld(const UObject* world_context_object)
+    {
+        SP_ASSERT(world_context_object);
+        UWorld* world = world_context_object->GetWorld();
+        SP_ASSERT(world);
+        return world;
+    }
+
     //
     // Helper functions for engine show flags
     //

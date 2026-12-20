@@ -74,7 +74,6 @@ blueprint_desc = \
             "channel_data_type": unreal.SpArrayDataType.U_INT8,
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_TONE_CURVE_HDR,
             "show_flag_settings": engine_show_flag_settings["enable_path_tracing"],
-            "override_texture_render_target_format": True,
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA8_SRGB
         },
         {
@@ -86,7 +85,6 @@ blueprint_desc = \
             "channel_data_type": unreal.SpArrayDataType.U_INT8,
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_TONE_CURVE_HDR,
             "show_flag_settings": engine_show_flag_settings["enable_path_tracing"],
-            "override_texture_render_target_format": True,
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA8_SRGB
         },
         {
@@ -98,21 +96,15 @@ blueprint_desc = \
             "channel_data_type": unreal.SpArrayDataType.U_INT8,
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_TONE_CURVE_HDR,
             "show_flag_settings": engine_show_flag_settings["enable_path_tracing"],
-            "override_texture_render_target_format": True,
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA8_SRGB,
             "post_process_settings":
-            [
-                {"property": "override_path_tracing_include_emissive", "value": True},
-                {"property": "path_tracing_include_emissive", "value": False},
-                {"property": "override_path_tracing_include_specular", "value": True},
-                {"property": "path_tracing_include_specular", "value": False},
-                {"property": "override_path_tracing_include_indirect_specular", "value": True},
-                {"property": "path_tracing_include_indirect_specular", "value": False},
-                {"property": "override_path_tracing_include_volume", "value": True},
-                {"property": "path_tracing_include_volume", "value": False},
-                {"property": "override_path_tracing_include_indirect_volume", "value": True},
-                {"property": "path_tracing_include_indirect_volume", "value": False}
-            ]
+            {
+                "path_tracing_include_emissive": False,
+                "path_tracing_include_specular": False,
+                "path_tracing_include_indirect_specular": False,
+                "path_tracing_include_volume": False,
+                "path_tracing_include_indirect_volume": False
+            }
         },
         {
             "name": "lighting_only",
@@ -123,7 +115,6 @@ blueprint_desc = \
             "channel_data_type": unreal.SpArrayDataType.U_INT8,
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_TONE_CURVE_HDR,
             "show_flag_settings": engine_show_flag_settings["lighting_only"],
-            "override_texture_render_target_format": True,
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA8_SRGB,
         },
         {
@@ -135,15 +126,12 @@ blueprint_desc = \
             "channel_data_type": unreal.SpArrayDataType.U_INT8,
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_TONE_CURVE_HDR,
             "show_flag_settings": engine_show_flag_settings["enable_path_tracing"],
-            "override_texture_render_target_format": True,
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA8_SRGB,
             "post_process_settings":
-            [
-                {"property": "override_path_tracing_include_diffuse", "value": True},
-                {"property": "path_tracing_include_diffuse", "value": False},
-                {"property": "override_path_tracing_include_indirect_diffuse", "value": True},
-                {"property": "path_tracing_include_indirect_diffuse", "value": False}
-            ]
+            {
+                "path_tracing_include_diffuse": False,
+                "path_tracing_include_indirect_diffuse": False
+            }
         }
     ]
 }
@@ -234,8 +222,8 @@ if __name__ == "__main__":
 
         # SpSceneCaptureComponent2D properties for texture render target (optional)
 
-        if "override_texture_render_target_format" in component_desc:
-            sp_scene_capture_component_2d.set_editor_property(name="override_texture_render_target_format", value=component_desc["override_texture_render_target_format"])
+        if "texture_render_target_format" in component_desc:
+            sp_scene_capture_component_2d.set_editor_property(name="override_texture_render_target_format", value=True)
             sp_scene_capture_component_2d.set_editor_property(name="texture_render_target_format", value=component_desc["texture_render_target_format"])
 
         # SceneCaptureComponent2D properties (optional)
@@ -252,8 +240,9 @@ if __name__ == "__main__":
 
         if "post_process_settings" in component_desc:
             post_process_settings = sp_scene_capture_component_2d.get_editor_property(name="post_process_settings") # returns a reference, so edits persist on the parent
-            for post_process_setting in component_desc["post_process_settings"]:
-                post_process_settings.set_editor_property(name=post_process_setting["property"], value=post_process_setting["value"])
+            for name, value in component_desc["post_process_settings"].items():
+                post_process_settings.set_editor_property(name="override_" + name, value=True)
+                post_process_settings.set_editor_property(name=name, value=value)
 
         # UserSceneTexture universe (must be enabled by setting UserSceneTextureNames at runtime)
 

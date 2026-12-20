@@ -29,7 +29,7 @@ SP_CORE:
   # Verbose debug printing for the proxy component system.
   PROXY_COMPONENT_MANAGER:
     VERBOSE: False
-  MESH_PROXY_COMPONENT_MANAGER:
+  PROXY_MESH_COMPONENT_MANAGER:
     VERBOSE: False
 
   #

@@ -35,7 +35,7 @@ class UWorld;
 // The proxy component system creates a "proxy" component for each eligible "non-proxy" component in a world (e.g.,
 // each visible static mesh component), and keeps the proxy components in sync as non-proxy components are created,
 // destroyed, shown, and hidden. Each proxy component can be rendered differently from its non-proxy component, e.g.,
-// ASpProxyIdsProxyComponentManager renders each proxy component with materials whose colors encode IDs, so a scene
+// ASpProxyIdsComponentManager renders each proxy component with materials whose colors encode IDs, so a scene
 // capture can render a segmentation image.
 //
 // The system is split into two layers. The UE layer consists of the following actors:
@@ -43,11 +43,11 @@ class UWorld;
 //     ASpProxyComponentManager
 //         Handles the actor lifecycle (Initialize(), Terminate(), Update(), Rebuild(), ticking, and PIE transitions).
 //
-//     ASpMeshProxyComponentManager
+//     ASpProxyMeshComponentManager
 //         Exposes mesh-specific functionality (e.g., segmentation ID descs, allow and ignore lists) to Python.
 //
-//     ASpProxyIdsProxyComponentManager, ASpProxyIdsVisualizerProxyComponentManager
-//         Choose a proxy strategy by owning a concrete MeshProxyComponentManager subclass.
+//     ASpProxyIdsComponentManager, ASpProxyIdsVisualizerComponentManager
+//         Choose a proxy strategy by owning a concrete ProxyMeshComponentManager subclass.
 //
 // The plain C++ layer consists of the following classes:
 //
@@ -56,11 +56,11 @@ class UWorld;
 //         delays unregistering non-proxy components until rendered images no longer refer to their proxy components.
 //         This bookkeeping is independent of the component type, so it is written once here.
 //
-//     MeshProxyComponentManager
+//     ProxyMeshComponentManager
 //         Chooses which component types get proxies (UStaticMeshComponent, USkeletalMeshComponent), decides which mesh
-//         components are eligible, and creates and configures mesh proxy components.
+//         components are eligible, and creates and configures proxy mesh components.
 //
-//     ProxyIdsMeshProxyComponentManager, ProxyIdsVisualizerMeshProxyComponentManager
+//     ProxyIdsProxyMeshComponentManager, ProxyIdsVisualizerProxyMeshComponentManager
 //         Choose the material for each proxy component material slot.
 //
 // Keeping UE plumbing (UCLASS, UFUNCTION, ticking, PIE) in the actors and proxy logic in plain C++ classes keeps
@@ -193,8 +193,8 @@ public:
     // Rendering can be buffered, so a rendered image might contain proxy IDs from proxy components that have already
     // been destroyed. So we delay unregistering non-proxy components for unregister_delay_frames_ updates, so the proxy
     // IDs of their proxy components remain valid for the images rendered while they were alive. If rendering is
-    // single-buffered, this can be set to 0. Called from derived actor classes (e.g., ASpMeshProxyComponentManager::GetUnregisterDelayFrames()
-    // and ASpMeshProxyComponentManager::SetUnregisterDelayFrames(...)).
+    // single-buffered, this can be set to 0. Called from derived actor classes (e.g., ASpProxyMeshComponentManager::GetUnregisterDelayFrames()
+    // and ASpProxyMeshComponentManager::SetUnregisterDelayFrames(...)).
     //
 
     int getUnregisterDelayFrames() const { return unregister_delay_frames_; }
@@ -224,7 +224,7 @@ protected:
 
     //
     // Called from getNonProxyComponentId() to allocate non-proxy component IDs, and from derived classes to allocate
-    // their own IDs (e.g., MeshProxyComponentManager allocates an ID for each proxy component material slot).
+    // their own IDs (e.g., ProxyMeshComponentManager allocates an ID for each proxy component material slot).
     //
 
     static uint32_t getId(uint32_t initial_guess_id = 1, const std::set<uint32_t>& already_allocated_ids = {}, uint32_t max_id = 0x00ffffff)
@@ -234,7 +234,7 @@ protected:
 
     // Returns the initial ID in a block of num_ids contiguous IDs that are not in already_allocated_ids. Searches from
     // initial_guess_id to max_id, and then wraps around and searches from 1. Called from getId(...), and from derived
-    // classes that need contiguous IDs (e.g., MeshProxyComponentManager allocates a contiguous block of IDs for the
+    // classes that need contiguous IDs (e.g., ProxyMeshComponentManager allocates a contiguous block of IDs for the
     // instances in each instanced static mesh material slot).
     static uint32_t getContiguousIds(uint32_t num_ids, uint32_t initial_guess_id = 1, const std::set<uint32_t>& already_allocated_ids = {}, uint32_t max_id = 0x00ffffff)
     {

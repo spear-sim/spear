@@ -3,7 +3,7 @@
 // Copyright (c) 2022 Intel. Licensed under the MIT License <http://opensource.org/licenses/MIT>.
 //
 
-#include "SpUnrealTypes/SpSceneCaptureComponent2D.h"
+#include "SpCore/SpSceneCaptureComponent2D.h"
 
 #include <stdint.h> // uint64_t
 
@@ -12,7 +12,7 @@
 #include <memory>  // std::construct_at, std::destroy_at, std::make_unique
 #include <numeric> // std::accumulate
 #include <ranges>  // std::views::filter, std::views::transform
-#include <utility> // std::move, std::pair
+#include <utility> // std::move, std::pair, std::swap
 
 #include <Application/ThrottleManager.h> // FSlateThrottleManager
 #include <Camera/CameraTypes.h>          // ECameraProjectionMode
@@ -25,12 +25,13 @@
 #include <Delegates/IDelegateInstance.h> // FDelegateHandle
 #include <Engine/Engine.h>               // GEngine
 #include <Engine/EngineBaseTypes.h>      // ELevelTick
-#include <Engine/World.h>                // FWorldDelegates
+#include <Engine/World.h>                // FWorldDelegates, UWorld
 #include <EngineDefines.h>               // UE_FLOAT_HUGE_DISTANCE
 #include <EngineModule.h>                // GetRendererModule
 #include <GameFramework/Actor.h>
 #include <GameFramework/WorldSettings.h>
 #include <HAL/IConsoleManager.h>         // IConsoleManager, IConsoleVariable
+#include <Interfaces/Interface_PostProcessVolume.h>
 #include <LegacyScreenPercentageDriver.h>
 #include <Math/Color.h>                  // FLinearColor
 #include <Math/OrthoMatrix.h>            // FReversedZOrthoMatrix
@@ -59,11 +60,10 @@
 #include "SpCore/SharedMemory.h"
 #include "SpCore/SpArray.h"
 #include "SpCore/SpFuncComponent.h"
+#include "SpCore/SpProxyMeshComponentManager.h"
 #include "SpCore/Std.h"
 #include "SpCore/Unreal.h"
 #include "SpCore/UnrealUtils.h"
-
-#include "SpUnrealTypes/SpMeshProxyComponentManager.h"
 
 class UMaterialInterface;
 
@@ -230,6 +230,7 @@ void USpSceneCaptureComponent2D::UpdateSceneCaptureContents(FSceneInterface* sce
     // Every capture path calls this function, i.e., USceneCaptureComponent2D::CaptureScene(), the engine's deferred
     // capture queue (see USceneCaptureComponent::UpdateDeferredCaptures(...) in Engine/Source/Runtime/Engine/Private/Components/SceneCaptureComponent.cpp),
     // and our worldTickEndHandler(...), so we dispatch to our hit proxy pass here (see renderHitProxies(...) below).
+
     if (IsInitialized() && showFlagsNeedHitProxyRendering()) {
         #if WITH_EDITOR // defined in an auto-generated header
             renderHitProxies(scene);
@@ -237,7 +238,26 @@ void USpSceneCaptureComponent2D::UpdateSceneCaptureContents(FSceneInterface* sce
             SP_ASSERT(false);
         #endif
     } else {
+
+        // See the comment above bUseScenePostProcessVolumes in SpSceneCaptureComponent2D.h. The engine blends
+        // the world's post-process volumes into our view by iterating over UWorld::PostProcessVolumes (see UWorld::AddPostProcessingSettings(...)
+        // in Engine/Source/Runtime/Engine/Private/World.cpp). This happens synchronously on the game thread inside
+        // USceneCaptureComponent2D::UpdateSceneCaptureContents(...) (see SetupViewFamilyForSceneCapture(...) in
+        // Engine/Source/Runtime/Renderer/Private/SceneCaptureRendering.cpp), so we temporarily empty the array.
+
+        UWorld* world = GetWorld();
+        SP_ASSERT(world);
+        TArray<IInterface_PostProcessVolume*> post_process_volumes;
+        if (!bUseScenePostProcessVolumes) {
+            std::swap(post_process_volumes, world->PostProcessVolumes);
+        }
+
         USceneCaptureComponent2D::UpdateSceneCaptureContents(scene);
+
+        if (!bUseScenePostProcessVolumes) {
+            SP_ASSERT(world->PostProcessVolumes.IsEmpty());
+            std::swap(post_process_volumes, world->PostProcessVolumes);
+        }
     }
 }
 
@@ -263,7 +283,7 @@ void USpSceneCaptureComponent2D::Initialize()
         SP_ASSERT(BufferingMode != ESpBufferingMode::DoubleBuffered);
         SP_ASSERT(UserSceneTextureNames.Num() == 0);
         SP_ASSERT(!Material);
-        SP_ASSERT(!MeshProxyComponentManagerClass);
+        SP_ASSERT(!ProxyMeshComponentManagerClass);
 
         // Translucent primitives are included in the hit proxy pass if the user has enabled the global "Allow Select
         // Translucent" editor setting (UEditorPerProjectUserSettings::bAllowSelectTranslucent), or if the projection is
@@ -289,8 +309,8 @@ void USpSceneCaptureComponent2D::Initialize()
 
     // The clear color is copied into the render target resource when it is created in InitAutoFormat(...), so we need
     // to set it before calling InitAutoFormat(...).
-    if (MeshProxyComponentManagerClass) {
-        TextureTarget->ClearColor = ASpMeshProxyComponentManager::GetReservedIdAsLinearColor(); // never allocated as a proxy ID, so it can't be confused with rendered geometry
+    if (ProxyMeshComponentManagerClass) {
+        TextureTarget->ClearColor = ASpProxyMeshComponentManager::GetReservedIdAsLinearColor(); // never allocated as a proxy ID, so it can't be confused with rendered geometry
     } else {
         TextureTarget->ClearColor = FLinearColor(1.0f, 0.0f, 1.0f, 1.0f);                       // bright pink, so it is easy to distinguish from rendered pixels
     }
@@ -349,12 +369,12 @@ void USpSceneCaptureComponent2D::Initialize()
     SavedShowOnlyActors      = ShowOnlyActors;
     SavedHiddenActors        = HiddenActors;
 
-    if (MeshProxyComponentManagerClass) {
+    if (ProxyMeshComponentManagerClass) {
         PrimitiveRenderMode = ESceneCapturePrimitiveRenderMode::PRM_UseShowOnlyList;
-        ASpMeshProxyComponentManager* manager = UnrealUtils::findActorByClass<ASpMeshProxyComponentManager>(MeshProxyComponentManagerClass, GetWorld()); // add exactly one manager to the show list
+        ASpProxyMeshComponentManager* manager = UnrealUtils::findActorByClass<ASpProxyMeshComponentManager>(ProxyMeshComponentManagerClass, GetWorld()); // add exactly one manager to the show list
         ShowOnlyActors.Add(manager);
     } else {
-        std::vector<ASpMeshProxyComponentManager*> managers = UnrealUtils::findActorsByType<ASpMeshProxyComponentManager>(GetWorld()); // a scene might have a non-visualizer and a visualizer manager, so hide both
+        std::vector<ASpProxyMeshComponentManager*> managers = UnrealUtils::findActorsByType<ASpProxyMeshComponentManager>(GetWorld()); // a scene might have a non-visualizer and a visualizer manager, so hide both
         for (auto manager : managers) {
             HiddenActors.Add(manager);
         }

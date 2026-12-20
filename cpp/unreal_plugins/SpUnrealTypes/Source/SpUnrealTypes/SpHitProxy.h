@@ -21,9 +21,8 @@
 #include <UObject/ObjectMacros.h>                    // GENERATED_BODY, UCLASS, UFUNCTION, UPROPERTY
 
 #include "SpCore/Assert.h"
+#include "SpCore/SpProxyIdDesc.h"
 #include "SpCore/Unreal.h"
-
-#include "SpUnrealTypes/SpProxyIdDesc.h"
 
 #include "SpHitProxy.generated.h"
 
@@ -72,11 +71,9 @@ public:
     UFUNCTION(BlueprintCallable, Category="SPEAR", meta=(WorldContext="WorldContextObject"))
     static TArray<FSpHitProxyIdDesc> GetHitProxyIdDescs(UObject* WorldContextObject, bool bIncludeDebugInfo = false)
     {
-        SP_ASSERT(WorldContextObject);
-        UWorld* world = WorldContextObject->GetWorld();
-        SP_ASSERT(world);
-
         TArray<FSpHitProxyIdDesc> hit_proxy_id_descs;
+
+        UWorld* world = Unreal::getWorld(WorldContextObject);
 
         // Explicitly add an empty desc at index 0 to represent the background. The hit proxy pass clears to white,
         // which decodes to INDEX_NONE (see FHitProxyId::FHitProxyId(FColor) in Engine/Source/Runtime/Engine/Private/HitProxies.cpp),

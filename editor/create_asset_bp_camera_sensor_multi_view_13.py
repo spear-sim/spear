@@ -25,7 +25,8 @@ component_common_desc = \
     "capture_source": unreal.SceneCaptureSource.SCS_FINAL_TONE_CURVE_HDR,
     "show_flag_settings": [unreal.EngineShowFlagsSetting(show_flag_name="TemporalAA", enabled=True)],
     "dynamic_global_illumination_method": unreal.DynamicGlobalIlluminationMethod.LUMEN,
-    "reflection_method": unreal.ReflectionMethod.LUMEN
+    "reflection_method": unreal.ReflectionMethod.LUMEN,
+    "lumen_surface_cache_resolution": 1.0
 }
 
 component_descs = \
@@ -111,6 +112,8 @@ if __name__ == "__main__":
         post_process_settings.set_editor_property(name="dynamic_global_illumination_method", value=component_common_desc["dynamic_global_illumination_method"])
         post_process_settings.set_editor_property(name="override_reflection_method", value=True)
         post_process_settings.set_editor_property(name="reflection_method", value=component_common_desc["reflection_method"])
+        post_process_settings.set_editor_property(name="override_lumen_surface_cache_resolution", value=True)
+        post_process_settings.set_editor_property(name="lumen_surface_cache_resolution", value=component_common_desc["lumen_surface_cache_resolution"])
 
     # compile blueprint
     unreal.BlueprintEditorLibrary.compile_blueprint(blueprint=blueprint_asset)

@@ -11,6 +11,7 @@
 #include <Engine/EngineBaseTypes.h>  // ELevelTick
 #include <Engine/EngineTypes.h>      // EEndPlayReason, ETickingGroup
 #include <UObject/ObjectMacros.h>    // GENERATED_BODY, UCLASS, UFUNCTION, UPROPERTY
+#include <UObject/ObjectPtr.h>       // TObjectPtr
 
 #include "SpCore/Log.h"
 #include "SpCore/SpFuncComponent.h"
@@ -99,9 +100,9 @@ public:
 
     // Required for custom debug keyboard commands
     UPROPERTY(VisibleAnywhere, Category="SPEAR")
-    USpUserInputComponent* SpUserInputComponent = nullptr;
+    TObjectPtr<USpUserInputComponent> SpUserInputComponent = nullptr;
 
     // Required for custom SpFuncs
     UPROPERTY(VisibleAnywhere, Category="SPEAR")
-    USpFuncComponent* SpFuncComponent = nullptr;
+    TObjectPtr<USpFuncComponent> SpFuncComponent = nullptr;
 };

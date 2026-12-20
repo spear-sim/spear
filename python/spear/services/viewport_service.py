@@ -7,7 +7,7 @@ import spear
 
 
 class ViewportService(spear.Service):
-    def __init__(self, entry_point_caller, sp_func_service, unreal_service, cdo, config):
+    def __init__(self, entry_point_caller, sp_func_service, unreal_service, console_service, cdo, config):
         assert sp_func_service.is_top_level_service()
         assert unreal_service.is_top_level_service()
 
@@ -17,6 +17,8 @@ class ViewportService(spear.Service):
             unreal_service=unreal_service,
             cdo=cdo,
             config=config)
+
+        self._console_service = console_service
 
     def align_camera_with_viewport(
         self,
@@ -28,8 +30,6 @@ class ViewportService(spear.Service):
         projection_types=None,
         fov_widths_degrees=None,
         ortho_widths_world_units=None,
-        post_processing_components=None,
-        post_processing_volumes=None,
         only_align_pose=False):
 
         camera_sensor.K2_SetActorLocationAndRotation(NewLocation=viewport_desc["camera_location"], NewRotation=viewport_desc["camera_rotation"])
@@ -37,11 +37,10 @@ class ViewportService(spear.Service):
         if only_align_pose:
             return
 
-        # Normalize camera_components and post_processing_components to lists. If either is a dict, we save its keys, so
-        # we can normalize the corresponding per-component inputs to lists in the same order.
+        # Normalize camera_components to a list. If it is a dict, we save its keys, so we can normalize the per-component
+        # inputs to lists in the same order.
 
         camera_components, camera_components_keys = self._normalize_components(components=camera_components)
-        post_processing_components, post_processing_components_keys = self._normalize_components(components=post_processing_components)
 
         # get default values from viewport_desc
 
@@ -64,11 +63,6 @@ class ViewportService(spear.Service):
 
         default_ortho_width_world_units = viewport_desc["ortho_width_x_world_units"]
 
-        if len(viewport_desc["post_process_volumes"]) == 1:
-            default_post_processing_volume = viewport_desc["post_process_volumes"][0]
-        else:
-            default_post_processing_volume = None
-
         # normalize per-camera-component inputs to parallel lists of length len(camera_components)
         widths = self._normalize_per_component_input(values=widths, default_value=default_width, components=camera_components, components_keys=camera_components_keys)
         heights = self._normalize_per_component_input(values=heights, default_value=default_height, components=camera_components, components_keys=camera_components_keys)
@@ -76,8 +70,8 @@ class ViewportService(spear.Service):
         fov_widths_degrees = self._normalize_per_component_input(values=fov_widths_degrees, default_value=default_fov_width_degrees, components=camera_components, components_keys=camera_components_keys)
         ortho_widths_world_units = self._normalize_per_component_input(values=ortho_widths_world_units, default_value=default_ortho_width_world_units, components=camera_components, components_keys=camera_components_keys)
 
-        # normalize per-post-processing-component inputs to parallel lists of length len(post_processing_components)
-        post_processing_volumes = self._normalize_per_component_input(values=post_processing_volumes, default_value=default_post_processing_volume, components=post_processing_components, components_keys=post_processing_components_keys)
+        # scale down widths and heights if necessary to remain within Lumen's limits
+        widths, heights = self._get_widths_and_heights_within_lumen_limits(camera_components=camera_components, widths=widths, heights=heights)
 
         # configure camera components
         for camera_component, w, h, projection_type, fov_width_degrees, ortho_width_world_units in zip(camera_components, widths, heights, projection_types, fov_widths_degrees, ortho_widths_world_units):
@@ -96,11 +90,6 @@ class ViewportService(spear.Service):
                 camera_component.OrthoWidth = ortho_width_world_units # see Engine/Source/Runtime/Engine/Classes/Components/SceneCaptureComponent2D.h for OrthoWidth conventions
             else:
                 assert False
-
-        # apply post-processing settings
-        for post_processing_component, post_processing_volume in zip(post_processing_components, post_processing_volumes):
-            assert post_processing_volume is not None
-            post_processing_component.PostProcessSettings = post_processing_volume.Settings.get()
 
     # components can be None (no components), a single component, a list, or a dict. Returns a list of components, and
     # the dict's keys in the same order (or None if components wasn't passed in as a dict).
@@ -164,23 +153,154 @@ class ViewportService(spear.Service):
             "aspect_ratio_x_over_y_internal": aspect_ratio_x_over_y_internal,
             "fov_x_degrees_internal": fov_x_degrees_internal,
             "ortho_width_x_world_units": ortho_width_x_world_units,
-            "ortho_world_units_per_pixel": ortho_world_units_per_pixel,
-            "post_process_volumes": self.unreal_service.find_actors_by_class(uclass="APostProcessVolume")}
+            "ortho_world_units_per_pixel": ortho_world_units_per_pixel}
+
+    # All scene captures and viewports share a single scene texture extent, which is the largest extent that has been
+    # requested recently (see FSceneTextureExtentState::Compute(...) in Engine/Source/Runtime/Renderer/Private/SceneTextures.cpp).
+    # Lumen allocates a screen probe atlas whose size is proportional to this extent (see ScreenProbeAtlasBufferSize in
+    # Engine/Source/Runtime/Renderer/Private/Lumen/LumenScreenProbeGather.cpp). If the atlas exceeds the maximum texture
+    # dimension, Lumen clamps it, which leads to incorrect indirect lighting. So if any camera component uses Lumen and
+    # exceeds Lumen's limits, we scale down all widths and heights by a common factor, which approximately preserves
+    # each camera component's aspect ratio, and exactly preserves integer ratios between camera components (e.g., due to
+    # spatial supersampling). We also round down to a multiple of 8 pixels, which is the granularity of the scene texture
+    # extent (see QuantizeSceneBufferSize(...) in Engine/Source/Runtime/RenderCore/Private/RenderUtils.cpp).
+    def _get_widths_and_heights_within_lumen_limits(self, camera_components, widths, heights):
+        lumen_descs = [ self._get_lumen_desc(camera_component=camera_component) for camera_component in camera_components ]
+        valid_lumen_descs = [ lumen_desc for lumen_desc in lumen_descs if lumen_desc is not None ]
+        if len(valid_lumen_descs) == 0:
+            return widths, heights
+
+        max_extent_x = min([ lumen_desc["max_extent_x"] for lumen_desc in valid_lumen_descs ])
+        max_extent_y = min([ lumen_desc["max_extent_y"] for lumen_desc in valid_lumen_descs ])
+        if max(widths) <= max_extent_x and max(heights) <= max_extent_y:
+            return widths, heights
+
+        # We choose the number of 8-pixel blocks for the smallest width and height, and scale all other widths and
+        # heights relative to the smallest ones using integer arithmetic, so integer ratios are preserved exactly.
+        scale = min(max_extent_x/max(widths), max_extent_y/max(heights))
+        min_width = min(widths)
+        min_height = min(heights)
+        num_blocks_x = math.floor(scale*min_width/8)
+        num_blocks_y = math.floor(scale*min_height/8)
+        assert num_blocks_x > 0
+        assert num_blocks_y > 0
+        scaled_widths = [ (w*num_blocks_x*8//min_width)//8*8 for w in widths ]
+        scaled_heights = [ (h*num_blocks_y*8//min_height)//8*8 for h in heights ]
+
+        names = [ self.unreal_service.get_stable_name_for_component(component=camera_component) for camera_component in camera_components ]
+        max_name_length = max([ len(name) for name in names ])
+        spear.log(f"WARNING: Scaling down camera components to keep Lumen's scene texture extent within {max_extent_x}x{max_extent_y}...")
+        # Pad each Lumen field (including its trailing comma) to the widest field in its column, so the fields are aligned
+        # across rows.
+        lumen_keys = ["final_gather_quality", "downsample_factor", "max_resolution_per_probe"]
+        lumen_field_lengths = { key: max([ len(f"{key}={lumen_desc[key]},") for lumen_desc in valid_lumen_descs ]) for key in lumen_keys }
+        for name, w, h, scaled_w, scaled_h, lumen_desc in zip(names, widths, heights, scaled_widths, scaled_heights, lumen_descs):
+            if lumen_desc is None:
+                lumen_str = "Lumen: off"
+            else:
+                lumen_fields = [ f"{f'{key}={lumen_desc[key]},':<{lumen_field_lengths[key]}}" for key in lumen_keys ]
+                lumen_str = "Lumen: " + " ".join(lumen_fields).rstrip().rstrip(",")
+            spear.log(f"    {name:<{max_name_length}}  {f'{w}x{h}':>9} -> {f'{scaled_w}x{scaled_h}':<9}  ({lumen_str})")
+
+        return scaled_widths, scaled_heights
+
+    # Returns a dict describing Lumen's screen probe settings for a given camera component, including the maximum scene
+    # texture extent (max_extent_x, max_extent_y) that Lumen can handle, or None if the camera component doesn't use Lumen. Scene captures only use Lumen if they explicitly override
+    # DynamicGlobalIlluminationMethod (see SetupViewFamilyForSceneCapture(...) in Engine/Source/Runtime/Renderer/Private/SceneCaptureRendering.cpp).
+    # This function mirrors the code in Engine/Source/Runtime/Renderer/Private/Lumen/LumenScreenProbeGather.cpp that
+    # computes ScreenProbeAtlasBufferSize, and the code in Engine/Source/Runtime/Renderer/Private/Lumen/LumenScreenProbe*.cpp
+    # that allocates per-probe atlas textures (search for "ScreenProbeAtlasBufferSize *").
+    def _get_lumen_desc(self, camera_component):
+        post_process_settings = camera_component.PostProcessSettings.get()
+        if not post_process_settings["bOverride_DynamicGlobalIlluminationMethod"] or post_process_settings["DynamicGlobalIlluminationMethod"] != "Lumen":
+            return None
+
+        # If the camera component overrides LumenFinalGatherQuality, then its value takes precedence. Otherwise, if the
+        # camera component uses the scene's post-process volumes, we conservatively assume the largest value from any
+        # enabled post-process volume that overrides LumenFinalGatherQuality, because we don't know which volumes will
+        # affect the camera component. Otherwise, we assume the engine's default value.
+        if post_process_settings["bOverride_LumenFinalGatherQuality"]:
+            final_gather_quality = post_process_settings["LumenFinalGatherQuality"]
+        else:
+            final_gather_quality = 1.0
+            if camera_component.bUseScenePostProcessVolumes.get():
+                post_process_volumes = self.unreal_service.find_actors_by_class(uclass="APostProcessVolume")
+                for post_process_volume in post_process_volumes:
+                    post_process_volume_settings = post_process_volume.Settings.get()
+                    if post_process_volume.bEnabled.get() and post_process_volume_settings["bOverride_LumenFinalGatherQuality"]:
+                        final_gather_quality = max(final_gather_quality, post_process_volume_settings["LumenFinalGatherQuality"])
+
+        reference_mode = self._console_service.get_cvar_as(name="r.Lumen.ScreenProbeGather.ReferenceMode", as_type=int)
+        tracing_octahedron_resolution = self._console_service.get_cvar_as(name="r.Lumen.ScreenProbeGather.TracingOctahedronResolution", as_type=int)
+        gather_octahedron_resolution_scale = self._console_service.get_cvar_as(name="r.Lumen.ScreenProbeGather.GatherOctahedronResolutionScale", as_type=float)
+        gather_num_mips = self._console_service.get_cvar_as(name="r.Lumen.ScreenProbeGather.GatherNumMips", as_type=int)
+        light_sample_resolution_xy = self._console_service.get_cvar_as(name="r.Lumen.ScreenProbeGather.LightSampleResolutionXY", as_type=int)
+        brdf_octahedron_resolution = self._console_service.get_cvar_as(name="r.Lumen.ScreenProbeGather.ImportanceSample.BRDFOctahedronResolution", as_type=int)
+        downsample_factor = self._console_service.get_cvar_as(name="r.Lumen.ScreenProbeGather.DownsampleFactor", as_type=int)
+        adaptive_probe_allocation_fraction = self._console_service.get_cvar_as(name="r.Lumen.ScreenProbeGather.AdaptiveProbeAllocationFraction", as_type=float)
+
+        # see LumenScreenProbeGather::GetTracingOctahedronResolution(...), LumenScreenProbeGather::GetGatherOctahedronResolution(...),
+        # and LumenScreenProbeGather::GetScreenDownsampleFactor(...) in Engine/Source/Runtime/Renderer/Private/Lumen/LumenScreenProbeGather.cpp
+        if reference_mode:
+            tracing_octahedron_resolution = 32
+            gather_octahedron_resolution = 8
+            downsample_factor = 16
+        else:
+            tracing_octahedron_resolution = min(max(self._round_to_int(math.sqrt(max(final_gather_quality, 0.0))*tracing_octahedron_resolution), 4), 16)
+            if gather_octahedron_resolution_scale >= 1.0:
+                gather_octahedron_resolution = tracing_octahedron_resolution*self._round_to_int(gather_octahedron_resolution_scale)
+            else:
+                gather_octahedron_resolution = tracing_octahedron_resolution//self._round_to_int(1.0/max(gather_octahedron_resolution_scale, 0.1))
+            if final_gather_quality >= 6.0:
+                downsample_factor = downsample_factor//2
+            downsample_factor = min(max(downsample_factor, 4), 64)
+
+        gather_octahedron_resolution_with_border = gather_octahedron_resolution + 2*(1 << (gather_num_mips - 1))
+        light_sample_resolution_xy = min(max(light_sample_resolution_xy, 1), 8)
+
+        # Each per-probe atlas texture is (num_probes_x*r, num_probes_y*r) pixels, where r is a per-texture resolution,
+        # num_probes_x = ceil(extent_x/downsample_factor), and num_probes_y = n + trunc(n*adaptive_probe_allocation_fraction)
+        # for n = ceil(extent_y/downsample_factor). So we use the largest r across all per-probe atlas textures, and find
+        # the largest num_probes_x and n that fit within the maximum texture dimension.
+        max_resolution_per_probe = max(tracing_octahedron_resolution, gather_octahedron_resolution_with_border, light_sample_resolution_xy, brdf_octahedron_resolution)
+        max_texture_dimension = 16384 # see GetMax2DTextureDimension() in Engine/Source/Runtime/RHI/Public/RHIGlobals.h
+        max_num_probes = max_texture_dimension//max_resolution_per_probe
+        max_n = max_num_probes
+        while max_n + math.trunc(max_n*adaptive_probe_allocation_fraction) > max_num_probes:
+            max_n -= 1
+
+        # round down to a multiple of 8 pixels, because the scene texture extent is rounded up to a multiple of 8 pixels
+        max_extent_x = max_num_probes*downsample_factor//8*8
+        max_extent_y = max_n*downsample_factor//8*8
+
+        return {
+            "final_gather_quality": final_gather_quality,
+            "downsample_factor": downsample_factor,
+            "tracing_octahedron_resolution": tracing_octahedron_resolution,
+            "gather_octahedron_resolution_with_border": gather_octahedron_resolution_with_border,
+            "max_resolution_per_probe": max_resolution_per_probe,
+            "max_extent_x": max_extent_x,
+            "max_extent_y": max_extent_y}
+
+    # see FGenericPlatformMath::RoundToInt32(...) in Engine/Source/Runtime/Core/Public/GenericPlatform/GenericPlatformMath.h
+    def _round_to_int(self, value):
+        return math.floor(value + 0.5)
 
 
 class GameViewportService(ViewportService):
-    def __init__(self, entry_point_caller, sp_func_service, unreal_service, cdo, config):
+    def __init__(self, entry_point_caller, sp_func_service, unreal_service, console_service, cdo, config):
         super().__init__(
             entry_point_caller=entry_point_caller,
             sp_func_service=sp_func_service,
             unreal_service=unreal_service,
+            console_service=console_service,
             cdo=cdo,
             config=config)
 
         self._game_viewport_client = None
 
     def initialize(self):
-        self._game_viewport_client = self.cdo.USpWorld.GetGameViewport(World=spear.to_handle(obj=self.get_world()))
+        self._game_viewport_client = self.cdo.USpWorld.GetGameViewport()
 
     def get_current_viewport_desc(self, only_get_pose=False):
         player_controller = self.cdo.UGameplayStatics.GetPlayerController(PlayerIndex=0)
@@ -220,11 +340,12 @@ class GameViewportService(ViewportService):
 
 
 class EditorViewportService(ViewportService):
-    def __init__(self, entry_point_caller, sp_func_service, unreal_service, cdo, config):
+    def __init__(self, entry_point_caller, sp_func_service, unreal_service, console_service, cdo, config):
         super().__init__(
             entry_point_caller=entry_point_caller,
             sp_func_service=sp_func_service,
             unreal_service=unreal_service,
+            console_service=console_service,
             cdo=cdo,
             config=config)
 
