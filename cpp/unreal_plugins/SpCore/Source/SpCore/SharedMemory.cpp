@@ -19,14 +19,11 @@
 
 #include <boost/predef.h> // BOOST_COMP_CLANG, BOOST_COMP_MSVC, BOOST_OS_LINUX, BOOST_OS_MACOS, BOOST_OS_WINDOWS
 
-#include <HAL/PlatformProcess.h>
-#include <Misc/Guid.h>
-
 #include "SpCore/Assert.h"
 #include "SpCore/Boost.h"
 #include "SpCore/Log.h"
+#include "SpCore/Platform.h"
 #include "SpCore/Std.h"
-#include "SpCore/Unreal.h"
 
 // TODO: remove platform-specific include
 #if BOOST_COMP_MSVC
@@ -167,17 +164,14 @@ SharedMemoryFence::SharedMemoryFence(uint64_t id) : shared_memory_region_(sizeof
 
     counter_ = static_cast<uint64_t*>(view.data_);
 
-    // Write a key of the form "<computer name>:<GUID>" after the counter. A client can determine whether or not
-    // it can access shared memory created by the server by opening the fence region, and checking that it
-    // contains the key reported by shared_memory_service.get_fence_key. Opening the region by name alone is not
-    // sufficient, because an unrelated server running on the client's machine might own a region with the same
-    // name. A computer name alone is not sufficient either, because different machines (or containers) might
-    // have the same computer name. The GUID is what uniquely identifies this fence, and we also include the
-    // computer name for diagnostic purposes.
+    // Write the application instance key after the counter. A client can determine whether or not it can access
+    // shared memory created by the server by opening the fence region, and checking that it contains the key
+    // reported by shared_memory_service.get_fence_key. Opening the region by name alone is not sufficient, because
+    // an unrelated server running on the client's machine might own a region with the same name. A computer name
+    // alone is not sufficient either, because different machines (or containers) might have the same computer
+    // name. See Platform::getApplicationInstanceKey() for details.
 
-    std::string computer_name = Unreal::toStdString(FPlatformProcess::ComputerName());
-    std::string guid = Unreal::toStdString(FGuid::NewGuid().ToString(EGuidFormats::DigitsWithHyphens));
-    key_ = computer_name + ":" + guid;
+    key_ = Platform::getApplicationInstanceKey();
     SP_ASSERT(key_.size() < SpSharedMemoryFenceLayout::s_key_num_bytes_); // leave room for the null terminator
 
     char* key_buffer = reinterpret_cast<char*>(counter_ + 1);

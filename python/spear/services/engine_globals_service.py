@@ -31,19 +31,6 @@ class EngineGlobalsService(spear.Service):
             create_children_services=False)
 
     #
-    # Miscellaneous low-level entry points to support spear.Instance and do not interact with Unreal.
-    #
-
-    def ping(self):
-        return self.entry_point_caller.call_on_worker_thread("ping", None)
-
-    def get_current_process_id(self):
-        return self.entry_point_caller.call_on_worker_thread("get_current_process_id", None)
-
-    # The "get_byte_order" entry point is cached internally by EngineService and made available through
-    # EngineService.get_byte_order(), so we don't expose it here.
-
-    #
     # Miscellaneous low-level entry points that interact with Unreal globals and can be called from the
     # worker thread.
     #
@@ -59,9 +46,6 @@ class EngineGlobalsService(spear.Service):
 
     def is_running_game(self):
         return self.entry_point_caller.call_on_worker_thread("is_running_game", None)
-
-    def request_exit(self, force):
-        self.entry_point_caller.call_on_worker_thread("request_exit", None, force)
 
     #
     # Miscellaneous low-level entry points that potentially interact with Unreal globals and must be called

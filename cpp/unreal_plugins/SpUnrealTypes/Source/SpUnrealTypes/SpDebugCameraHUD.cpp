@@ -15,7 +15,6 @@
 #include <Engine/EngineTypes.h> // FFontRenderInfo
 #include <Engine/Font.h>
 #include <GameFramework/Actor.h>
-#include <HAL/IConsoleManager.h>
 #include <Templates/Casts.h>
 
 #include "SpCore/Assert.h"
@@ -37,9 +36,7 @@ void ASpDebugCameraHUD::PostRender()
 
                 bool trace_complex = true;
                 #if !(UE_BUILD_SHIPPING || UE_BUILD_TEST) // defined by the Unreal Build Tool
-                    IConsoleVariable* cvar = IConsoleManager::Get().FindConsoleVariable(Unreal::toTCharPtr("g.DebugCameraTraceComplex"));
-                    SP_ASSERT(cvar);
-                    trace_complex = cvar->GetBool();
+                    trace_complex = Unreal::getConsoleVariableValueAsBool("g.DebugCameraTraceComplex");
                 #endif
 
                 FCollisionQueryParams collision_query_params = FCollisionQueryParams(NAME_None, FCollisionQueryParams::GetUnknownStatId(), trace_complex, this);

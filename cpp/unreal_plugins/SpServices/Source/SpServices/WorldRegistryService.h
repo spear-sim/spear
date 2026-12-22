@@ -6,20 +6,21 @@
 #pragma once
 
 #include <map>
-#include <memory> // std::unique_ptr
+#include <memory>  // std::unique_ptr
 #include <string>
+#include <utility> // std::move
 #include <vector>
 
 #include <Delegates/IDelegateInstance.h> // FDelegateHandle
 #include <Engine/Engine.h>               // GEngine
 #include <Engine/World.h>                // UWorld::InitializationValues
-#include <HAL/IConsoleManager.h>         // IConsoleVariable
 #include <Kismet/GameplayStatics.h>
 #include <Misc/App.h>                    // FApp::GetDeltaTime
 
 #include "SpCore/Assert.h"
 #include "SpCore/Config.h"
 #include "SpCore/Log.h"
+#include "SpCore/ScopedConsoleVariable.h"
 #include "SpCore/SpStableNameManager.h"
 #include "SpCore/Std.h"
 #include "SpCore/Unreal.h"
@@ -179,14 +180,12 @@ private:
         }
 
         //
-        // If we're the last world to get cleaned up, then restore the skylight CVar.
+        // If we're the last world to get cleaned up, then destroying the world's ScopedConsoleVariable restores
+        // r.SkylightUpdateEveryFrame.
         //
 
-        if (Std::containsKey(skylight_state_, name)) {
-            Std::remove(skylight_state_, name);
-            if (skylight_state_.empty()) {
-                restoreSkylightCVar();
-            }
+        if (Std::containsKey(skylight_states_, name)) {
+            Std::remove(skylight_states_, name);
         }
     }
 
@@ -229,11 +228,15 @@ private:
             }
 
             if (force_skylight_update) {
-                if (skylight_state_.empty()) {
+                if (skylight_states_.empty()) {
                     SP_LOG("    Forcing skylight updates every frame for ", max_duration_seconds, " seconds...");
-                    setSkylightCVar();
                 }
-                Std::insert(skylight_state_, name, max_duration_seconds); // in this case is_initialized_internal_ will be set in beginFrame()
+
+                SkylightState skylight_state;
+                skylight_state.remaining_seconds_ = max_duration_seconds;
+                bool verbose = true;
+                skylight_state.scoped_console_variable_ = ScopedConsoleVariable("r.SkylightUpdateEveryFrame", 1, verbose);
+                Std::insert(skylight_states_, name, std::move(skylight_state)); // in this case is_initialized_internal_ will be set in beginFrame()
             } else {
                 SP_LOG("    Marking world as initialized: ", name);
                 desc.is_initialized_internal_ = true;
@@ -250,17 +253,19 @@ private:
 
         //
         // Track how long we've been updating the skylight, and mark each world whose skylight update has
-        // finished as initialized. worldCleanupHandler(...) removes a world from world_descs_ and skylight_state_
-        // together, so every world in skylight_state_ is guaranteed to be in world_descs_.
+        // finished as initialized. worldCleanupHandler(...) removes a world from world_descs_ and skylight_states_
+        // together, so every world in skylight_states_ is guaranteed to be in world_descs_. Removing a world from
+        // skylight_states_ destroys its ScopedConsoleVariable, so r.SkylightUpdateEveryFrame is restored when the
+        // last world is removed.
         //
 
-        if (!skylight_state_.empty()) {
+        if (!skylight_states_.empty()) {
             float delta_seconds = FApp::GetDeltaTime();
 
             std::vector<std::string> completed;
-            for (auto& [name, remaining] : skylight_state_) {
-                remaining -= delta_seconds;
-                if (remaining <= 0.0f) {
+            for (auto& [name, skylight_state] : skylight_states_) {
+                skylight_state.remaining_seconds_ -= delta_seconds;
+                if (skylight_state.remaining_seconds_ <= 0.0f) {
                     completed.push_back(name);
                 }
             }
@@ -270,46 +275,24 @@ private:
             }
 
             for (const auto& name : completed) {
-                Std::remove(skylight_state_, name);
+                Std::remove(skylight_states_, name);
                 SP_ASSERT(Std::containsKey(world_descs_, name));
 
                 SP_LOG("    Marking world as initialized: ", name);
                 world_descs_.at(name).is_initialized_internal_ = true;
             }
-
-            if (skylight_state_.empty()) {
-                SP_LOG("    Restoring skylight updates...");
-                restoreSkylightCVar();
-            }
         }
     }
 
-    void setSkylightCVar()
+    struct SkylightState
     {
-        IConsoleVariable* cvar = IConsoleManager::Get().FindConsoleVariable(Unreal::toTCharPtr("r.SkylightUpdateEveryFrame"));
-        SP_ASSERT(cvar);
-        skylight_previous_cvar_value_ = cvar->GetInt();
-
-        SP_LOG("    Old value of r.SkylightUpdateEveryFrame: ", skylight_previous_cvar_value_);
-        SP_LOG("    New value of r.SkylightUpdateEveryFrame: 1");
-        cvar->Set(1);
-    }
-
-    void restoreSkylightCVar()
-    {
-        IConsoleVariable* cvar = IConsoleManager::Get().FindConsoleVariable(Unreal::toTCharPtr("r.SkylightUpdateEveryFrame"));
-        SP_ASSERT(cvar);
-
-        SP_LOG("    Setting r.SkylightUpdateEveryFrame: ", skylight_previous_cvar_value_);
-        cvar->Set(skylight_previous_cvar_value_);
-    }
+        float remaining_seconds_ = 0.0f;
+        ScopedConsoleVariable scoped_console_variable_;
+    };
 
     int64_t current_world_id_ = 1;
     std::map<std::string, SpWorldDesc> world_descs_;
-
-    // per-world remaining seconds for skylight update; cvar restored when map goes empty
-    int skylight_previous_cvar_value_ = -1;
-    std::map<std::string, float> skylight_state_;
+    std::map<std::string, SkylightState> skylight_states_;
 
     FDelegateHandle post_world_initialization_handle_;
     FDelegateHandle world_initialized_actors_handle_;

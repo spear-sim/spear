@@ -41,7 +41,7 @@ assert __can_import_spear_ext__ + __can_import_unreal__ <= 1
 # import a curated set of functions directly into the spear namespace
 from .utils.config_utils import get_config
 from .utils.func_utils import to_case_insensitive, to_case_sensitive, pprint
-from .utils.func_utils import get_unreal_struct, get_unreal_class, get_unreal_object
+from .utils.func_utils import get_unreal_struct, get_unreal_class, get_unreal_object, get_scoped_console_variable
 from .utils.func_utils import to_unreal_proxy, to_unreal_struct, to_unreal_class, to_unreal_object
 from .utils.func_utils import to_handle, to_handle_from_string, to_long_string_from_handle, to_short_string_from_handle
 from .utils.func_utils import to_shared, to_data_bundle, to_packed_arrays, to_packed_array, to_json_strings, to_json_string, to_scalar
@@ -104,6 +104,13 @@ from .services.world_registry_service import WorldRegistryService
 
 # import a curated set of classes directly into the spear namespace
 from .unreal_object import UnrealStruct, UnrealClass, UnrealObject
+
+#
+# scoped_console_variable
+#
+
+# import a curated set of classes directly into the spear namespace
+from .scoped_console_variable import ScopedConsoleVariable
 
 #
 # client

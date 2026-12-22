@@ -11,6 +11,8 @@
 
 #include <boost/predef.h> // BOOST_OS_LINUX
 
+#include <string>
+
 // We include this header instead of including <HAL/Platform.h> directly in headers that are shared with code that
 // is built outside of Unreal (e.g., python_ext). SP_PLATFORM_UNREAL is 1 when building inside Unreal, and SP_PLATFORM_PURE
 // is 1 when building outside of Unreal. UnrealBuildTool defines __UNREAL__ for every module it builds. We use
@@ -63,4 +65,27 @@
         SP_EXTERN_C SPCORE_API long int __isoc23_sscanf(const char *str, const char *format, ...);
         SP_EXTERN_C SPCORE_API long int __isoc23_strtol(const char* str, char** endptr, int base);
     #endif
+#endif
+
+// Platform provides information about the running application that is constant for the lifetime of the application.
+// The application instance key has the form "<computer name>:<GUID>" and uniquely identifies the running application
+// instance, even across different machines (or containers) that might have the same computer name and process ID. The
+// GUID is what makes the key unique, and we also include the computer name for diagnostic purposes.
+
+#if SP_PLATFORM_UNREAL
+    class SPCORE_API Platform
+    {
+    public:
+        Platform() = delete;
+        ~Platform() = delete;
+
+        static void initialize();
+        static void terminate();
+
+        static std::string getApplicationInstanceKey();
+
+    private:
+        inline static bool s_initialized_ = false;
+        inline static std::string s_application_instance_key_;
+    };
 #endif

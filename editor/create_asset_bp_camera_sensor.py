@@ -160,6 +160,64 @@ engine_show_flag_settings["lighting_only_diffuse_color"] = \
     unreal.EngineShowFlagsSetting(show_flag_name="VolumetricLightmap", enabled=False)
 ]
 
+# sp_proxy_ids == disable_all + Translucency=False
+
+#
+# Proxy materials are always opaque, so the only translucent geometry in an SP proxy ID capture is translucent hair
+# cards. The renderer would draw them with their own lit materials, blending them into the proxy IDs behind them, and
+# ProxyRenderer::renderHairCardsAndMeshesAsSpProxyIds_RenderThread(...) would not overwrite pixels whose opacity is at
+# or below its opacity threshold. So we disable translucency, and ProxyRenderer asserts that it's disabled.
+#
+
+engine_show_flag_settings["sp_proxy_ids"] = \
+[
+    unreal.EngineShowFlagsSetting(show_flag_name="AmbientCubemap", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="AmbientOcclusion", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="AntiAliasing", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="Atmosphere", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="Bloom", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="CameraImperfections", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="ColorGrading", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="DepthOfField", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="DistanceFieldAO", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="DynamicShadows", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="EyeAdaptation", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="Fog", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="Grain", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="HighResScreenshotMask", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="HitProxies", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="HMDDistortion", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="IndirectLightingCache", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="LensFlares", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="LightFunctions", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="Lighting", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="LightShafts", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="LocalExposure", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="LumenGlobalIllumination", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="LumenReflections", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="MegaLights", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="MotionBlur", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="OnScreenDebug", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="PostProcessing", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="PostProcessMaterial", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="ReflectionEnvironment", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="ScreenPercentage", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="ScreenSpaceReflections", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="SeparateTranslucency", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="ShaderPrint", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="SkyLighting", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="StereoRendering", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="TemporalAA", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="TexturedLightProfiles", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="ToneCurve", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="Tonemapper", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="Translucency", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="Vignette", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="VirtualShadowMapPersistentData", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="VolumetricFog", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="VolumetricLightmap", enabled=False)
+]
+
 #
 # Show flags for multiple components
 #
@@ -471,7 +529,7 @@ blueprint_desc = \
             "num_channels_per_pixel": 4,
             "channel_data_type": unreal.SpArrayDataType.FLOAT16,
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
-            "show_flag_settings": engine_show_flag_settings["disable_all"],
+            "show_flag_settings": engine_show_flag_settings["sp_proxy_ids"],
             "proxy_mesh_component_manager_class": unreal.SpProxyIdsComponentManager,
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA16F
         },
@@ -483,7 +541,7 @@ blueprint_desc = \
             "num_channels_per_pixel": 4,
             "channel_data_type": unreal.SpArrayDataType.U_INT8,
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
-            "show_flag_settings": engine_show_flag_settings["disable_all"],
+            "show_flag_settings": engine_show_flag_settings["sp_proxy_ids"],
             "proxy_mesh_component_manager_class": unreal.SpProxyIdsComponentManager,
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA8,
             "texture_render_target_srgb": False,

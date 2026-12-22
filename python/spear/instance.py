@@ -215,6 +215,16 @@ class Instance():
                 uclass=uclass,
                 with_sp_funcs=with_sp_funcs)
 
+        def get_scoped_console_variable(self, name, value=None, verbose=False, set_by_flags=None, tag="", set_with_current_priority=None):
+            return spear.get_scoped_console_variable(
+                unreal_service=self.unreal_service,
+                name=name,
+                value=value,
+                verbose=verbose,
+                set_by_flags=set_by_flags,
+                tag=tag,
+                set_with_current_priority=set_with_current_priority)
+
         #
         # invalidate() is a context manager that must wrap any call that destroys the current world, e.g.,
         # OpenLevel(...) or LoadLevel(...). On entry, we unregister the world on the server, so it is no
@@ -244,7 +254,6 @@ class Instance():
         def rebuild(self, unreal_service=None):
             self.unreal_service.rebuild_cache(unreal_service=unreal_service)
             self.class_default_object_service.invalidate_cache()
-            self.console_service.invalidate_cache()
 
         # called from Instance.get_game(), Instance.get_editor(), and invalidate(), most users don't need to call this function directly
         def set_world(self, world):
@@ -735,7 +744,7 @@ class Instance():
 
     def is_running(self):
         try:
-            connected = self.engine_globals_service.ping() == "ping"
+            connected = self._engine_service.ping() == "ping"
             return connected
         except Exception:
             pass # no need to log exception because this case is expected when the Unreal executable is no longer running

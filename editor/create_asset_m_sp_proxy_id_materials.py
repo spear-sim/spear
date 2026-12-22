@@ -7,7 +7,7 @@ import spear
 import unreal
 
 
-material_dir = "/SpContent/Materials"
+material_dir = "/SpCore/Materials"
 
 asset_tools = unreal.AssetToolsHelpers.get_asset_tools()
 editor_asset_subsystem = unreal.get_editor_subsystem(unreal.EditorAssetSubsystem)

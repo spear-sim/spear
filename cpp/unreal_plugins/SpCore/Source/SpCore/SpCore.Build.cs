@@ -13,7 +13,7 @@ public class SpCore : SpModuleRules
     {
         SP_LOG_CURRENT_FUNCTION();
 
-        PublicDependencyModuleNames.AddRange(new string[] {});
+        PublicDependencyModuleNames.AddRange(new string[] {"HairStrandsCore"});
         PrivateDependencyModuleNames.AddRange(new string[] {});
 
         // We only add our third-party libraries here, because all of our other modules depend on SpCore and

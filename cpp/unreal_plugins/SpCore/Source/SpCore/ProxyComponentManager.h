@@ -75,8 +75,8 @@ class UWorld;
 //     static void forEachNonProxyComponentType(const TFunc& func)
 //     bool shouldCreateProxiesForComponent(TComponent* non_proxy_component)
 //     bool shouldDestroyProxiesForComponent(TComponent* non_proxy_component)
-//     TDerivedProxyComponentData createProxyComponents(TComponent* non_proxy_component, uint32_t non_proxy_component_id)
-//     void destroyProxyComponents(TDerivedProxyComponentData* proxy_component_data)
+//     TDerivedProxyComponentData createProxyComponents(uint32_t non_proxy_component_id, TComponent* non_proxy_component)
+//     void destroyProxyComponents<TComponent>(uint32_t non_proxy_component_id, TDerivedProxyComponentData* proxy_component_data)
 //     void flushProxyComponents(TDerivedProxyComponentData* proxy_component_data)
 //     UWorld* getWorld()
 //     AActor* getOwner()
@@ -518,7 +518,10 @@ private:
 
         for (auto& [non_proxy_component_name, non_proxy_component] : non_proxy_components) {
             if (Config::get<bool>("SP_CORE.PROXY_COMPONENT_MANAGER.VERBOSE")) {
-                SP_LOG("Creating proxy components for non-proxy component: ", non_proxy_component_name);
+                SP_LOG("Creating proxy components for non-proxy component:");
+                for (auto& token : Std::tokenize(non_proxy_component_name, ":")) {
+                    SP_LOG("    ", token);
+                }
             }
 
             SP_ASSERT(!Std::containsKey(valid_non_proxy_component_descs, non_proxy_component_name));
@@ -530,7 +533,7 @@ private:
             non_proxy_component_desc.id_                   = non_proxy_component_id;
             non_proxy_component_desc.name_                 = non_proxy_component_name;
             non_proxy_component_desc.component_            = non_proxy_component;
-            non_proxy_component_desc.proxy_component_data_ = getPtr()->createProxyComponents(non_proxy_component);
+            non_proxy_component_desc.proxy_component_data_ = getPtr()->createProxyComponents(non_proxy_component_id, non_proxy_component);
 
             Std::insert(non_proxy_component_ids_, non_proxy_component_id);
             Std::insert(valid_non_proxy_component_descs, non_proxy_component_name, std::move(non_proxy_component_desc));
@@ -556,7 +559,10 @@ private:
 
         for (auto& non_proxy_component_name : non_proxy_component_names) {
             if (Config::get<bool>("SP_CORE.PROXY_COMPONENT_MANAGER.VERBOSE")) {
-                SP_LOG("Destroying proxy components for non-proxy component: ", non_proxy_component_name);
+                SP_LOG("Destroying proxy components for non-proxy component:");
+                for (auto& token : Std::tokenize(non_proxy_component_name, ":")) {
+                    SP_LOG("    ", token);
+                }
             }
 
             SP_ASSERT(Std::containsKey(valid_non_proxy_component_descs, non_proxy_component_name));
@@ -571,7 +577,8 @@ private:
             non_proxy_component_desc.unregister_frame_counter_ = unregister_delay_frames_;
             non_proxy_component_desc.component_                = nullptr;
 
-            getPtr()->destroyProxyComponents(&non_proxy_component_desc.proxy_component_data_);
+            // TComponent can't be deduced from the arguments, because the non-proxy component might already be destroyed.
+            getPtr()->template destroyProxyComponents<TComponent>(non_proxy_component_desc.id_, &non_proxy_component_desc.proxy_component_data_);
 
             uint32_t non_proxy_component_id = non_proxy_component_desc.id_;
             Std::insert(invalid_non_proxy_component_descs, non_proxy_component_id, std::move(non_proxy_component_desc));
@@ -596,7 +603,10 @@ private:
             NonProxyComponentDesc invalid_non_proxy_component_desc = std::move(invalid_non_proxy_component_descs.at(invalid_non_proxy_component_id));
 
             if (Config::get<bool>("SP_CORE.PROXY_COMPONENT_MANAGER.VERBOSE")) {
-                SP_LOG("Unregistering non-proxy component: ", invalid_non_proxy_component_desc.name_);
+                SP_LOG("Unregistering non-proxy component:");
+                for (auto& token : Std::tokenize(invalid_non_proxy_component_desc.name_, ":")) {
+                    SP_LOG("    ", token);
+                }
             }
 
             getPtr()->flushProxyComponents(&invalid_non_proxy_component_desc.proxy_component_data_);

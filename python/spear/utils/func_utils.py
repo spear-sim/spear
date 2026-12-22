@@ -98,6 +98,22 @@ class Service():
             with_sp_funcs=with_sp_funcs)
 
     #
+    # Helper function for derived service types to construct a ScopedConsoleVariable, see
+    # python/spear/scoped_console_variable.py.
+    #
+
+    def get_scoped_console_variable(self, name, value=None, verbose=False, set_by_flags=None, tag="", set_with_current_priority=None):
+        assert self.unreal_service is not None
+        return spear.get_scoped_console_variable(
+            unreal_service=self.unreal_service,
+            name=name,
+            value=value,
+            verbose=verbose,
+            set_by_flags=set_by_flags,
+            tag=tag,
+            set_with_current_priority=set_with_current_priority)
+
+    #
     # Helper functions for converting entry point return values to values, handles, or proxy types, according to the
     # as_value, as_handle, and as_unreal_* arguments that derived services expose to users. to_unreal_proxy(...)
     # converts a spear.PropertyValue, and uses its type_id to decide whether to convert it to a proxy type if none of
@@ -603,6 +619,16 @@ def get_unreal_object(unreal_service, sp_func_service, config, uobject, uclass, 
         uobject=uobject,
         uclass=uclass,
         with_sp_funcs=with_sp_funcs)
+
+def get_scoped_console_variable(unreal_service, name, value=None, verbose=False, set_by_flags=None, tag="", set_with_current_priority=None):
+    return spear.ScopedConsoleVariable(
+        unreal_service=unreal_service,
+        name=name,
+        value=value,
+        verbose=verbose,
+        set_by_flags=set_by_flags,
+        tag=tag,
+        set_with_current_priority=set_with_current_priority)
 
 
 #

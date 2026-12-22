@@ -942,23 +942,56 @@ class UnrealService(spear.Service):
     def find_console_variable_by_name(self, console_variable_name):
         return self.entry_point_caller.call_on_game_thread("find_console_variable_by_name", None, console_variable_name)
 
-    def get_console_variable_value_as_bool(self, cvar):
-        cvar = spear.to_handle(obj=cvar)
-        return self.entry_point_caller.call_on_game_thread("get_console_variable_value_as_bool", None, cvar)
+    # Returns "bool", "int", "float", or "string", see Unreal::getConsoleVariableTypeAsString(...) in
+    # cpp/unreal_plugins/SpCore/Source/SpCore/Unreal.h.
 
-    def get_console_variable_value_as_int(self, cvar):
+    def get_console_variable_type_by_handle(self, cvar):
         cvar = spear.to_handle(obj=cvar)
-        return self.entry_point_caller.call_on_game_thread("get_console_variable_value_as_int", None, cvar)
+        return self.entry_point_caller.call_on_game_thread("get_console_variable_type_by_handle", None, cvar)
 
-    def get_console_variable_value_as_float(self, cvar):
+    def get_console_variable_type_by_name(self, console_variable_name):
+        return self.entry_point_caller.call_on_game_thread("get_console_variable_type_by_name", None, console_variable_name)
+
+    # Returns a list containing a single flag (e.g., ["ECVF_SetByCode"]) that can be passed directly to
+    # set_console_variable_value_by_*(...) as set_by_flags. Unreal defines ECVF_SetByConstructor and ECVF_Default with
+    # the same value, so ECVF_SetByConstructor is returned as ECVF_Default.
+
+    def get_console_variable_set_by_flags_by_handle(self, cvar):
         cvar = spear.to_handle(obj=cvar)
-        return self.entry_point_caller.call_on_game_thread("get_console_variable_value_as_float", None, cvar)
+        return self.entry_point_caller.call_on_game_thread("get_console_variable_set_by_flags_by_handle", None, cvar)
 
-    def get_console_variable_value_as_string(self, cvar):
+    def get_console_variable_set_by_flags_by_name(self, console_variable_name):
+        return self.entry_point_caller.call_on_game_thread("get_console_variable_set_by_flags_by_name", None, console_variable_name)
+
+    def get_console_variable_value_by_handle_as_bool(self, cvar):
         cvar = spear.to_handle(obj=cvar)
-        return self.entry_point_caller.call_on_game_thread("get_console_variable_value_as_string", None, cvar)
+        return self.entry_point_caller.call_on_game_thread("get_console_variable_value_by_handle_as_bool", None, cvar)
 
-    def set_console_variable_value(self, cvar, value, set_by_flags=None, tag="", set_with_current_priority=None):
+    def get_console_variable_value_by_handle_as_int(self, cvar):
+        cvar = spear.to_handle(obj=cvar)
+        return self.entry_point_caller.call_on_game_thread("get_console_variable_value_by_handle_as_int", None, cvar)
+
+    def get_console_variable_value_by_handle_as_float(self, cvar):
+        cvar = spear.to_handle(obj=cvar)
+        return self.entry_point_caller.call_on_game_thread("get_console_variable_value_by_handle_as_float", None, cvar)
+
+    def get_console_variable_value_by_handle_as_string(self, cvar):
+        cvar = spear.to_handle(obj=cvar)
+        return self.entry_point_caller.call_on_game_thread("get_console_variable_value_by_handle_as_string", None, cvar)
+
+    def get_console_variable_value_by_name_as_bool(self, console_variable_name):
+        return self.entry_point_caller.call_on_game_thread("get_console_variable_value_by_name_as_bool", None, console_variable_name)
+
+    def get_console_variable_value_by_name_as_int(self, console_variable_name):
+        return self.entry_point_caller.call_on_game_thread("get_console_variable_value_by_name_as_int", None, console_variable_name)
+
+    def get_console_variable_value_by_name_as_float(self, console_variable_name):
+        return self.entry_point_caller.call_on_game_thread("get_console_variable_value_by_name_as_float", None, console_variable_name)
+
+    def get_console_variable_value_by_name_as_string(self, console_variable_name):
+        return self.entry_point_caller.call_on_game_thread("get_console_variable_value_by_name_as_string", None, console_variable_name)
+
+    def set_console_variable_value_by_handle(self, cvar, value, set_by_flags=None, tag="", set_with_current_priority=None):
         cvar = spear.to_handle(obj=cvar)
         value = spear.to_scalar(obj=value) # convert NumPy scalars to Python scalars, so we can dispatch on value's type below
 
@@ -970,25 +1003,55 @@ class UnrealService(spear.Service):
         if set_with_current_priority:
             assert set_by_flags is None
             if isinstance(value, bool):
-                return self.entry_point_caller.call_on_game_thread("set_console_variable_value_with_current_priority_from_bool", None, cvar, value, tag)
+                return self.entry_point_caller.call_on_game_thread("set_console_variable_value_with_current_priority_by_handle_from_bool", None, cvar, value, tag)
             elif isinstance(value, numbers.Integral):
-                return self.entry_point_caller.call_on_game_thread("set_console_variable_value_with_current_priority_from_int", None, cvar, value, tag)
+                return self.entry_point_caller.call_on_game_thread("set_console_variable_value_with_current_priority_by_handle_from_int", None, cvar, value, tag)
             elif isinstance(value, float):
-                return self.entry_point_caller.call_on_game_thread("set_console_variable_value_with_current_priority_from_float", None, cvar, value, tag)
+                return self.entry_point_caller.call_on_game_thread("set_console_variable_value_with_current_priority_by_handle_from_float", None, cvar, value, tag)
             elif isinstance(value, str):
-                return self.entry_point_caller.call_on_game_thread("set_console_variable_value_with_current_priority_from_string", None, cvar, value, tag)
+                return self.entry_point_caller.call_on_game_thread("set_console_variable_value_with_current_priority_by_handle_from_string", None, cvar, value, tag)
             else:
                 assert False
         else:
             set_by_flags = set_by_flags if set_by_flags is not None else ["ECVF_SetByCode"]
             if isinstance(value, bool):
-                return self.entry_point_caller.call_on_game_thread("set_console_variable_value_from_bool", None, cvar, value, set_by_flags, tag)
+                return self.entry_point_caller.call_on_game_thread("set_console_variable_value_by_handle_from_bool", None, cvar, value, set_by_flags, tag)
             elif isinstance(value, numbers.Integral):
-                return self.entry_point_caller.call_on_game_thread("set_console_variable_value_from_int", None, cvar, value, set_by_flags, tag)
+                return self.entry_point_caller.call_on_game_thread("set_console_variable_value_by_handle_from_int", None, cvar, value, set_by_flags, tag)
             elif isinstance(value, float):
-                return self.entry_point_caller.call_on_game_thread("set_console_variable_value_from_float", None, cvar, value, set_by_flags, tag)
+                return self.entry_point_caller.call_on_game_thread("set_console_variable_value_by_handle_from_float", None, cvar, value, set_by_flags, tag)
             elif isinstance(value, str):
-                return self.entry_point_caller.call_on_game_thread("set_console_variable_value_from_string", None, cvar, value, set_by_flags, tag)
+                return self.entry_point_caller.call_on_game_thread("set_console_variable_value_by_handle_from_string", None, cvar, value, set_by_flags, tag)
+            else:
+                assert False
+
+    def set_console_variable_value_by_name(self, console_variable_name, value, set_by_flags=None, tag="", set_with_current_priority=None):
+        value = spear.to_scalar(obj=value) # convert NumPy scalars to Python scalars, so we can dispatch on value's type below
+
+        # See set_console_variable_value_by_handle(...).
+
+        if set_with_current_priority:
+            assert set_by_flags is None
+            if isinstance(value, bool):
+                return self.entry_point_caller.call_on_game_thread("set_console_variable_value_with_current_priority_by_name_from_bool", None, console_variable_name, value, tag)
+            elif isinstance(value, numbers.Integral):
+                return self.entry_point_caller.call_on_game_thread("set_console_variable_value_with_current_priority_by_name_from_int", None, console_variable_name, value, tag)
+            elif isinstance(value, float):
+                return self.entry_point_caller.call_on_game_thread("set_console_variable_value_with_current_priority_by_name_from_float", None, console_variable_name, value, tag)
+            elif isinstance(value, str):
+                return self.entry_point_caller.call_on_game_thread("set_console_variable_value_with_current_priority_by_name_from_string", None, console_variable_name, value, tag)
+            else:
+                assert False
+        else:
+            set_by_flags = set_by_flags if set_by_flags is not None else ["ECVF_SetByCode"]
+            if isinstance(value, bool):
+                return self.entry_point_caller.call_on_game_thread("set_console_variable_value_by_name_from_bool", None, console_variable_name, value, set_by_flags, tag)
+            elif isinstance(value, numbers.Integral):
+                return self.entry_point_caller.call_on_game_thread("set_console_variable_value_by_name_from_int", None, console_variable_name, value, set_by_flags, tag)
+            elif isinstance(value, float):
+                return self.entry_point_caller.call_on_game_thread("set_console_variable_value_by_name_from_float", None, console_variable_name, value, set_by_flags, tag)
+            elif isinstance(value, str):
+                return self.entry_point_caller.call_on_game_thread("set_console_variable_value_by_name_from_string", None, console_variable_name, value, set_by_flags, tag)
             else:
                 assert False
 

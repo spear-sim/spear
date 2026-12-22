@@ -373,9 +373,13 @@ enum class ESpConsoleVariableFlags
     ECVF_SetByGameSetting         = Unreal::getConstEnumValue(EConsoleVariableFlags::ECVF_SetByGameSetting),
     ECVF_SetByProjectSetting      = Unreal::getConstEnumValue(EConsoleVariableFlags::ECVF_SetByProjectSetting),
     ECVF_SetBySystemSettingsIni   = Unreal::getConstEnumValue(EConsoleVariableFlags::ECVF_SetBySystemSettingsIni),
+    ECVF_SetByPluginLowPriority   = Unreal::getConstEnumValue(EConsoleVariableFlags::ECVF_SetByPluginLowPriority),
     ECVF_SetByDeviceProfile       = Unreal::getConstEnumValue(EConsoleVariableFlags::ECVF_SetByDeviceProfile),
+    ECVF_SetByPluginHighPriority  = Unreal::getConstEnumValue(EConsoleVariableFlags::ECVF_SetByPluginHighPriority),
     ECVF_SetByGameOverride        = Unreal::getConstEnumValue(EConsoleVariableFlags::ECVF_SetByGameOverride),
     ECVF_SetByConsoleVariablesIni = Unreal::getConstEnumValue(EConsoleVariableFlags::ECVF_SetByConsoleVariablesIni),
+    ECVF_SetByHotfix              = Unreal::getConstEnumValue(EConsoleVariableFlags::ECVF_SetByHotfix),
+    ECVF_SetByPreview             = Unreal::getConstEnumValue(EConsoleVariableFlags::ECVF_SetByPreview),
     ECVF_SetByCommandline         = Unreal::getConstEnumValue(EConsoleVariableFlags::ECVF_SetByCommandline),
     ECVF_SetByCode                = Unreal::getConstEnumValue(EConsoleVariableFlags::ECVF_SetByCode),
     ECVF_SetByConsole             = Unreal::getConstEnumValue(EConsoleVariableFlags::ECVF_SetByConsole)

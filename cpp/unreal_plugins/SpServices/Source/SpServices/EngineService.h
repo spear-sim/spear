@@ -15,23 +15,29 @@
 #include <exception>
 #include <future>      // std::future_status, std::promise
 #include <map>
+#include <memory>      // std::unique_ptr
 #include <mutex>       // std::lock_guard, std::unique_lock
 #include <ranges>      // std::views::transform
+#include <stdexcept>   // std::runtime_error
 #include <string>
 #include <thread>
 #include <type_traits> // std::invoke_result_t, std::is_void_v
 #include <utility>     // std::make_pair, std::move, std::pair
 #include <vector>
 
-#include <boost/predef.h> // BOOST_COMP_CLANG, BOOST_COMP_MSVC
+#include <boost/predef.h> // BOOST_COMP_CLANG, BOOST_COMP_MSVC, BOOST_ENDIAN_BIG_BYTE, BOOST_ENDIAN_LITTLE_BYTE
 
 #if BOOST_COMP_MSVC
     #include <format>
 #endif
 
+#include <GenericPlatform/GenericPlatformMisc.h> // FGenericPlatformMisc
+#include <HAL/PlatformProcess.h>                 // FPlatformProcess
+
 #include "SpCore/Assert.h"
 #include "SpCore/Boost.h"
 #include "SpCore/Log.h"
+#include "SpCore/Platform.h"
 #include "SpCore/Std.h"
 #include "SpCore/Unreal.h"
 
@@ -152,18 +158,18 @@
 //
 // Error handling
 //
-// If an exception occurs in a game thread or worker thread entry point during a transaction, EngineService enters an
-// error state. However, EngineService only reports its error state to Python at well-defined points in the transaction,
-// (e.g., via the return values of "engine_service.execute_frame" and "engine_service.end_frame"). So, if the user's
-// Python code is in the middle of a transaction when the error occurs, the SPEAR Python library can't stop it
-// immediately, and the user's Python code will continue calling entry points until it reaches the end of its current
-// instance.begin_frame() or instance.end_frame() context. To handle these in-flight calls despite being in an error
-// state, the wrapper lambdas that wrap each game-thread entry point immediately return default-constructed values
-// without scheduling any additional work. Likewise, any work that was already scheduled before the error occurred
-// immediately returns a default-constructed value when it executes on the game thread. Eventually, once the error state
-// has propagated to Python, the SPEAR Python library will conclude the transaction and assert. By design, the only way
-// to reset the server's error state is to call the "engine_service.initialize" entry point, which will happen
-// automatically when the user's Python code creates a new instance.
+// If an exception occurs in a game thread or worker thread entry point during a transaction, EngineService logs it,
+// enters an error state, and rethrows it. If the exception occurs on the game thread, the exception is stored in the
+// entry point's future and rethrown on the worker thread when the worker thread gets the future's result. Either way,
+// rpclib sends the exception's message back to the client as an error response, and the SPEAR Python library raises
+// it as a Python exception, so the user's Python code stops immediately (unless the user's Python code catches the
+// exception). The instance.begin_frame() and instance.end_frame() context managers conclude the transaction as the
+// exception propagates through them. Any calls that arrive while EngineService is in an error state (e.g., if the
+// user's Python code catches the exception and keeps calling entry points) also raise exceptions immediately without
+// scheduling any additional work. Likewise, any work that was already scheduled before the error occurred raises an
+// exception without executing when it executes on the game thread. By design, the only way to reset the server's
+// error state is to call the "engine_service.initialize" entry point, which will happen automatically when the user's
+// Python code creates a new instance.
 //
 // If the user's Python code exits in the middle of a transaction, the game thread can be stalled indefinitely, waiting
 // for work that will never arrive. To handle this case, a watchdog thread enters the error state and releases the game
@@ -327,6 +333,47 @@ public:
 
         bindFuncToExecuteOnWorkerThread("engine_service", "get_entry_point_signature_descs", [this]() -> std::map<std::string, SpFuncSignatureDesc> {
             return func_signature_registry_.getFuncSignatureDescs();
+        });
+
+        //
+        // Low-level entry points that clients call directly, e.g., to validate a connection before calling
+        // engine_service.initialize, or to request an exit after calling engine_service.terminate.
+        //
+        // Calling FGenericPlatformMisc::RequestExit(...) from the worker thread is technically undefined behavior
+        // because there isn't a happens-before relationship when accessing Unreal's underlying global variable from
+        // multiple threads. But this undefined behavior is benign in practice, because as long as the write operation
+        // from the worker thread is eventually visible on the game thread, the overall system behavior is correct.
+        //
+
+        bindFuncToExecuteOnWorkerThread("engine_service", "ping", [this]() -> std::string {
+            return "ping";
+        });
+
+        bindFuncToExecuteOnWorkerThread("engine_service", "get_current_process_id", [this]() -> int64_t {
+            return static_cast<int64_t>(FPlatformProcess::GetCurrentProcessId());
+        });
+
+        bindFuncToExecuteOnWorkerThread("engine_service", "request_exit", [this](bool force) -> void {
+            FGenericPlatformMisc::RequestExit(force);
+        });
+
+        //
+        // Entry points for querying data that is constant for the lifetime of the server.
+        //
+
+        bindFuncToExecuteOnWorkerThread("engine_service", "get_application_instance_key", [this]() -> std::string {
+            return Platform::getApplicationInstanceKey();
+        });
+
+        bindFuncToExecuteOnWorkerThread("engine_service", "get_byte_order", [this]() -> std::string {
+            SP_ASSERT(BOOST_ENDIAN_BIG_BYTE + BOOST_ENDIAN_LITTLE_BYTE == 1);
+            if (BOOST_ENDIAN_BIG_BYTE) {
+                return "big";
+            } else if (BOOST_ENDIAN_LITTLE_BYTE) {
+                return "little";
+            } else {
+                return "";
+            }
         });
 
         //
@@ -1092,7 +1139,12 @@ private:
         };
     }
 
-    // Called from the worker thread and the game thread to execute a function in a try-catch block.
+    // Called from the worker thread and the game thread to execute a function in a try-catch block. If an
+    // exception is thrown, we log it, set the error state, and rethrow it. On the game thread, the rethrown
+    // exception is caught by the std::packaged_task that executes the function (see WorkQueue::scheduleFunc(...)),
+    // and stored in the corresponding future, so it is rethrown on the worker thread when the worker thread gets
+    // the future's result. On the worker thread, the rethrown exception is caught by rpclib and sent back to the
+    // client as an error response (see RpcServer::RpcServer(...)), so the client can rethrow it.
 
     template <typename TFunc>
     auto executeFuncInTryCatch(const std::string& thread_name, const std::string& func_name, bool return_early_if_error, const TFunc& func)
@@ -1100,8 +1152,8 @@ private:
         using TReturn = std::invoke_result_t<TFunc>;
 
         if (return_early_if_error && request_error_) {
-            SP_LOG(thread_name, ": ERROR: In an error state when attempting to execute ", func_name, ", returning a default-constructed return value...");
-            return TReturn();
+            SP_LOG(thread_name, ": ERROR: In an error state when attempting to execute ", func_name, ", throwing an exception...");
+            throw std::runtime_error(thread_name + ": In an error state when attempting to execute " + func_name + ".");
         }
 
         try {
@@ -1120,17 +1172,14 @@ private:
         } catch (const std::exception& e) {
             SP_LOG_CURRENT_FUNCTION();
             SP_LOG(thread_name, ": ERROR: Caught exception when executing ", func_name, ": ", e.what());
+            request_error_ = true;
+            throw;
         } catch (...) {
             SP_LOG_CURRENT_FUNCTION();
             SP_LOG(thread_name, ": ERROR: Caught unknown exception when executing ", func_name, ".");
+            request_error_ = true;
+            throw;
         }
-
-        // If we get this far, an exception has occurred, so set the error state and return a
-        // default-constructed object.
-
-        request_error_ = true;
-
-        return TReturn();
     }
 
     // Called from the worker thread at the start of engine_service.initialize and engine_service.terminate, so it's
@@ -1271,16 +1320,17 @@ private:
         }
     }
 
+    // If the future's task threw an exception, get() rethrows it. We transfer ownership of the std::future to a
+    // std::unique_ptr before calling get(), so the std::future is destroyed even if get() throws.
+
     template <typename TReturn>
     static TReturn destroyFuture(SpFuture& future)
     {
         if (future.future_ptr_) {
             SP_ASSERT(future.type_id_ == Std::getTypeIdString<TReturn>());
-            std::future<TReturn>* future_ptr = static_cast<std::future<TReturn>*>(future.future_ptr_);
-            TReturn result = future_ptr->get();
-            delete future_ptr;
+            std::unique_ptr<std::future<TReturn>> future_ptr(static_cast<std::future<TReturn>*>(future.future_ptr_));
             future.future_ptr_ = nullptr;
-            return result;
+            return future_ptr->get();
         } else {
             SP_LOG("ERROR: Attempting to destroy a default-constructed SpFuture, returning a default-constructed return value...");
             return TReturn();
@@ -1292,10 +1342,9 @@ private:
     {
         if (future.future_ptr_) {
             SP_ASSERT(future.type_id_ == Std::getTypeIdString<void>());
-            std::future<void>* future_ptr = static_cast<std::future<void>*>(future.future_ptr_);
-            future_ptr->get();
-            delete future_ptr;
+            std::unique_ptr<std::future<void>> future_ptr(static_cast<std::future<void>*>(future.future_ptr_));
             future.future_ptr_ = nullptr;
+            future_ptr->get();
         } else {
             SP_LOG("ERROR: Attempting to destroy a default-constructed SpFuture, returning...");
         }

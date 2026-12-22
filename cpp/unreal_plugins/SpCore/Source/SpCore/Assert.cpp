@@ -20,7 +20,7 @@
 #include <cstdlib> // std::abort, std::exit
 #include <limits>  // std::numeric_limits
 #include <mutex>   // std::lock_guard, std::recursive_mutex
-#include <string>  // std::string
+#include <string>
 
 #include "SpCore/Boost.h"
 #include "SpCore/Log.h"
@@ -176,8 +176,7 @@ namespace {
 
     // We call Log::logStringToUnreal(...) directly here, rather than SP_LOG_NO_PREFIX(...), because we
     // already wrote this same content to stdout via vfprintf(...) above; SP_LOG_NO_PREFIX(...) would write
-    // it to stdout a second time in addition to routing it to UE_LOG. logStringToUnreal(...) is a no-op
-    // unless we're in editor mode via GUI, so we don't need to duplicate that condition here ourselves.
+    // it to stdout a second time in addition to routing it to UE_LOG.
     #if SP_PLATFORM_UNREAL
     {
       char buffer[PPK_ASSERT_MESSAGE_BUFFER_SIZE];

@@ -16,6 +16,7 @@
 #include <map>
 #include <memory>    // std::make_unique, std::unique_ptr
 #include <mutex>     // std::lock_guard, std::unique_lock
+#include <stdexcept> // std::runtime_error
 #include <string>
 #include <thread>
 #include <utility>   // std::move
@@ -64,14 +65,14 @@ public:
     {
         if (!suppress_default_logging_) { SP_LOG_CURRENT_FUNCTION(); }
         SP_ASSERT(client_);
-        return client_->call("engine_globals_service.call_sync_on_worker_thread.ping").get().as<std::string>();
+        return client_->call("engine_service.call_sync_on_worker_thread.ping").get().as<std::string>();
     }
 
     int64_t getCurrentProcessId()
     {
         if (!suppress_default_logging_) { SP_LOG_CURRENT_FUNCTION(); }
         SP_ASSERT(client_);
-        return client_->call("engine_globals_service.call_sync_on_worker_thread.get_current_process_id").get().as<int64_t>();
+        return client_->call("engine_service.call_sync_on_worker_thread.get_current_process_id").get().as<int64_t>();
     }
 
     void initialize()
@@ -140,7 +141,7 @@ public:
         SP_ASSERT(initialized_);
         requestStopWatchdog();
         initialized_ = false;
-        client_->send("engine_globals_service.call_sync_on_worker_thread.request_exit", force);
+        client_->send("engine_service.call_sync_on_worker_thread.request_exit", force);
         shared_memory_fence_ = nullptr;
         entry_point_signature_descs_.clear();
         entry_point_signature_type_names_.clear();
@@ -193,7 +194,11 @@ public:
         // is not local, there is no shared memory, so there is nothing to fence.
 
         // Every entry point is called via "rpc_server.call", so exceptions thrown by rpclib don't include
-        // func_name. So we catch exceptions here, optionally log func_name, and rethrow.
+        // func_name. So we catch exceptions here, optionally log func_name, and rethrow. If an entry point
+        // throws an exception on the server, the server sends the exception's message back to us as an error
+        // response (see RpcServer::RpcServer(...)), and rpclib throws an rpc::rpc_error with a generic message.
+        // In this case, we throw a new exception that includes the server's message, which nanobind converts
+        // into a Python RuntimeError.
 
         try {
             if (shared_memory_fence_) { shared_memory_fence_->fence(); }
@@ -203,6 +208,14 @@ public:
             // unpack result
             return FuncSignatureRegistry::getReturnValue(this, return_type_id, std::move(result));
 
+        } catch (rpc::rpc_error& e) {
+            const clmdep_msgpack::object& error = e.get_error().get();
+            std::string error_str = "Unknown server error.";
+            if (error.type == clmdep_msgpack::type::STR) {
+                error_str = error.as<std::string>();
+            }
+            if (!suppress_default_logging_ && verbose_exceptions_) { SP_LOG("ERROR: Caught exception when calling \"", func_name, "\": ", error_str); }
+            throw std::runtime_error("Caught exception when calling \"" + func_name + "\": " + error_str);
         } catch (const std::exception& e) {
             if (!suppress_default_logging_ && verbose_exceptions_) { SP_LOG("ERROR: Caught exception when calling \"", func_name, "\": ", e.what()); }
             throw;

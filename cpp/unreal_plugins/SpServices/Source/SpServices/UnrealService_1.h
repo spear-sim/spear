@@ -100,79 +100,150 @@ public:
 
         unreal_entry_point_binder->bindFuncToExecuteOnGameThread("unreal_service", "find_console_variable_by_name",
             [this](std::string& cvar_name) -> SpHandle {
-                return UnrealUtils::toHandle(IConsoleManager::Get().FindConsoleVariable(Unreal::toTCharPtr(cvar_name)));
+                return UnrealUtils::toHandle(Unreal::findConsoleVariable(cvar_name));
             });
 
-        unreal_entry_point_binder->bindFuncToExecuteOnGameThread("unreal_service", "get_console_variable_value_as_bool",
-            [this](SpHandle& cvar) -> bool {
-                SP_ASSERT(cvar.ptr_);
-                return UnrealUtils::toPtr<IConsoleVariable>(cvar)->GetBool();
-            });
-
-        unreal_entry_point_binder->bindFuncToExecuteOnGameThread("unreal_service", "get_console_variable_value_as_int",
-            [this](SpHandle& cvar) -> int64_t {
-                SP_ASSERT(cvar.ptr_);
-                return UnrealUtils::toPtr<IConsoleVariable>(cvar)->GetInt();
-            });
-
-        unreal_entry_point_binder->bindFuncToExecuteOnGameThread("unreal_service", "get_console_variable_value_as_float",
-            [this](SpHandle& cvar) -> float {
-                SP_ASSERT(cvar.ptr_);
-                return UnrealUtils::toPtr<IConsoleVariable>(cvar)->GetFloat();
-            });
-
-        unreal_entry_point_binder->bindFuncToExecuteOnGameThread("unreal_service", "get_console_variable_value_as_string",
+        unreal_entry_point_binder->bindFuncToExecuteOnGameThread("unreal_service", "get_console_variable_type_by_handle",
             [this](SpHandle& cvar) -> std::string {
-                SP_ASSERT(cvar.ptr_);
-                return Unreal::toStdString(UnrealUtils::toPtr<IConsoleVariable>(cvar)->GetString());
+                return Unreal::getConsoleVariableTypeAsString(UnrealUtils::toPtr<IConsoleVariable>(cvar));
             });
 
-        unreal_entry_point_binder->bindFuncToExecuteOnGameThread("unreal_service", "set_console_variable_value_from_bool",
+        unreal_entry_point_binder->bindFuncToExecuteOnGameThread("unreal_service", "get_console_variable_type_by_name",
+            [this](std::string& cvar_name) -> std::string {
+                return Unreal::getConsoleVariableTypeAsString(cvar_name);
+            });
+
+        // Returns a single flag, so the return value can be passed directly to set_console_variable_value_by_* as set_by_strings.
+        // Unreal defines ECVF_SetByConstructor and ECVF_Default with the same value, so ECVF_SetByConstructor is returned as ECVF_Default.
+
+        unreal_entry_point_binder->bindFuncToExecuteOnGameThread("unreal_service", "get_console_variable_set_by_flags_by_handle",
+            [this](SpHandle& cvar) -> std::vector<std::string> {
+                return {Unreal::getStringFromEnumValueAs<ESpConsoleVariableFlags>(Unreal::getConsoleVariableSetBy(UnrealUtils::toPtr<IConsoleVariable>(cvar)))};
+            });
+
+        unreal_entry_point_binder->bindFuncToExecuteOnGameThread("unreal_service", "get_console_variable_set_by_flags_by_name",
+            [this](std::string& cvar_name) -> std::vector<std::string> {
+                return {Unreal::getStringFromEnumValueAs<ESpConsoleVariableFlags>(Unreal::getConsoleVariableSetBy(cvar_name))};
+            });
+
+        unreal_entry_point_binder->bindFuncToExecuteOnGameThread("unreal_service", "get_console_variable_value_by_handle_as_bool",
+            [this](SpHandle& cvar) -> bool {
+                return Unreal::getConsoleVariableValueAsBool(UnrealUtils::toPtr<IConsoleVariable>(cvar));
+            });
+
+        unreal_entry_point_binder->bindFuncToExecuteOnGameThread("unreal_service", "get_console_variable_value_by_handle_as_int",
+            [this](SpHandle& cvar) -> int64_t {
+                return Unreal::getConsoleVariableValueAsInt(UnrealUtils::toPtr<IConsoleVariable>(cvar));
+            });
+
+        unreal_entry_point_binder->bindFuncToExecuteOnGameThread("unreal_service", "get_console_variable_value_by_handle_as_float",
+            [this](SpHandle& cvar) -> float {
+                return Unreal::getConsoleVariableValueAsFloat(UnrealUtils::toPtr<IConsoleVariable>(cvar));
+            });
+
+        unreal_entry_point_binder->bindFuncToExecuteOnGameThread("unreal_service", "get_console_variable_value_by_handle_as_string",
+            [this](SpHandle& cvar) -> std::string {
+                return Unreal::getConsoleVariableValueAsString(UnrealUtils::toPtr<IConsoleVariable>(cvar));
+            });
+
+        unreal_entry_point_binder->bindFuncToExecuteOnGameThread("unreal_service", "get_console_variable_value_by_name_as_bool",
+            [this](std::string& cvar_name) -> bool {
+                return Unreal::getConsoleVariableValueAsBool(cvar_name);
+            });
+
+        unreal_entry_point_binder->bindFuncToExecuteOnGameThread("unreal_service", "get_console_variable_value_by_name_as_int",
+            [this](std::string& cvar_name) -> int64_t {
+                return Unreal::getConsoleVariableValueAsInt(cvar_name);
+            });
+
+        unreal_entry_point_binder->bindFuncToExecuteOnGameThread("unreal_service", "get_console_variable_value_by_name_as_float",
+            [this](std::string& cvar_name) -> float {
+                return Unreal::getConsoleVariableValueAsFloat(cvar_name);
+            });
+
+        unreal_entry_point_binder->bindFuncToExecuteOnGameThread("unreal_service", "get_console_variable_value_by_name_as_string",
+            [this](std::string& cvar_name) -> std::string {
+                return Unreal::getConsoleVariableValueAsString(cvar_name);
+            });
+
+        unreal_entry_point_binder->bindFuncToExecuteOnGameThread("unreal_service", "set_console_variable_value_by_handle_from_bool",
             [this](SpHandle& cvar, bool& val, std::vector<std::string>& set_by_strings, std::string& tag) -> void {
-                SP_ASSERT(cvar.ptr_);
-                UnrealUtils::toPtr<IConsoleVariable>(cvar)->Set(val, Unreal::getCombinedEnumFlagValueFromStringsAs<EConsoleVariableFlags, ESpConsoleVariableFlags>(set_by_strings), Unreal::createFName(tag));
+                Unreal::setConsoleVariableValue(UnrealUtils::toPtr<IConsoleVariable>(cvar), val, Unreal::getCombinedEnumFlagValueFromStringsAs<EConsoleVariableFlags, ESpConsoleVariableFlags>(set_by_strings), tag);
             });
 
-        unreal_entry_point_binder->bindFuncToExecuteOnGameThread("unreal_service", "set_console_variable_value_from_int",
+        unreal_entry_point_binder->bindFuncToExecuteOnGameThread("unreal_service", "set_console_variable_value_by_handle_from_int",
             [this](SpHandle& cvar, int32_t& val, std::vector<std::string>& set_by_strings, std::string& tag) -> void {
-                SP_ASSERT(cvar.ptr_);
-                UnrealUtils::toPtr<IConsoleVariable>(cvar)->Set(val, Unreal::getCombinedEnumFlagValueFromStringsAs<EConsoleVariableFlags, ESpConsoleVariableFlags>(set_by_strings), Unreal::createFName(tag));
+                Unreal::setConsoleVariableValue(UnrealUtils::toPtr<IConsoleVariable>(cvar), val, Unreal::getCombinedEnumFlagValueFromStringsAs<EConsoleVariableFlags, ESpConsoleVariableFlags>(set_by_strings), tag);
             });
 
-        unreal_entry_point_binder->bindFuncToExecuteOnGameThread("unreal_service", "set_console_variable_value_from_float",
+        unreal_entry_point_binder->bindFuncToExecuteOnGameThread("unreal_service", "set_console_variable_value_by_handle_from_float",
             [this](SpHandle& cvar, float& val, std::vector<std::string>& set_by_strings, std::string& tag) -> void {
-                SP_ASSERT(cvar.ptr_);
-                UnrealUtils::toPtr<IConsoleVariable>(cvar)->Set(val, Unreal::getCombinedEnumFlagValueFromStringsAs<EConsoleVariableFlags, ESpConsoleVariableFlags>(set_by_strings), Unreal::createFName(tag));
+                Unreal::setConsoleVariableValue(UnrealUtils::toPtr<IConsoleVariable>(cvar), val, Unreal::getCombinedEnumFlagValueFromStringsAs<EConsoleVariableFlags, ESpConsoleVariableFlags>(set_by_strings), tag);
             });
 
-        unreal_entry_point_binder->bindFuncToExecuteOnGameThread("unreal_service", "set_console_variable_value_from_string",
+        unreal_entry_point_binder->bindFuncToExecuteOnGameThread("unreal_service", "set_console_variable_value_by_handle_from_string",
             [this](SpHandle& cvar, std::string& val, std::vector<std::string>& set_by_strings, std::string& tag) -> void {
-                SP_ASSERT(cvar.ptr_);
-                UnrealUtils::toPtr<IConsoleVariable>(cvar)->Set(Unreal::toTCharPtr(val), Unreal::getCombinedEnumFlagValueFromStringsAs<EConsoleVariableFlags, ESpConsoleVariableFlags>(set_by_strings), Unreal::createFName(tag));
+                Unreal::setConsoleVariableValue(UnrealUtils::toPtr<IConsoleVariable>(cvar), val, Unreal::getCombinedEnumFlagValueFromStringsAs<EConsoleVariableFlags, ESpConsoleVariableFlags>(set_by_strings), tag);
             });
 
-        unreal_entry_point_binder->bindFuncToExecuteOnGameThread("unreal_service", "set_console_variable_value_with_current_priority_from_bool",
+        unreal_entry_point_binder->bindFuncToExecuteOnGameThread("unreal_service", "set_console_variable_value_by_name_from_bool",
+            [this](std::string& cvar_name, bool& val, std::vector<std::string>& set_by_strings, std::string& tag) -> void {
+                Unreal::setConsoleVariableValue(cvar_name, val, Unreal::getCombinedEnumFlagValueFromStringsAs<EConsoleVariableFlags, ESpConsoleVariableFlags>(set_by_strings), tag);
+            });
+
+        unreal_entry_point_binder->bindFuncToExecuteOnGameThread("unreal_service", "set_console_variable_value_by_name_from_int",
+            [this](std::string& cvar_name, int32_t& val, std::vector<std::string>& set_by_strings, std::string& tag) -> void {
+                Unreal::setConsoleVariableValue(cvar_name, val, Unreal::getCombinedEnumFlagValueFromStringsAs<EConsoleVariableFlags, ESpConsoleVariableFlags>(set_by_strings), tag);
+            });
+
+        unreal_entry_point_binder->bindFuncToExecuteOnGameThread("unreal_service", "set_console_variable_value_by_name_from_float",
+            [this](std::string& cvar_name, float& val, std::vector<std::string>& set_by_strings, std::string& tag) -> void {
+                Unreal::setConsoleVariableValue(cvar_name, val, Unreal::getCombinedEnumFlagValueFromStringsAs<EConsoleVariableFlags, ESpConsoleVariableFlags>(set_by_strings), tag);
+            });
+
+        unreal_entry_point_binder->bindFuncToExecuteOnGameThread("unreal_service", "set_console_variable_value_by_name_from_string",
+            [this](std::string& cvar_name, std::string& val, std::vector<std::string>& set_by_strings, std::string& tag) -> void {
+                Unreal::setConsoleVariableValue(cvar_name, val, Unreal::getCombinedEnumFlagValueFromStringsAs<EConsoleVariableFlags, ESpConsoleVariableFlags>(set_by_strings), tag);
+            });
+
+        unreal_entry_point_binder->bindFuncToExecuteOnGameThread("unreal_service", "set_console_variable_value_with_current_priority_by_handle_from_bool",
             [this](SpHandle& cvar, bool& val, std::string& tag) -> void {
-                SP_ASSERT(cvar.ptr_);
-                UnrealUtils::toPtr<IConsoleVariable>(cvar)->SetWithCurrentPriority(val, Unreal::createFName(tag));
+                Unreal::setConsoleVariableValueWithCurrentPriority(UnrealUtils::toPtr<IConsoleVariable>(cvar), val, tag);
             });
 
-        unreal_entry_point_binder->bindFuncToExecuteOnGameThread("unreal_service", "set_console_variable_value_with_current_priority_from_int",
+        unreal_entry_point_binder->bindFuncToExecuteOnGameThread("unreal_service", "set_console_variable_value_with_current_priority_by_handle_from_int",
             [this](SpHandle& cvar, int32_t& val, std::string& tag) -> void {
-                SP_ASSERT(cvar.ptr_);
-                UnrealUtils::toPtr<IConsoleVariable>(cvar)->SetWithCurrentPriority(val, Unreal::createFName(tag));
+                Unreal::setConsoleVariableValueWithCurrentPriority(UnrealUtils::toPtr<IConsoleVariable>(cvar), val, tag);
             });
 
-        unreal_entry_point_binder->bindFuncToExecuteOnGameThread("unreal_service", "set_console_variable_value_with_current_priority_from_float",
+        unreal_entry_point_binder->bindFuncToExecuteOnGameThread("unreal_service", "set_console_variable_value_with_current_priority_by_handle_from_float",
             [this](SpHandle& cvar, float& val, std::string& tag) -> void {
-                SP_ASSERT(cvar.ptr_);
-                UnrealUtils::toPtr<IConsoleVariable>(cvar)->SetWithCurrentPriority(val, Unreal::createFName(tag));
+                Unreal::setConsoleVariableValueWithCurrentPriority(UnrealUtils::toPtr<IConsoleVariable>(cvar), val, tag);
             });
 
-        unreal_entry_point_binder->bindFuncToExecuteOnGameThread("unreal_service", "set_console_variable_value_with_current_priority_from_string",
+        unreal_entry_point_binder->bindFuncToExecuteOnGameThread("unreal_service", "set_console_variable_value_with_current_priority_by_handle_from_string",
             [this](SpHandle& cvar, std::string& val, std::string& tag) -> void {
-                SP_ASSERT(cvar.ptr_);
-                UnrealUtils::toPtr<IConsoleVariable>(cvar)->SetWithCurrentPriority(Unreal::toTCharPtr(val), Unreal::createFName(tag));
+                Unreal::setConsoleVariableValueWithCurrentPriority(UnrealUtils::toPtr<IConsoleVariable>(cvar), val, tag);
+            });
+
+        unreal_entry_point_binder->bindFuncToExecuteOnGameThread("unreal_service", "set_console_variable_value_with_current_priority_by_name_from_bool",
+            [this](std::string& cvar_name, bool& val, std::string& tag) -> void {
+                Unreal::setConsoleVariableValueWithCurrentPriority(cvar_name, val, tag);
+            });
+
+        unreal_entry_point_binder->bindFuncToExecuteOnGameThread("unreal_service", "set_console_variable_value_with_current_priority_by_name_from_int",
+            [this](std::string& cvar_name, int32_t& val, std::string& tag) -> void {
+                Unreal::setConsoleVariableValueWithCurrentPriority(cvar_name, val, tag);
+            });
+
+        unreal_entry_point_binder->bindFuncToExecuteOnGameThread("unreal_service", "set_console_variable_value_with_current_priority_by_name_from_float",
+            [this](std::string& cvar_name, float& val, std::string& tag) -> void {
+                Unreal::setConsoleVariableValueWithCurrentPriority(cvar_name, val, tag);
+            });
+
+        unreal_entry_point_binder->bindFuncToExecuteOnGameThread("unreal_service", "set_console_variable_value_with_current_priority_by_name_from_string",
+            [this](std::string& cvar_name, std::string& val, std::string& tag) -> void {
+                Unreal::setConsoleVariableValueWithCurrentPriority(cvar_name, val, tag);
             });
 
         //

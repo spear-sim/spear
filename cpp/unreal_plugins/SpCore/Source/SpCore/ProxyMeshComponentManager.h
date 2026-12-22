@@ -15,7 +15,7 @@
 
 #include <Components/HierarchicalInstancedStaticMeshComponent.h>
 #include <Components/InstancedStaticMeshComponent.h>
-#include <Components/SceneComponent.h>
+#include <Components/PrimitiveComponent.h>
 #include <Components/SkeletalMeshComponent.h>
 #include <Components/StaticMeshComponent.h>
 #include <Containers/Array.h>
@@ -24,11 +24,17 @@
 #include <Engine/EngineTypes.h>             // ECollisionEnabled
 #include <Engine/World.h>
 #include <GameFramework/Actor.h>
+#include <GroomAsset.h>
+#include <GroomAssetRendering.h>            // FHairGroupsRendering
+#include <GroomComponent.h>
+#include <HairStrandsInterface.h>           // EHairGeometryType
 #include <Materials/MaterialInstanceDynamic.h>
 #include <Materials/MaterialInterface.h>
 #include <Math/Color.h>
 #include <Math/Transform.h>                 // FTransform
+#include <Misc/CoreMiscDefines.h>           // INDEX_NONE
 #include <UObject/ObjectMacros.h>           // RF_Transient
+#include <UObject/ObjectPtr.h>              // TObjectPtr
 #include <UObject/StrongObjectPtr.h>        // TStrongObjectPtr
 #include <UObject/UObjectGlobals.h>         // LoadObject
 #include <UObject/WeakObjectPtrTemplates.h> // TWeakObjectPtr
@@ -41,13 +47,15 @@
 #include "SpCore/Unreal.h"
 #include "SpCore/UnrealUtils.h"
 
-class USceneComponent;
+class UPrimitiveComponent;
 struct FActorComponentTickFunction;
 
 struct ProxyMeshComponentData
 {
-    TWeakObjectPtr<USceneComponent> proxy_component_; // could be a vector but we currently create one proxy component per non-proxy component
+    TWeakObjectPtr<UPrimitiveComponent> non_proxy_component_;
+    TWeakObjectPtr<UPrimitiveComponent> proxy_component_; // could be a vector but we currently create at most one proxy component per non-proxy component
     std::set<uint32_t> proxy_ids_;
+    std::vector<uint32_t> hair_group_colors_; // only for grooms, see ProxyMeshComponentManager::createProxyComponents(...) for UGroomComponent
 };
 
 struct ProxyIdDesc
@@ -55,7 +63,7 @@ struct ProxyIdDesc
     uint32_t proxy_id_ = 0;
     int32_t instance_id_ = -1; // -1 for non-instanced components, or if per-instance IDs are disabled
     bool is_valid_ = false;
-    TWeakObjectPtr<USceneComponent> non_proxy_component_;
+    TWeakObjectPtr<UPrimitiveComponent> non_proxy_component_;
     TWeakObjectPtr<UMaterialInterface> non_proxy_material_;
 };
 
@@ -90,6 +98,7 @@ protected:
 
         SP_ASSERT(proxy_id_descs_.empty());
         SP_ASSERT(proxy_ids_.empty());
+        SP_ASSERT(show_only_components_.empty());
 
         SP_ASSERT(proxy_id_initial_guess_ == 1);
         SP_ASSERT(use_per_instance_ids_);
@@ -106,6 +115,7 @@ protected:
     {
         SP_ASSERT(proxy_id_descs_.empty());
         SP_ASSERT(proxy_ids_ == std::set<uint32_t>({getReservedId()}));
+        SP_ASSERT(show_only_components_.empty());
         proxy_ids_.clear();
 
         proxy_id_initial_guess_ = 1;
@@ -127,6 +137,10 @@ public:
 
     const std::map<uint32_t, ProxyIdDesc>& getProxyIdDescs() const { return proxy_id_descs_; }
 
+    // Returns the non-proxy components that scene captures need to render directly, keyed by non-proxy component ID,
+    // e.g., grooms, which don't get proxy components, see createProxyComponents(...) for UGroomComponent.
+    const std::map<uint32_t, ProxyMeshComponentData>& getShowOnlyComponents() const { return show_only_components_; }
+
     std::vector<AActor*> getAllowedActors() const
     {
         std::vector<AActor*> allowed_actors = Unreal::toPtr(allowed_actors_);
@@ -140,17 +154,17 @@ public:
         allowed_actors_ = Std::toVector<TWeakObjectPtr<AActor>>(allowed_actors);
     }
 
-    std::vector<USceneComponent*> getAllowedComponents() const
+    std::vector<UPrimitiveComponent*> getAllowedComponents() const
     {
-        std::vector<USceneComponent*> allowed_components = Unreal::toPtr(allowed_components_);
+        std::vector<UPrimitiveComponent*> allowed_components = Unreal::toPtr(allowed_components_);
         SP_ASSERT(Unreal::isValid(allowed_components));
         return allowed_components;
     }
 
-    void setAllowedComponents(const std::vector<USceneComponent*>& allowed_components)
+    void setAllowedComponents(const std::vector<UPrimitiveComponent*>& allowed_components)
     {
         SP_ASSERT(Unreal::isValid(allowed_components));
-        allowed_components_ = Std::toVector<TWeakObjectPtr<USceneComponent>>(allowed_components);
+        allowed_components_ = Std::toVector<TWeakObjectPtr<UPrimitiveComponent>>(allowed_components);
     }
 
     std::vector<AActor*> getIgnoredActors() const
@@ -166,17 +180,17 @@ public:
         ignored_actors_ = Std::toVector<TWeakObjectPtr<AActor>>(ignored_actors);
     }
 
-    std::vector<USceneComponent*> getIgnoredComponents() const
+    std::vector<UPrimitiveComponent*> getIgnoredComponents() const
     {
-        std::vector<USceneComponent*> ignored_components = Unreal::toPtr(ignored_components_);
+        std::vector<UPrimitiveComponent*> ignored_components = Unreal::toPtr(ignored_components_);
         SP_ASSERT(Unreal::isValid(ignored_components));
         return ignored_components;
     }
 
-    void setIgnoredComponents(const std::vector<USceneComponent*>& ignored_components)
+    void setIgnoredComponents(const std::vector<UPrimitiveComponent*>& ignored_components)
     {
         SP_ASSERT(Unreal::isValid(ignored_components));
-        ignored_components_ = Std::toVector<TWeakObjectPtr<USceneComponent>>(ignored_components);
+        ignored_components_ = Std::toVector<TWeakObjectPtr<UPrimitiveComponent>>(ignored_components);
     }
 
     // If use_per_instance_ids_ is true, then each instance in an instanced static mesh component gets its own ID for
@@ -199,13 +213,15 @@ public:
         func.template operator()<USkeletalMeshComponent>();
         func.template operator()<UInstancedStaticMeshComponent>();
         func.template operator()<UHierarchicalInstancedStaticMeshComponent>();
+        func.template operator()<UGroomComponent>();
     }
 
     template <typename TMeshComponent> requires
         std::same_as<TMeshComponent, UStaticMeshComponent> ||
         std::same_as<TMeshComponent, USkeletalMeshComponent> ||
         std::same_as<TMeshComponent, UInstancedStaticMeshComponent> ||
-        std::same_as<TMeshComponent, UHierarchicalInstancedStaticMeshComponent>
+        std::same_as<TMeshComponent, UHierarchicalInstancedStaticMeshComponent> ||
+        std::same_as<TMeshComponent, UGroomComponent>
     bool shouldCreateProxiesForComponent(TMeshComponent* non_proxy_component) const
     {
         SP_ASSERT(non_proxy_component->GetClass() == TMeshComponent::StaticClass());
@@ -216,7 +232,8 @@ public:
         std::same_as<TMeshComponent, UStaticMeshComponent> ||
         std::same_as<TMeshComponent, USkeletalMeshComponent> ||
         std::same_as<TMeshComponent, UInstancedStaticMeshComponent> ||
-        std::same_as<TMeshComponent, UHierarchicalInstancedStaticMeshComponent>
+        std::same_as<TMeshComponent, UHierarchicalInstancedStaticMeshComponent> ||
+        std::same_as<TMeshComponent, UGroomComponent>
     bool shouldDestroyProxiesForComponent(TMeshComponent* non_proxy_component) const
     {
         SP_ASSERT(non_proxy_component->GetClass() == TMeshComponent::StaticClass());
@@ -225,9 +242,10 @@ public:
 
     template <typename TStaticMeshComponent> requires
         std::same_as<TStaticMeshComponent, UStaticMeshComponent>
-    ProxyMeshComponentData createProxyComponents(TStaticMeshComponent* non_proxy_component)
+    ProxyMeshComponentData createProxyComponents(uint32_t non_proxy_component_id, TStaticMeshComponent* non_proxy_component)
     {
         ProxyMeshComponentData proxy_mesh_component_data;
+        proxy_mesh_component_data.non_proxy_component_ = non_proxy_component;
 
         std::string proxy_component_name = getProxyComponentLongNamePrefix(non_proxy_component);
         TStaticMeshComponent* proxy_component = UnrealUtils::createSceneComponentOutsideOwnerConstructor<TStaticMeshComponent>(getOwner(), non_proxy_component, proxy_component_name, RF_Transient);
@@ -262,7 +280,7 @@ public:
         for (int i = 0; i < non_proxy_component->GetNumMaterials(); i++) {
             uint32_t proxy_id = allocateProxyIds(1);
             if (Config::get<bool>("SP_CORE.PROXY_MESH_COMPONENT_MANAGER.VERBOSE")) {
-                SP_LOG("Registering proxy geometry for non-proxy component: ", UnrealUtils::getStableName(non_proxy_component), " (material slot = ", i, ", ID = ", proxy_id, ")");
+                SP_LOG("Registering proxy geometry for non-proxy component: ", UnrealUtils::getStableName(non_proxy_component, true), " (material slot = ", i, ", proxy ID = ", proxy_id, ")");
             }
             registerProxyIdDescImpl(&proxy_mesh_component_data, proxy_id, -1, non_proxy_component, non_proxy_component->GetMaterial(i));
             UMaterialInterface* material = createMaterialForProxyComponentMaterialSlot(proxy_id);
@@ -290,9 +308,10 @@ public:
 
     template <typename TSkeletalMeshComponent> requires
         std::same_as<TSkeletalMeshComponent, USkeletalMeshComponent>
-    ProxyMeshComponentData createProxyComponents(TSkeletalMeshComponent* non_proxy_component)
+    ProxyMeshComponentData createProxyComponents(uint32_t non_proxy_component_id, TSkeletalMeshComponent* non_proxy_component)
     {
         ProxyMeshComponentData proxy_mesh_component_data;
+        proxy_mesh_component_data.non_proxy_component_ = non_proxy_component;
 
         std::string proxy_component_name = getProxyComponentLongNamePrefix(non_proxy_component);
         TSkeletalMeshComponent* proxy_component = UnrealUtils::createSceneComponentOutsideOwnerConstructor<TSkeletalMeshComponent>(getOwner(), non_proxy_component, proxy_component_name, RF_Transient);
@@ -328,7 +347,7 @@ public:
         for (int i = 0; i < non_proxy_component->GetNumMaterials(); i++) {
             uint32_t proxy_id = allocateProxyIds(1);
             if (Config::get<bool>("SP_CORE.PROXY_MESH_COMPONENT_MANAGER.VERBOSE")) {
-                SP_LOG("Registering proxy geometry for non-proxy component: ", UnrealUtils::getStableName(non_proxy_component), " (material slot = ", i, ", ID = ", proxy_id, ")");
+                SP_LOG("Registering proxy geometry for non-proxy component: ", UnrealUtils::getStableName(non_proxy_component, true), " (material slot = ", i, ", proxy ID = ", proxy_id, ")");
             }
             registerProxyIdDescImpl(&proxy_mesh_component_data, proxy_id, -1, non_proxy_component, non_proxy_component->GetMaterial(i));
             UMaterialInterface* material = createMaterialForProxyComponentMaterialSlot(proxy_id);
@@ -359,9 +378,10 @@ public:
     template <typename TInstancedStaticMeshComponent> requires
         std::same_as<TInstancedStaticMeshComponent, UInstancedStaticMeshComponent> ||
         std::same_as<TInstancedStaticMeshComponent, UHierarchicalInstancedStaticMeshComponent>
-    ProxyMeshComponentData createProxyComponents(TInstancedStaticMeshComponent* non_proxy_component)
+    ProxyMeshComponentData createProxyComponents(uint32_t non_proxy_component_id, TInstancedStaticMeshComponent* non_proxy_component)
     {
         ProxyMeshComponentData proxy_mesh_component_data;
+        proxy_mesh_component_data.non_proxy_component_ = non_proxy_component;
 
         std::string proxy_component_name = getProxyComponentLongNamePrefix(non_proxy_component);
         TInstancedStaticMeshComponent* proxy_component = UnrealUtils::createSceneComponentOutsideOwnerConstructor<TInstancedStaticMeshComponent>(getOwner(), non_proxy_component, proxy_component_name, RF_Transient);
@@ -428,7 +448,7 @@ public:
             if (use_per_instance_ids) {
                 uint32_t initial_proxy_id = allocateProxyIds(num_instances);
                 if (Config::get<bool>("SP_CORE.PROXY_MESH_COMPONENT_MANAGER.VERBOSE")) {
-                    SP_LOG("Registering proxy geometry for non-proxy component: ", UnrealUtils::getStableName(non_proxy_component), " (material slot = ", i, ", IDs = ", initial_proxy_id, "-", initial_proxy_id + num_instances - 1, ")");
+                    SP_LOG("Registering proxy geometry for non-proxy component: ", UnrealUtils::getStableName(non_proxy_component, true), " (material slot = ", i, ", proxy IDs = ", initial_proxy_id, "-", initial_proxy_id + num_instances - 1, ")");
                 }
                 for (int j = 0; j < num_instances; j++) {
                     uint32_t proxy_id = initial_proxy_id + j;
@@ -438,7 +458,7 @@ public:
             } else {
                 uint32_t proxy_id = allocateProxyIds(1);
                 if (Config::get<bool>("SP_CORE.PROXY_MESH_COMPONENT_MANAGER.VERBOSE")) {
-                    SP_LOG("Registering proxy geometry for non-proxy component: ", UnrealUtils::getStableName(non_proxy_component), " (material slot = ", i, ", ID = ", proxy_id, ")");
+                    SP_LOG("Registering proxy geometry for non-proxy component: ", UnrealUtils::getStableName(non_proxy_component, true), " (material slot = ", i, ", proxy ID = ", proxy_id, ")");
                 }
                 registerProxyIdDescImpl(&proxy_mesh_component_data, proxy_id, -1, non_proxy_component, non_proxy_component->GetMaterial(i));
                 material = createMaterialForProxyComponentMaterialSlot(proxy_id);
@@ -465,22 +485,68 @@ public:
         return proxy_mesh_component_data;
     }
 
-    void destroyProxyComponents(ProxyMeshComponentData* proxy_mesh_component_data)
+    // Grooms don't get proxy components, because USpSceneCaptureComponent2D renders them directly and overwrites their
+    // pixels with proxy IDs, see ProxyRenderer::renderHairStrandsAsSpProxyIds_RenderThread(...) and
+    // ProxyRenderer::renderHairCardsAndMeshesAsSpProxyIds_RenderThread(...) in ProxyRenderer.cpp. So we only
+    // allocate a contiguous block of IDs, where hair group i has ID initial_id + i, register the material that each
+    // hair group renders its strands with, choose the color that each hair group is drawn with, and add the groom to
+    // show_only_components_.
+    template <typename TGroomComponent> requires
+        std::same_as<TGroomComponent, UGroomComponent>
+    ProxyMeshComponentData createProxyComponents(uint32_t non_proxy_component_id, TGroomComponent* non_proxy_component)
     {
-        SP_ASSERT(proxy_mesh_component_data);
+        ProxyMeshComponentData proxy_mesh_component_data;
+        proxy_mesh_component_data.non_proxy_component_ = non_proxy_component;
 
-        for (auto proxy_id : proxy_mesh_component_data->proxy_ids_) {
-            if (Config::get<bool>("SP_CORE.PROXY_MESH_COMPONENT_MANAGER.VERBOSE")) {
-                SP_LOG("Invalidating proxy geometry (ID = ", proxy_id, ")");
-            }
-            invalidateProxyIdDescImpl(proxy_id);
+        UGroomAsset* groom_asset = non_proxy_component->GroomAsset.Get();
+        int num_hair_groups = 0;
+        if (groom_asset) {
+            num_hair_groups = groom_asset->GetNumHairGroups();
+            SP_ASSERT(groom_asset->GetHairGroupsRendering().Num() == num_hair_groups);
         }
 
-        USceneComponent* proxy_component = Unreal::toPtr(proxy_mesh_component_data->proxy_component_);
-        SP_ASSERT(proxy_component);
-        UnrealUtils::destroyComponentOutsideOwnerConstructor(proxy_component);
-        SP_ASSERT(!Unreal::isValid(proxy_mesh_component_data->proxy_component_));
-        proxy_mesh_component_data->proxy_component_ = nullptr;
+        if (num_hair_groups > 0) {
+            uint32_t initial_proxy_id = allocateProxyIds(num_hair_groups);
+            if (Config::get<bool>("SP_CORE.PROXY_MESH_COMPONENT_MANAGER.VERBOSE")) {
+                SP_LOG("Registering proxy IDs for non-proxy component: ", UnrealUtils::getStableName(non_proxy_component, true), " (hair groups = ", num_hair_groups, ", proxy IDs = ", initial_proxy_id, "-", initial_proxy_id + num_hair_groups - 1, ")");
+            }
+
+            for (int i = 0; i < num_hair_groups; i++) {
+                // See UGroomComponent::GetMaterialGeometryType(...) and GetMaterialIndexWithFallback(...) in
+                // Engine/Plugins/Runtime/HairStrands/Source/HairStrandsCore/Private/GroomComponent.cpp.
+                int material_slot_index = groom_asset->GetMaterialIndex(groom_asset->GetHairGroupsRendering()[i].MaterialSlotName);
+                if (material_slot_index == INDEX_NONE) {
+                    material_slot_index = 0;
+                }
+                bool use_default_if_incompatible = true;
+                UMaterialInterface* material = non_proxy_component->GetMaterial(material_slot_index, EHairGeometryType::Strands, use_default_if_incompatible);
+
+                registerProxyIdDescImpl(&proxy_mesh_component_data, initial_proxy_id + i, -1, non_proxy_component, material);
+                proxy_mesh_component_data.hair_group_colors_.push_back(createColorForHairGroup(initial_proxy_id + i));
+            }
+        }
+
+        Std::insert(show_only_components_, non_proxy_component_id, proxy_mesh_component_data);
+
+        return proxy_mesh_component_data;
+    }
+
+    template <typename TMeshComponent> requires
+        std::same_as<TMeshComponent, UStaticMeshComponent> ||
+        std::same_as<TMeshComponent, USkeletalMeshComponent> ||
+        std::same_as<TMeshComponent, UInstancedStaticMeshComponent> ||
+        std::same_as<TMeshComponent, UHierarchicalInstancedStaticMeshComponent>
+    void destroyProxyComponents(uint32_t non_proxy_component_id, ProxyMeshComponentData* proxy_mesh_component_data)
+    {
+        destroyProxyComponentsImpl(proxy_mesh_component_data);
+    }
+
+    template <typename TGroomComponent> requires
+        std::same_as<TGroomComponent, UGroomComponent>
+    void destroyProxyComponents(uint32_t non_proxy_component_id, ProxyMeshComponentData* proxy_mesh_component_data)
+    {
+        Std::remove(show_only_components_, non_proxy_component_id);
+        destroyProxyComponentsImpl(proxy_mesh_component_data);
     }
 
     void flushProxyComponents(ProxyMeshComponentData* proxy_mesh_component_data)
@@ -489,7 +555,7 @@ public:
 
         for (auto proxy_id : proxy_mesh_component_data->proxy_ids_) {
             if (Config::get<bool>("SP_CORE.PROXY_MESH_COMPONENT_MANAGER.VERBOSE")) {
-                SP_LOG("Unregistering proxy geometry (ID = ", proxy_id, ")");
+                SP_LOG("Unregistering proxy geometry (proxy ID = ", proxy_id, ")");
             }
             unregisterProxyIdDescImpl(proxy_id);
         }
@@ -543,7 +609,7 @@ private:
     // classes override them but don't call them.
     //
 
-    virtual bool shouldProxyComponentBeHiddenInViewport(USceneComponent* non_proxy_component) const = 0;
+    virtual bool shouldProxyComponentBeHiddenInViewport(UPrimitiveComponent* non_proxy_component) const = 0;
     virtual UMaterialInterface* createMaterialForProxyComponentMaterialSlot(uint32_t id) = 0;
 
     // Used by the instanced createProxyComponents(...) overload when per-instance IDs are enabled. Instance i in
@@ -552,7 +618,12 @@ private:
     virtual void initializeProxyComponentPerInstanceCustomData(UInstancedStaticMeshComponent* proxy_component, int num_material_slots) = 0;
     virtual UMaterialInterface* createPerInstanceMaterialForProxyComponentMaterialSlot(uint32_t initial_id, int material_slot_index) = 0;
 
-    bool isVisible(USceneComponent* non_proxy_component) const
+    // Used by the groom createProxyComponents(...) overload. Returns the color that the hair group with ID id is drawn
+    // with, packed as 8-bit RGB in the same way as proxy IDs, see getIdAsLinearColor(...) and
+    // ProxyRenderer::renderHairAsSpProxyIds_RenderThread(...). Must not return the reserved ID.
+    virtual uint32_t createColorForHairGroup(uint32_t id) = 0;
+
+    bool isVisible(UPrimitiveComponent* non_proxy_component) const
     {
         SP_ASSERT(non_proxy_component);
 
@@ -587,11 +658,11 @@ private:
         }
     }
 
-    bool isAllowed(USceneComponent* non_proxy_component) const
+    bool isAllowed(UPrimitiveComponent* non_proxy_component) const
     {
         SP_ASSERT(non_proxy_component);
 
-        TWeakObjectPtr<USceneComponent> non_proxy_component_ptr = non_proxy_component;
+        TWeakObjectPtr<UPrimitiveComponent> non_proxy_component_ptr = non_proxy_component;
         TWeakObjectPtr<AActor> owner_ptr = non_proxy_component->GetOwner();
 
         // if either allow list is non-empty, the component must be explicitly allowed
@@ -609,7 +680,7 @@ private:
         return true;
     }
 
-    void registerProxyIdDescImpl(ProxyMeshComponentData* proxy_mesh_component_data, uint32_t proxy_id, int32_t instance_id, USceneComponent* non_proxy_component, UMaterialInterface* non_proxy_material)
+    void registerProxyIdDescImpl(ProxyMeshComponentData* proxy_mesh_component_data, uint32_t proxy_id, int32_t instance_id, UPrimitiveComponent* non_proxy_component, UMaterialInterface* non_proxy_material)
     {
         SP_ASSERT(proxy_mesh_component_data);
         SP_ASSERT(proxy_ids_.contains(proxy_id));
@@ -623,6 +694,30 @@ private:
 
         Std::insert(proxy_id_descs_, proxy_id, proxy_id_desc);
         Std::insert(proxy_mesh_component_data->proxy_ids_, proxy_id);
+    }
+
+    void destroyProxyComponentsImpl(ProxyMeshComponentData* proxy_mesh_component_data)
+    {
+        SP_ASSERT(proxy_mesh_component_data);
+
+        for (auto proxy_id : proxy_mesh_component_data->proxy_ids_) {
+            if (Config::get<bool>("SP_CORE.PROXY_MESH_COMPONENT_MANAGER.VERBOSE")) {
+                SP_LOG("Invalidating proxy geometry (proxy ID = ", proxy_id, ")");
+            }
+            invalidateProxyIdDescImpl(proxy_id);
+        }
+
+        // Grooms don't get proxy components, see createProxyComponents(...) for UGroomComponent. We check Unreal::isSet(...)
+        // rather than validity, so we still assert if a proxy component was destroyed by someone other than us.
+        if (Unreal::isSet(proxy_mesh_component_data->proxy_component_)) {
+            UPrimitiveComponent* proxy_component = Unreal::toPtr(proxy_mesh_component_data->proxy_component_);
+            SP_ASSERT(proxy_component);
+            UnrealUtils::destroyComponentOutsideOwnerConstructor(proxy_component);
+            SP_ASSERT(!Unreal::isValid(proxy_mesh_component_data->proxy_component_));
+            proxy_mesh_component_data->proxy_component_ = nullptr;
+        }
+
+        proxy_mesh_component_data->non_proxy_component_ = nullptr;
     }
 
     void invalidateProxyIdDescImpl(uint32_t proxy_id)
@@ -654,14 +749,15 @@ private:
     TWeakObjectPtr<AActor> owner_;
 
     std::map<uint32_t, ProxyIdDesc> proxy_id_descs_;
-    std::set<uint32_t> proxy_ids_; // all allocated IDs, including the reserved ID, which has no desc
+    std::set<uint32_t> proxy_ids_;                                    // all allocated IDs, including the reserved ID, which has no desc
+    std::map<uint32_t, ProxyMeshComponentData> show_only_components_; // keyed by non-proxy component ID
     uint32_t proxy_id_initial_guess_ = 1;
     bool use_per_instance_ids_ = true;
 
     std::vector<TWeakObjectPtr<AActor>> allowed_actors_;
-    std::vector<TWeakObjectPtr<USceneComponent>> allowed_components_;
+    std::vector<TWeakObjectPtr<UPrimitiveComponent>> allowed_components_;
     std::vector<TWeakObjectPtr<AActor>> ignored_actors_;
-    std::vector<TWeakObjectPtr<USceneComponent>> ignored_components_;
+    std::vector<TWeakObjectPtr<UPrimitiveComponent>> ignored_components_;
 };
 
 //
@@ -673,7 +769,9 @@ private:
 // components, each slot can instead get a per-instance emissive material that computes a different ID for each
 // instance. ProxyIdsVisualizerProxyMeshComponentManager assigns each slot a diffuse material with a random color (a
 // different random color for each instance in instanced static mesh components), and keeps proxy components visible in
-// the viewport, so users can inspect the segmentation in the editor.
+// the viewport, so users can inspect the segmentation in the editor. Grooms don't get proxy components, so each hair
+// group instead gets the color that it is drawn with, i.e., its ID for ProxyIdsProxyMeshComponentManager, or a random
+// color for ProxyIdsVisualizerProxyMeshComponentManager, see createProxyComponents(...) for UGroomComponent.
 //
 
 class ProxyIdsProxyMeshComponentManager : public ProxyMeshComponentManager
@@ -689,8 +787,8 @@ protected:
     {
         ProxyMeshComponentManager::initializeImpl();
 
-        emissive_material_           = TStrongObjectPtr<UMaterialInterface>(LoadObject<UMaterialInterface>(nullptr, Unreal::toTCharPtr("/SpContent/Materials/M_SpProxyId_Emissive.M_SpProxyId_Emissive")));
-        emissive_instanced_material_ = TStrongObjectPtr<UMaterialInterface>(LoadObject<UMaterialInterface>(nullptr, Unreal::toTCharPtr("/SpContent/Materials/M_SpProxyId_Emissive_Instanced.M_SpProxyId_Emissive_Instanced")));
+        emissive_material_           = TStrongObjectPtr<UMaterialInterface>(LoadObject<UMaterialInterface>(nullptr, Unreal::toTCharPtr("/SpCore/Materials/M_SpProxyId_Emissive.M_SpProxyId_Emissive")));
+        emissive_instanced_material_ = TStrongObjectPtr<UMaterialInterface>(LoadObject<UMaterialInterface>(nullptr, Unreal::toTCharPtr("/SpCore/Materials/M_SpProxyId_Emissive_Instanced.M_SpProxyId_Emissive_Instanced")));
 
         SP_ASSERT(emissive_material_.Get());
         SP_ASSERT(emissive_instanced_material_.Get());
@@ -708,7 +806,7 @@ private:
 
     // ProxyMeshComponentManager interface
 
-    bool shouldProxyComponentBeHiddenInViewport(USceneComponent* non_proxy_component) const override { return true; }
+    bool shouldProxyComponentBeHiddenInViewport(UPrimitiveComponent* non_proxy_component) const override { return true; }
 
     UMaterialInterface* createMaterialForProxyComponentMaterialSlot(uint32_t id) override
     {
@@ -742,6 +840,8 @@ private:
         return material;
     }
 
+    uint32_t createColorForHairGroup(uint32_t id) override { return id; }
+
     TStrongObjectPtr<UMaterialInterface> emissive_material_;
     TStrongObjectPtr<UMaterialInterface> emissive_instanced_material_;
 };
@@ -760,8 +860,8 @@ protected:
     {
         ProxyMeshComponentManager::initializeImpl();
 
-        diffuse_material_           = TStrongObjectPtr<UMaterialInterface>(LoadObject<UMaterialInterface>(nullptr, Unreal::toTCharPtr("/SpContent/Materials/M_SpProxyId_Diffuse.M_SpProxyId_Diffuse")));
-        diffuse_instanced_material_ = TStrongObjectPtr<UMaterialInterface>(LoadObject<UMaterialInterface>(nullptr, Unreal::toTCharPtr("/SpContent/Materials/M_SpProxyId_Diffuse_Instanced.M_SpProxyId_Diffuse_Instanced")));
+        diffuse_material_           = TStrongObjectPtr<UMaterialInterface>(LoadObject<UMaterialInterface>(nullptr, Unreal::toTCharPtr("/SpCore/Materials/M_SpProxyId_Diffuse.M_SpProxyId_Diffuse")));
+        diffuse_instanced_material_ = TStrongObjectPtr<UMaterialInterface>(LoadObject<UMaterialInterface>(nullptr, Unreal::toTCharPtr("/SpCore/Materials/M_SpProxyId_Diffuse_Instanced.M_SpProxyId_Diffuse_Instanced")));
 
         SP_ASSERT(diffuse_material_.Get());
         SP_ASSERT(diffuse_instanced_material_.Get());
@@ -779,7 +879,7 @@ private:
 
     // ProxyMeshComponentManager interface
 
-    bool shouldProxyComponentBeHiddenInViewport(USceneComponent* non_proxy_component) const override { return false; }
+    bool shouldProxyComponentBeHiddenInViewport(UPrimitiveComponent* non_proxy_component) const override { return false; }
 
     UMaterialInterface* createMaterialForProxyComponentMaterialSlot(uint32_t id) override
     {
@@ -815,6 +915,18 @@ private:
         SP_ASSERT(new_material);
         new_material->SetScalarParameterValue("MaterialSlotIndex", static_cast<float>(material_slot_index));
         return new_material;
+    }
+
+    // Hair is drawn with a constant color rather than a diffuse material, so we quantize a random color in linear space,
+    // which is how it's written to scene color, see ProxyRenderer::renderHairAsSpProxyIds_RenderThread(...).
+    uint32_t createColorForHairGroup(uint32_t id) override
+    {
+        uint32_t color = getReservedId();
+        while (color == getReservedId()) {
+            FColor random_color = FLinearColor(FColor::MakeRandomColor()).QuantizeRound();
+            color = (static_cast<uint32_t>(random_color.R) << 16) | (static_cast<uint32_t>(random_color.G) << 8) | static_cast<uint32_t>(random_color.B);
+        }
+        return color;
     }
 
     TStrongObjectPtr<UMaterialInterface> diffuse_material_;

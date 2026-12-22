@@ -157,6 +157,8 @@ engine_show_flag_settings["lighting_only"] = \
 #   - General Show Flags, Advanced Show Flags, Light Types Show Flags, Lighting Components Show Flags,
 #     Lighting Features Show Flags, Post Processing Show Flags, Hidden Show Flags
 #
+# We also disable Translucency (see engine_show_flag_settings["sp_proxy_ids"] in create_asset_bp_camera_sensor.py).
+#
 
 engine_show_flag_settings["sp_proxy_ids_uint8"] = \
 [
@@ -200,6 +202,7 @@ engine_show_flag_settings["sp_proxy_ids_uint8"] = \
     unreal.EngineShowFlagsSetting(show_flag_name="TexturedLightProfiles", enabled=False),
     unreal.EngineShowFlagsSetting(show_flag_name="ToneCurve", enabled=False),
     unreal.EngineShowFlagsSetting(show_flag_name="Tonemapper", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="Translucency", enabled=False),
     unreal.EngineShowFlagsSetting(show_flag_name="Vignette", enabled=False),
     unreal.EngineShowFlagsSetting(show_flag_name="VirtualShadowMapPersistentData", enabled=False),
     unreal.EngineShowFlagsSetting(show_flag_name="VolumetricFog", enabled=False),

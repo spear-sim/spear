@@ -15,18 +15,24 @@
 #include <Delegates/IDelegateInstance.h> // FDelegateHandle
 #include <HAL/Platform.h>                // PLATFORM_DESKTOP
 #include <HAL/PlatformMisc.h>            // FPlatformMisc
+#include <Interfaces/IPluginManager.h>   // IPlugin
 #include <Misc/ConfigCacheIni.h>         // GConfig
 #include <Misc/CoreDelegates.h>          // FCoreDelegates
+#include <Misc/Paths.h>
 #include <Modules/ModuleManager.h>       // IMPLEMENT_MODULE
+#include <ShaderCore.h>                  // AddShaderSourceDirectoryMapping, AllShaderSourceDirectoryMappings
+#include <Templates/SharedPointer.h>     // TSharedPtr
 
 // Unreal classes to register
 #include <AssetRegistry/IAssetRegistry.h>
 #include <Engine/LocalPlayer.h>
 #include <Engine/World.h>
 
+#include "SpCore/Assert.h"
 #include "SpCore/Config.h"
 #include "SpCore/Log.h"
 #include "SpCore/OutputLog.h"
+#include "SpCore/Platform.h"
 #include "SpCore/SharedMemory.h"
 #include "SpCore/Unreal.h"
 #include "SpCore/UnrealClassRegistry.h"
@@ -40,6 +46,7 @@ void SpCore::StartupModule()
 
     requestWaitForKeyboardInput(); // no need to undo in ShutdownModule()
     requestInitializeIniConfigs(); // no need to undo in ShutdownModule()
+    requestInitializeShaderSourceDirectoryMapping(); // no need to undo in ShutdownModule()
 
     registerClasses();
     OutputLog::requestInitialize();
@@ -71,9 +78,11 @@ void SpCore::postEngineInitHandler()
 {
     SP_LOG_CURRENT_FUNCTION();
 
-    // This can't happen in StartupModule() because if we re-open a SPEAR project in the editor, then
-    // StartupModule() will get called again before the first ShutdownModule() gets called.
-    initializeSharedMemory(); 
+    // These can't happen in StartupModule() because if we re-open a SPEAR project in the editor, then
+    // StartupModule() will get called again before the first ShutdownModule() gets called. Platform must be
+    // initialized before shared memory, because the shared memory fence uses Platform::getApplicationInstanceKey().
+    Platform::initialize();
+    initializeSharedMemory();
 
     // This must happen after engine initialization so all UStructs from modules in the Default loading phase
     // (or earlier) are loaded.
@@ -86,6 +95,7 @@ void SpCore::enginePreExitHandler()
 
     UnrealUtils::terminate();
     terminateSharedMemory();
+    Platform::terminate();
 }
 
 void SpCore::requestWaitForKeyboardInput() const
@@ -149,6 +159,19 @@ void SpCore::requestInitializeIniConfig(const FString& ini_config_filename, cons
         // array operators) and combines it onto the in-memory config, exactly as if the text had been appended to
         // the corresponding default INI file.
         config_file->CombineFromBuffer(Unreal::toFString(ini_config_string), ini_config_filename);
+    }
+}
+
+void SpCore::requestInitializeShaderSourceDirectoryMapping() const
+{
+    // If we re-open a SPEAR project in the editor, then StartupModule() will get called again, but the mapping will
+    // already exist, and AddShaderSourceDirectoryMapping(...) asserts that the mapping doesn't already exist.
+    FString virtual_shader_dir = Unreal::toFString("/Plugin/SpCore");
+    if (!AllShaderSourceDirectoryMappings().Contains(virtual_shader_dir)) {
+        TSharedPtr<IPlugin> plugin = IPluginManager::Get().FindPlugin(Unreal::toFString("SpCore"));
+        SP_ASSERT(plugin);
+        FString shader_dir = FPaths::Combine(plugin->GetBaseDir(), Unreal::toFString("Shaders"));
+        AddShaderSourceDirectoryMapping(virtual_shader_dir, shader_dir);
     }
 }
 

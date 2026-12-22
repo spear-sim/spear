@@ -1,0 +1,69 @@
+//
+// Copyright (c) 2025 The SPEAR Development Team. Licensed under the MIT License <http://opensource.org/licenses/MIT>.
+// Copyright (c) 2022 Intel. Licensed under the MIT License <http://opensource.org/licenses/MIT>.
+//
+
+// Adapted from EmitPS(...) in Engine/Shaders/Private/HairStrands/HairStrandsHitProxy.usf.
+
+#include "/Engine/Private/Common.ush"
+#include "/Engine/Private/HairStrands/HairStrandsVisibilityCommon.ush"
+
+Texture2D<uint> NodeIndex;
+StructuredBuffer<FPackedHairVis> NodeVisData;
+StructuredBuffer<uint> ProxyIds;
+
+#if SP_HAIR_PROXY_IDS_USE_COVERAGE_THRESHOLD
+    float CoverageThreshold;
+    Texture2D<float> CoverageTexture;
+    Texture2D<float4> PreHairSceneColor;
+#endif
+
+void MainPS(in float4 SvPosition : SV_Position, out float4 OutColor : SV_Target0)
+{
+    const uint2 PixelCoord = uint2(SvPosition.xy);
+    const FNodeDesc NodeDesc = DecodeNodeDesc(NodeIndex.Load(uint3(PixelCoord, 0)));
+    if (NodeDesc.Count == 0) {
+        discard;
+    }
+
+    // Each sample corresponds to a hair strand, and its Coverage is its fraction of the pixel's total hair coverage, i.e.,
+    // the Coverage values of all samples in a pixel sum to 1 (see HairStrandsVisibilityCompaction.usf). Multiple samples
+    // can belong to the same hair group, so we sum Coverage per proxy ID and choose the proxy ID with the highest sum.
+    // ProxyIds has an entry for every 8-bit MaterialId, see
+    // ProxyRenderer::renderHairStrandsAsSpProxyIds_RenderThread(...).
+    uint Id = 0;
+    float IdCoverage = 0.0f;
+    for (uint i = 0; i < NodeDesc.Count; i++) {
+        const uint CandidateId = ProxyIds[UnpackHairVis(NodeVisData[NodeDesc.Offset + i]).MaterialId];
+        float CandidateCoverage = 0.0f;
+        for (uint j = 0; j < NodeDesc.Count; j++) {
+            const FHairVis Node = UnpackHairVis(NodeVisData[NodeDesc.Offset + j]);
+            if (ProxyIds[Node.MaterialId] == CandidateId) {
+                CandidateCoverage += Node.Coverage;
+            }
+        }
+        if (CandidateCoverage > IdCoverage) {
+            Id = CandidateId;
+            IdCoverage = CandidateCoverage;
+        }
+    }
+
+    // Hair groups that we don't have proxy IDs for are left as the renderer drew them if they cover the largest fraction
+    // of the pixel. Must match s_skipped_hair_group_id in SpCore/ProxyRenderer.cpp.
+    if (Id == 0xffffffff) {
+        discard;
+    }
+
+    // CoverageTexture contains the fraction of the pixel covered by hair, so the fraction of the pixel covered by the
+    // chosen proxy ID is IdCoverage times CoverageTexture. Pixels where this fraction is low get the color from before
+    // hair was composited into scene color, see USpSceneCaptureComponent2D::postRenderBasePassDeferred_RenderThread(...).
+    #if SP_HAIR_PROXY_IDS_USE_COVERAGE_THRESHOLD
+        if (IdCoverage*CoverageTexture.Load(uint3(PixelCoord, 0)) < CoverageThreshold) {
+            OutColor = PreHairSceneColor.Load(uint3(PixelCoord, 0));
+            return;
+        }
+    #endif
+
+    // Must match ProxyMeshComponentManager::getIdAsLinearColor(...) in SpCore/ProxyMeshComponentManager.h.
+    OutColor = float4(float((Id >> 16) & 0xFF), float((Id >> 8) & 0xFF), float((Id >> 0) & 0xFF), 255.0f) / 255.0f;
+}

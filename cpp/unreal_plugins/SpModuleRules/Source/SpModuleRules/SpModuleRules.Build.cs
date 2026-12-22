@@ -36,7 +36,7 @@ public class SpModuleRules : ModuleRules
 
         PublicDependencyModuleNames.AddRange(new string[] {
             "AssetRegistry", "Chaos", "Core", "CoreUObject", "Engine", "EngineSettings", "InputCore", "Json", "JsonUtilities", "Landscape",
-            "LevelSequence", "NavigationSystem", "PhysicsCore", "RenderCore", "Renderer", "RHI", "RHICore", "Slate", "SlateCore"});
+            "LevelSequence", "NavigationSystem", "PhysicsCore", "Projects", "RenderCore", "Renderer", "RHI", "RHICore", "Slate", "SlateCore"});
         PrivateDependencyModuleNames.AddRange(new string[] {});
 
         // Required for our RHI interface

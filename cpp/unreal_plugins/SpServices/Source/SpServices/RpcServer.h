@@ -11,7 +11,7 @@
 #include <string>
 #include <tuple>       // std::apply, std::tuple
 #include <type_traits> // std::is_void_v, std::remove_cvref_t
-#include <utility>     // std::forward
+#include <utility>     // std::forward, std::move
 
 #include <boost/predef.h> // BOOST_OS_LINUX, BOOST_OS_MACOS
 
@@ -45,6 +45,12 @@ class RpcServer
 public:
     RpcServer(uint16_t port) : server_(port)
     {
+        // By default, rpclib rethrows exceptions thrown by bound functions on its own worker thread, which would
+        // terminate the process. Suppressing exceptions instructs rpclib to catch them instead, and to send each
+        // exception's message back to the client as an error response, so the client can rethrow it (see
+        // Client::call(...) in python_ext/cpp/client.h).
+        server_.suppress_exceptions(true);
+
         server_.bind("rpc_server.call", [this](const std::string& func_name, const clmdep_msgpack::object& args) -> clmdep_msgpack::object {
             object_handle_ = funcs_.call(func_name, args);
             return object_handle_.get(); // need to keep the zone alive until rpclib serializes each response

@@ -5,7 +5,7 @@
 
 #pragma once
 
-#include <utility> // std::make_pair, std::pair
+#include <utility> // std::move
 #include <vector>
 
 #include <Components/SceneCaptureComponent.h> // FEngineShowFlagsSetting
@@ -14,7 +14,7 @@
 #include <Containers/UnrealString.h>          // FString
 #include <Engine/Engine.h>                    // GEngine
 #include <Engine/EngineBaseTypes.h>           // EViewModeIndex
-#include <HAL/IConsoleManager.h>              // EConsoleVariableFlags, IConsoleVariable
+#include <HAL/IConsoleManager.h>              // ECVF_SetByConsole
 #include <HAL/Platform.h>                     // int32
 #include <Internationalization/Text.h>        // FText
 #include <Misc/DefaultValueHelper.h>
@@ -27,6 +27,7 @@
 
 #include "SpCore/Assert.h"
 #include "SpCore/Log.h"
+#include "SpCore/ScopedConsoleVariable.h"
 #include "SpCore/Std.h"
 #include "SpCore/Unreal.h"
 
@@ -72,20 +73,12 @@ public:
 
     void RenderSample_GameThreadImpl(const FMoviePipelineRenderPassMetrics& in_sample_state) override
     {
-        // We save and restore each cvar's previous value as a string so we don't lose precision or type information.
-        std::vector<std::pair<FString, FString>> previous_cvar_values;
+        std::vector<ScopedConsoleVariable> scoped_console_variables;
 
-        // save the value of each cvar
         for (auto& cvar_entry : ConsoleVariables) {
             if (cvar_entry.bIsEnabled) {
-                IConsoleVariable* cvar = IConsoleManager::Get().FindConsoleVariable(Unreal::toTCharPtr(cvar_entry.Name));
-                SP_ASSERT(cvar);
-                FString previous_cvar_value = cvar->GetString();
-                previous_cvar_values.push_back(std::make_pair(cvar_entry.Name, previous_cvar_value));
-                if (bVerbose) {
-                    SP_LOG(Unreal::toStdString(PassIdentifier.Name), ": setting console variable ", Unreal::toStdString(cvar_entry.Name), " to value ", cvar_entry.Value, " (previous value ", Unreal::toStdString(previous_cvar_value), ")");
-                }
-                cvar->Set(cvar_entry.Value, EConsoleVariableFlags::ECVF_SetByConsole); // EConsoleVariableFlags::ECVF_SetByConsole is highest-priority
+                ScopedConsoleVariable scoped_console_variable = ScopedConsoleVariable(Unreal::toStdString(cvar_entry.Name), cvar_entry.Value, bVerbose, ECVF_SetByConsole); // ECVF_SetByConsole is highest-priority
+                scoped_console_variables.push_back(std::move(scoped_console_variable));
             }
         }
 
@@ -107,17 +100,7 @@ public:
             GEngine->Exec(GetWorld(), Unreal::toTCharPtr(cmd));
         }
 
-        // restore previous cvar values in reverse order, so if a cvar appears more than once in ConsoleVariables, it gets
-        // restored to its original value
-        for (int i = previous_cvar_values.size() - 1; i >= 0; i--) {
-            const auto& [cvar_name, cvar_value] = previous_cvar_values.at(i);
-            IConsoleVariable* cvar = IConsoleManager::Get().FindConsoleVariable(Unreal::toTCharPtr(cvar_name));
-            SP_ASSERT(cvar);
-            if (bVerbose) {
-                SP_LOG(Unreal::toStdString(PassIdentifier.Name), ": restoring console variable ", Unreal::toStdString(cvar_name), " to value ", Unreal::toStdString(cvar_value));
-            }
-            cvar->Set(Unreal::toTCharPtr(cvar_value), EConsoleVariableFlags::ECVF_SetByConsole); // EConsoleVariableFlags::ECVF_SetByConsole is highest-priority
-        }
+        scoped_console_variables.clear(); // restore previous console variable values
     }
 
     // Allow customizing FEngineShowFlags

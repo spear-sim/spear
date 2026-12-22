@@ -133,10 +133,6 @@ class SegmentationService(spear.Service):
         else:
             assert False
 
-        # The reserved ID is never allocated, and is used as the render target's clear color (see USpSceneCaptureComponent2D::Initialize()),
-        # so any reserved ID pixel indicates that the image was never rendered.
-        assert not np.any(raw_id_image == self._reserved_id)
-
         # get global descs or use caller-provided descs
         if segmentation_id_descs is not None:
             global_descs = segmentation_id_descs
@@ -172,6 +168,12 @@ class SegmentationService(spear.Service):
 
                 cv2.waitKey(0)
                 cv2.destroyAllWindows()
+
+        # The reserved ID is never allocated, so any reserved ID pixel indicates a bug. It is used as the render target's
+        # clear color (see USpSceneCaptureComponent2D::Initialize()), and for hair groups that have no proxy ID (see
+        # ProxyRenderer::renderHairStrandsAsSpProxyIds_RenderThread(...)). The reserved ID is never in
+        # global_raw_ids, so the visual debugging block above shows reserved ID pixels.
+        assert not np.any(raw_id_image == self._reserved_id)
 
         # verify all visible raw IDs are known to the manager
         assert np.all(np.isin(visible_raw_ids, global_raw_ids))

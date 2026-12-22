@@ -13,7 +13,17 @@
 #include <stdio.h>  // vsscanf
 #include <stdlib.h> // strtol
 
+#include <string>
+
 #include <boost/predef.h> // BOOST_OS_LINUX
+
+#if SP_PLATFORM_UNREAL
+    #include <HAL/PlatformProcess.h> // FPlatformProcess
+    #include <Misc/Guid.h>           // EGuidFormats, FGuid
+
+    #include "SpCore/Assert.h"
+    #include "SpCore/Unreal.h"
+#endif
 
 #if SP_PLATFORM_UNREAL
     #if BOOST_OS_LINUX
@@ -31,4 +41,28 @@
             return strtol(str, endptr, base);
         }
     #endif
+#endif
+
+#if SP_PLATFORM_UNREAL
+    void Platform::initialize()
+    {
+        SP_ASSERT(!s_initialized_);
+        std::string computer_name = Unreal::toStdString(FPlatformProcess::ComputerName());
+        std::string guid = Unreal::toStdString(FGuid::NewGuid().ToString(EGuidFormats::DigitsWithHyphens));
+        s_application_instance_key_ = computer_name + ":" + guid;
+        s_initialized_ = true;
+    }
+
+    void Platform::terminate()
+    {
+        SP_ASSERT(s_initialized_);
+        s_application_instance_key_ = "";
+        s_initialized_ = false;
+    }
+
+    std::string Platform::getApplicationInstanceKey()
+    {
+        SP_ASSERT(s_initialized_);
+        return s_application_instance_key_;
+    }
 #endif

@@ -22,8 +22,6 @@
 
 #if SP_PLATFORM_UNREAL
     #include <Containers/UnrealString.h> // FString
-    #include <CoreGlobals.h>             // IsRunningCommandlet
-    #include <Misc/CoreMisc.h>           // IsRunningGame
     #include <HAL/Platform.h>            // TEXT
     #include <Logging/LogMacros.h>       // DECLARE_LOG_CATEGORY_EXTERN, DEFINE_LOG_CATEGORY, UE_LOG
 
@@ -53,7 +51,7 @@ void Log::logCurrentFunction(const std::filesystem::path& current_file, int curr
 void Log::logString(const std::string& str)
 {
     #if SP_PLATFORM_UNREAL
-        logStringToUnreal(str); // logStringToUnreal(...) is a no-op unless we're in editor mode via GUI
+        logStringToUnreal(str);
     #endif
     logStringToStdout(str);
 }
@@ -72,17 +70,12 @@ std::recursive_mutex& Log::getStdoutMutex()
 #if SP_PLATFORM_UNREAL
     void Log::logStringToUnreal(const std::string& str)
     {
-        // This is the single source of truth for whether we should route a message to UE_LOG at all: only in
-        // editor mode via GUI, not via the command line (e.g., during cooking or using -game), and not in
-        // standalone mode. Assert.cpp's print() function also calls this function directly (rather than going
-        // through logString(...)).
-        #if WITH_EDITOR // defined in an auto-generated header
-            if (IsRunningCommandlet() || IsRunningGame()) {
-                return;
-            }
-        #else // standalone mode
-            return;
-        #endif
+        // We always route messages to UE_LOG, so they reach every Unreal output device (e.g., the editor's
+        // Output Log, Unreal's log file, and an attached debugger via OutputDebugString(...) on Windows). This
+        // doesn't produce duplicate messages on the terminal, because StdOutputDevice skips LogSpear messages,
+        // and the command-line arguments in default_config.spear.yaml suppress Unreal's own terminal output.
+        // Assert.cpp's print() function also calls this function directly (rather than going through
+        // logString(...)).
 
         // We need to use TEXT(...) and *Unreal::toFString(...) because if we use Unreal::toTCharPtr(...) we will
         // fail static assertions and get errors in the UE_LOG macro:

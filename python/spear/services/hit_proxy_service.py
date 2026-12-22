@@ -102,7 +102,8 @@ class HitProxyService(spear.Service):
         # in the same way in get_segmentation_id_descs(...). Adding 1 to a uint32 array wraps around without any
         # warnings. Any pixel that doesn't decode to a known ID, e.g., from the render target's pink clear color,
         # indicates that the image was never rendered with the hit proxy pass.
-        raw_id_image = hit_proxy_ids_bgra_uint8_image.view(np.uint32).reshape(hit_proxy_ids_bgra_uint8_image.shape[:2]) + np.uint32(1)
+        hit_proxy_id_image = hit_proxy_ids_bgra_uint8_image.view(np.int32).reshape(hit_proxy_ids_bgra_uint8_image.shape[:2])
+        raw_id_image = hit_proxy_id_image.view(np.uint32) + np.uint32(1)
 
         # get global descs or use caller-provided descs
         if segmentation_id_descs is not None:
@@ -130,6 +131,13 @@ class HitProxyService(spear.Service):
 
                 cv2.waitKey(0)
                 cv2.destroyAllWindows()
+
+        # Hit proxy IDs are indices into a TSparseArray, so they are never negative, and the only negative values that
+        # the engine uses are INDEX_NONE (-1) and FHitProxyId::InvisibleHitProxyId (-2) (see Engine/Source/Runtime/Engine/Private/HitProxies.cpp).
+        # Any other negative value indicates a bug, e.g., the render target's pink clear color has an alpha of 255, so it
+        # decodes to a negative value (see USpSceneCaptureComponent2D::Initialize()). The visual debugging block above
+        # shows these pixels, because they are never in global_raw_ids.
+        assert np.all(hit_proxy_id_image >= -2)
 
         # verify all visible raw IDs are known to Unreal
         assert np.all(np.isin(visible_raw_ids, global_raw_ids))

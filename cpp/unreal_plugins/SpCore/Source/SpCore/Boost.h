@@ -90,7 +90,7 @@ SP_END_SUPPRESS_COMPILER_WARNINGS
 // ----------------------------------------------------------------------------------------------------------
 
 #include <boost/algorithm/string/case_conv.hpp> // boost::algorithm::to_lower_copy
-#include <boost/algorithm/string/join.hpp>      // boost::algorithm::join
+#include <boost/algorithm/string/join.hpp>
 
 // ----------------------------------------------------------------------------------------------------------
 
@@ -170,10 +170,10 @@ SP_END_SUPPRESS_COMPILER_WARNINGS
 
 // ----------------------------------------------------------------------------------------------------------
 
-#include <boost/test/debug.hpp>           // boost::debug::under_debugger
-#include <boost/tokenizer.hpp>            // boost::char_separator
-#include <boost/range/adaptor/map.hpp>    // boost::adaptors::map_keys
-#include <boost/range/algorithm/copy.hpp> // boost::copy
+#include <boost/test/debug.hpp>        // boost::debug::under_debugger
+#include <boost/tokenizer.hpp>         // boost::char_separator
+#include <boost/range/adaptor/map.hpp> // boost::adaptors::map_keys
+#include <boost/range/algorithm/copy.hpp>
 
 #pragma pop_macro("check")
 #pragma pop_macro("verify")

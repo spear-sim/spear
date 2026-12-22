@@ -5,17 +5,11 @@
 
 #pragma once
 
-#include <stdint.h> // int64_t
-
 #include <memory> // std::unique_ptr
 #include <string>
 
-#include <boost/predef.h> // BOOST_ENDIAN_BIG_BYTE, BOOST_ENDIAN_LITTLE_BYTE
-
 #include <CoreGlobals.h>   // GIsEditor, IsAsyncLoading
 #include <Engine/Engine.h> // GEngine
-#include <GenericPlatform/GenericPlatformMisc.h>
-#include <HAL/PlatformProcess.h>
 #include <Misc/Build.h>    // UE_BUILD_DEBUG, UE_BUILD_DEVELOPMENT, UE_BUILD_SHIPPING, UE_BUILD_TEST
 #include <Misc/CoreMisc.h> // IsRunningGame
 
@@ -34,29 +28,6 @@ public:
         SP_ASSERT(unreal_entry_point_binder);
 
         //
-        // Miscellaneous low-level entry points to support spear.Instance that do not interact with Unreal.
-        //
-
-        unreal_entry_point_binder->bindFuncToExecuteOnWorkerThread("engine_globals_service", "ping", []() -> std::string {
-            return "ping";
-        });
-
-        unreal_entry_point_binder->bindFuncToExecuteOnWorkerThread("engine_globals_service", "get_current_process_id", []() -> int64_t {
-            return static_cast<int64_t>(FPlatformProcess::GetCurrentProcessId());
-        });
-
-        unreal_entry_point_binder->bindFuncToExecuteOnWorkerThread("engine_globals_service", "get_byte_order", []() -> std::string {
-            SP_ASSERT(BOOST_ENDIAN_BIG_BYTE + BOOST_ENDIAN_LITTLE_BYTE == 1);
-            if (BOOST_ENDIAN_BIG_BYTE) {
-                return "big";
-            } else if (BOOST_ENDIAN_LITTLE_BYTE) {
-                return "little";
-            } else {
-                return "";
-            }
-        });
-
-        //
         // Miscellaneous low-level entry points that interact with Unreal globals and can be called from the
         // worker thread.
         //
@@ -66,12 +37,6 @@ public:
         // not, because all RPC server worker threads are created on the game thread after these global variables are
         // set, and therefore there is a formal happens-before relationship between the write operation and subsequent
         // read operations.
-        //
-        // Calling FGenericPlatformMisc::RequestExit(false) from the worker thread is technically undefined
-        // behavior because there isn't a happens-before relationship when accessing Unreal's underlying
-        // global variable from multiple threads. But this undefined behavior is benign in practice, because
-        // as long as the write operation from the worker thread is eventually visible on the game thread,
-        // the overall system behavior is correct.
         //
 
         unreal_entry_point_binder->bindFuncToExecuteOnWorkerThread("engine_globals_service", "get_ue_build", []() -> std::string {
@@ -108,10 +73,6 @@ public:
             #else
                 return true;
             #endif
-        });
-
-        unreal_entry_point_binder->bindFuncToExecuteOnWorkerThread("engine_globals_service", "request_exit", [](bool force) -> void {
-            FGenericPlatformMisc::RequestExit(force);
         });
 
         //

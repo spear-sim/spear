@@ -5,8 +5,8 @@
 
 #pragma once
 
-#include <map>    // std::map
-#include <string> // std::string
+#include <map>
+#include <string>
 
 #include <Containers/Array.h>
 #include <Containers/UnrealString.h> // FString

@@ -230,14 +230,14 @@ class ViewportService(spear.Service):
                     if post_process_volume.bEnabled.get() and post_process_volume_settings["bOverride_LumenFinalGatherQuality"]:
                         final_gather_quality = max(final_gather_quality, post_process_volume_settings["LumenFinalGatherQuality"])
 
-        reference_mode = self._console_service.get_cvar_as(name="r.Lumen.ScreenProbeGather.ReferenceMode", as_type=int)
-        tracing_octahedron_resolution = self._console_service.get_cvar_as(name="r.Lumen.ScreenProbeGather.TracingOctahedronResolution", as_type=int)
-        gather_octahedron_resolution_scale = self._console_service.get_cvar_as(name="r.Lumen.ScreenProbeGather.GatherOctahedronResolutionScale", as_type=float)
-        gather_num_mips = self._console_service.get_cvar_as(name="r.Lumen.ScreenProbeGather.GatherNumMips", as_type=int)
-        light_sample_resolution_xy = self._console_service.get_cvar_as(name="r.Lumen.ScreenProbeGather.LightSampleResolutionXY", as_type=int)
-        brdf_octahedron_resolution = self._console_service.get_cvar_as(name="r.Lumen.ScreenProbeGather.ImportanceSample.BRDFOctahedronResolution", as_type=int)
-        downsample_factor = self._console_service.get_cvar_as(name="r.Lumen.ScreenProbeGather.DownsampleFactor", as_type=int)
-        adaptive_probe_allocation_fraction = self._console_service.get_cvar_as(name="r.Lumen.ScreenProbeGather.AdaptiveProbeAllocationFraction", as_type=float)
+        reference_mode                     = self._console_service.get_cvar(name="r.Lumen.ScreenProbeGather.ReferenceMode")
+        tracing_octahedron_resolution      = self._console_service.get_cvar(name="r.Lumen.ScreenProbeGather.TracingOctahedronResolution")
+        gather_octahedron_resolution_scale = self._console_service.get_cvar(name="r.Lumen.ScreenProbeGather.GatherOctahedronResolutionScale")
+        gather_num_mips                    = self._console_service.get_cvar(name="r.Lumen.ScreenProbeGather.GatherNumMips")
+        light_sample_resolution_xy         = self._console_service.get_cvar(name="r.Lumen.ScreenProbeGather.LightSampleResolutionXY")
+        brdf_octahedron_resolution         = self._console_service.get_cvar(name="r.Lumen.ScreenProbeGather.ImportanceSample.BRDFOctahedronResolution")
+        downsample_factor                  = self._console_service.get_cvar(name="r.Lumen.ScreenProbeGather.DownsampleFactor")
+        adaptive_probe_allocation_fraction = self._console_service.get_cvar(name="r.Lumen.ScreenProbeGather.AdaptiveProbeAllocationFraction")
 
         # see LumenScreenProbeGather::GetTracingOctahedronResolution(...), LumenScreenProbeGather::GetGatherOctahedronResolution(...),
         # and LumenScreenProbeGather::GetScreenDownsampleFactor(...) in Engine/Source/Runtime/Renderer/Private/Lumen/LumenScreenProbeGather.cpp

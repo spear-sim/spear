@@ -9,9 +9,15 @@ SP_SERVICES:
   # RpcService
   #
 
-  # Port for the RPC server.
   RPC_SERVICE:
+    # Port for the RPC server.
     RPC_SERVER_PORT: 30000
+
+    # If the port is already in use, we retry creating the RPC server every CREATE_RPC_SERVER_SLEEP_TIME_SECONDS
+    # for up to CREATE_RPC_SERVER_MAX_TIME_SECONDS. This is useful when switching projects in the Unreal Editor,
+    # because the editor launches the new project before the old project releases the port.
+    CREATE_RPC_SERVER_MAX_TIME_SECONDS: 10.0
+    CREATE_RPC_SERVER_SLEEP_TIME_SECONDS: 1.0
 
   #
   # EngineService

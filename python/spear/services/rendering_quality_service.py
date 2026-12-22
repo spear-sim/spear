@@ -68,10 +68,10 @@ class RenderingQualityService(spear.Service):
 
         # TextureStreaming
         if texture_streaming == "FullyLoad":
-            cvar_descs.append({"name": "r.Streaming.FramesForFullUpdate", "value": 0, "type": "int", "optional": False})
-            cvar_descs.append({"name": "r.Streaming.FullyLoadUsedTextures", "value": 1, "type": "int", "optional": False})
+            cvar_descs.append({"name": "r.Streaming.FramesForFullUpdate", "value": 0, "optional": False})
+            cvar_descs.append({"name": "r.Streaming.FullyLoadUsedTextures", "value": 1, "optional": False})
         elif texture_streaming == "Disabled":
-            cvar_descs.append({"name": "r.TextureStreaming", "value": 0, "type": "int", "optional": False})
+            cvar_descs.append({"name": "r.TextureStreaming", "value": 0, "optional": False})
         elif texture_streaming == "None":
             pass
         else:
@@ -79,55 +79,55 @@ class RenderingQualityService(spear.Service):
 
         # bUseLODZero (r.ForceLOD is compiled out of Shipping and Test builds, see Engine/Source/Runtime/RenderCore/Private/RenderCore.cpp)
         if use_lod_zero:
-            cvar_descs.append({"name": "r.ForceLOD", "value": 0, "type": "int", "optional": True})
-            cvar_descs.append({"name": "r.SkeletalMeshLODBias", "value": -10, "type": "int", "optional": False})
-            cvar_descs.append({"name": "r.ParticleLODBias", "value": -10, "type": "int", "optional": False})
-            cvar_descs.append({"name": "foliage.DitheredLOD", "value": 0, "type": "int", "optional": False})
-            cvar_descs.append({"name": "foliage.ForceLOD", "value": 0, "type": "int", "optional": False})
+            cvar_descs.append({"name": "r.ForceLOD", "value": 0, "optional": True})
+            cvar_descs.append({"name": "r.SkeletalMeshLODBias", "value": -10, "optional": False})
+            cvar_descs.append({"name": "r.ParticleLODBias", "value": -10, "optional": False})
+            cvar_descs.append({"name": "foliage.DitheredLOD", "value": 0, "optional": False})
+            cvar_descs.append({"name": "foliage.ForceLOD", "value": 0, "optional": False})
 
         # bUseHighQualityShadows
         if use_high_quality_shadows:
-            cvar_descs.append({"name": "r.Shadow.DistanceScale", "value": shadow_distance_scale, "type": "float", "optional": False})
-            cvar_descs.append({"name": "r.ShadowQuality", "value": 5, "type": "int", "optional": False})
-            cvar_descs.append({"name": "r.Shadow.RadiusThreshold", "value": shadow_radius_threshold, "type": "float", "optional": False})
+            cvar_descs.append({"name": "r.Shadow.DistanceScale", "value": shadow_distance_scale, "optional": False})
+            cvar_descs.append({"name": "r.ShadowQuality", "value": 5, "optional": False})
+            cvar_descs.append({"name": "r.Shadow.RadiusThreshold", "value": shadow_radius_threshold, "optional": False})
 
         # bOverrideViewDistanceScale
         if override_view_distance_scale:
-            cvar_descs.append({"name": "r.ViewDistanceScale", "value": view_distance_scale, "type": "float", "optional": False})
+            cvar_descs.append({"name": "r.ViewDistanceScale", "value": view_distance_scale, "optional": False})
 
         # bDisableGPUTimeout (this cvar only exists if the D3D12RHI module is loaded)
         if disable_gpu_timeout:
-            cvar_descs.append({"name": "r.D3D12.GPUTimeout", "value": 0, "type": "int", "optional": True})
+            cvar_descs.append({"name": "r.D3D12.GPUTimeout", "value": 0, "optional": True})
 
         # bFlushStreamingManagers
         if flush_streaming_managers:
-            cvar_descs.append({"name": "r.Streaming.SyncStatesWhenBlocking", "value": 1, "type": "int", "optional": False})
+            cvar_descs.append({"name": "r.Streaming.SyncStatesWhenBlocking", "value": 1, "optional": False})
 
         # GeometryCache streamer cvars (only exist in editor builds)
-        cvar_descs.append({"name": "GeometryCache.Streamer.BlockTillFinishStreaming", "value": 1, "type": "int", "optional": True})
-        cvar_descs.append({"name": "GeometryCache.Streamer.ShowNotification", "value": 0, "type": "int", "optional": True})
+        cvar_descs.append({"name": "GeometryCache.Streamer.BlockTillFinishStreaming", "value": 1, "optional": True})
+        cvar_descs.append({"name": "GeometryCache.Streamer.ShowNotification", "value": 0, "optional": True})
 
         # Cvars that UMoviePipelineGameOverrideSetting always overrides, regardless of the switches above.
-        cvar_descs.append({"name": "a.URO.Enable", "value": 0, "type": "int", "optional": False})
-        cvar_descs.append({"name": "au.NeverMuteNonRealtimeAudioDevices", "value": 1, "type": "int", "optional": False})
-        cvar_descs.append({"name": "r.SkyLight.RealTimeReflectionCapture.TimeSlice", "value": 0, "type": "int", "optional": False})
-        cvar_descs.append({"name": "r.VolumetricRenderTarget", "value": 1, "type": "int", "optional": False})
-        cvar_descs.append({"name": "r.VolumetricRenderTarget.Mode", "value": 3, "type": "int", "optional": False})
-        cvar_descs.append({"name": "wp.Runtime.BlockOnSlowStreaming", "value": 0, "type": "int", "optional": False})
-        cvar_descs.append({"name": "p.Chaos.ImmPhys.MinStepTime", "value": 0.0, "type": "float", "optional": False})
-        cvar_descs.append({"name": "r.SkipRedundantTransformUpdate", "value": 0, "type": "int", "optional": False})
-        cvar_descs.append({"name": "p.ChaosCloth.UseTimeStepSmoothing", "value": 0, "type": "int", "optional": False})
-        cvar_descs.append({"name": "r.Water.SkipWaterInfoTextureRenderWhenWorldRenderingDisabled", "value": 0, "type": "int", "optional": True})
+        cvar_descs.append({"name": "a.URO.Enable", "value": 0, "optional": False})
+        cvar_descs.append({"name": "au.NeverMuteNonRealtimeAudioDevices", "value": 1, "optional": False})
+        cvar_descs.append({"name": "r.SkyLight.RealTimeReflectionCapture.TimeSlice", "value": 0, "optional": False})
+        cvar_descs.append({"name": "r.VolumetricRenderTarget", "value": 1, "optional": False})
+        cvar_descs.append({"name": "r.VolumetricRenderTarget.Mode", "value": 3, "optional": False})
+        cvar_descs.append({"name": "wp.Runtime.BlockOnSlowStreaming", "value": 0, "optional": False})
+        cvar_descs.append({"name": "p.Chaos.ImmPhys.MinStepTime", "value": 0.0, "optional": False})
+        cvar_descs.append({"name": "r.SkipRedundantTransformUpdate", "value": 0, "optional": False})
+        cvar_descs.append({"name": "p.ChaosCloth.UseTimeStepSmoothing", "value": 0, "optional": False})
+        cvar_descs.append({"name": "r.Water.SkipWaterInfoTextureRenderWhenWorldRenderingDisabled", "value": 0, "optional": True})
 
         # MoviePipeline.EnableVTInvalidateOnNaniteLOD
         if enable_vt_invalidate_on_nanite_lod:
-            cvar_descs.append({"name": "r.Nanite.VSMInvalidateOnLODDelta", "value": 1, "type": "int", "optional": False})
+            cvar_descs.append({"name": "r.Nanite.VSMInvalidateOnLODDelta", "value": 1, "optional": False})
 
         # Drop any optional cvars that aren't currently registered (e.g., r.D3D12.GPUTimeout without D3D12RHI).
         cvar_descs = [ cvar_desc for cvar_desc in cvar_descs if not (cvar_desc["optional"] and not self._console_service.exists(name=cvar_desc["name"])) ]
 
-        # Cache previous cvar values.
-        previous_cvar_descs = [ {**cvar_desc, "value": self._get_cvar_value(cvar_desc=cvar_desc)} for cvar_desc in cvar_descs ]
+        # Save previous cvar values.
+        scoped_cvars = [ self.get_scoped_console_variable(name=cvar_desc["name"]) for cvar_desc in cvar_descs ]
 
         # bCinematicQualitySettings and bOverrideValues. To mimic UMoviePipelineGameOverrideSetting::ApplyCVarSettings(...)
         # exactly, we could call QualityLevelsFromSingleQualityLevelRelativeToMax(Value=0). But this is functionally
@@ -142,26 +142,25 @@ class RenderingQualityService(spear.Service):
         # quality level changes, both when we apply the new quality levels and when we restore the previous ones. So
         # restoring the previous quality levels doesn't necessarily restore the previous values of these cvars (e.g., if
         # they were set by the user after the previous quality levels were applied). To restore these cvars exactly, we
-        # cache their previous values here.
-        previous_scalability_cvar_descs = None
+        # save their previous values here.
+        scalability_scoped_cvars = None
         if cinematic_quality_settings:
             scalability_cvar_names = sorted(
                 set(self._get_scalability_cvar_names(quality_levels=previous_quality_levels)) |
                 set(self._get_scalability_cvar_names(quality_levels=cinematic_quality_levels)))
-            scalability_cvar_descs = [ {"name": name, "type": "str", "optional": False} for name in scalability_cvar_names ]
-            previous_scalability_cvar_descs = [ {**cvar_desc, "value": self._get_cvar_value(cvar_desc=cvar_desc)} for cvar_desc in scalability_cvar_descs ]
+            scalability_scoped_cvars = [ self.get_scoped_console_variable(name=name) for name in scalability_cvar_names ]
 
         self.log_quality_levels(label="Previous quality levels:", quality_levels=previous_quality_levels)
-        self.log_cvar_descs(label="Previous scalability cvars:", cvar_descs=previous_scalability_cvar_descs)
-        self.log_cvar_descs(label="Previous cvars:", cvar_descs=previous_cvar_descs)
+        self.log_scoped_cvars(label="Previous scalability cvars:", scoped_cvars=scalability_scoped_cvars)
+        self.log_scoped_cvars(label="Previous cvars:", scoped_cvars=scoped_cvars)
         self.log_quality_levels(label="New quality levels:", quality_levels=cinematic_quality_levels)
         self.log_cvar_descs(label="New cvars:", cvar_descs=cvar_descs)
 
         if cinematic_quality_levels is not None:
             self.cdo.USpScalability.SetQualityLevels(QualityLevels=cinematic_quality_levels)
 
-        for cvar_desc in cvar_descs:
-            self._console_service.set_cvar(name=cvar_desc["name"], value=cvar_desc["value"], set_with_current_priority=True)
+        for scoped_cvar, cvar_desc in zip(scoped_cvars, cvar_descs):
+            scoped_cvar.set_value_with_current_priority(value=cvar_desc["value"])
 
         # bDisableHLODs. r.HLOD is a console command rather than a cvar, so there is no previous value to cache. Instead,
         # it calls SetActorHiddenInGame(...) on every ALODActor, see Engine/Source/Runtime/Engine/Private/LODActor.cpp.
@@ -181,8 +180,8 @@ class RenderingQualityService(spear.Service):
 
         self._restore_stack.append({
             "quality_levels": previous_quality_levels,
-            "scalability_cvar_descs": previous_scalability_cvar_descs,
-            "cvar_descs": previous_cvar_descs,
+            "scalability_scoped_cvars": scalability_scoped_cvars,
+            "scoped_cvars": scoped_cvars,
             "disable_hlods": disable_hlods,
             "is_camera_moveable_when_paused": previous_is_camera_moveable_when_paused})
 
@@ -215,16 +214,16 @@ class RenderingQualityService(spear.Service):
                 spear.log("Executing console command: r.HLOD 1")
                 self._console_service.execute_command(command="r.HLOD 1")
 
-        self.log_cvar_descs(label="Restoring cvars:", cvar_descs=restore_data["cvar_descs"])
-        for cvar_desc in restore_data["cvar_descs"]:
-            self._console_service.set_cvar(name=cvar_desc["name"], value=cvar_desc["value"], set_with_current_priority=True)
+        self.log_scoped_cvars(label="Restoring cvars:", scoped_cvars=restore_data["scoped_cvars"])
+        for scoped_cvar in restore_data["scoped_cvars"]:
+            scoped_cvar.restore()
 
         if restore_data["quality_levels"] is not None:
             self.log_quality_levels(label="Restoring quality levels:", quality_levels=restore_data["quality_levels"])
             self.cdo.USpScalability.SetQualityLevels(QualityLevels=restore_data["quality_levels"])
-            self.log_cvar_descs(label="Restoring scalability cvars:", cvar_descs=restore_data["scalability_cvar_descs"])
-            for cvar_desc in restore_data["scalability_cvar_descs"]:
-                self._console_service.set_cvar(name=cvar_desc["name"], value=cvar_desc["value"], set_with_current_priority=True)
+            self.log_scoped_cvars(label="Restoring scalability cvars:", scoped_cvars=restore_data["scalability_scoped_cvars"])
+            for scoped_cvar in restore_data["scalability_scoped_cvars"]:
+                scoped_cvar.restore()
 
 
     def log_quality_levels(self, label, quality_levels):
@@ -239,17 +238,12 @@ class RenderingQualityService(spear.Service):
             for cvar_desc in cvar_descs:
                 spear.log(f"        {cvar_desc['name']} = {cvar_desc['value']}")
 
+    def log_scoped_cvars(self, label, scoped_cvars):
+        if scoped_cvars is not None:
+            spear.log(f"    {label}")
+            for scoped_cvar in scoped_cvars:
+                spear.log(f"        {scoped_cvar.get_name()} = {scoped_cvar.get_initial_value()}")
 
-    def _get_cvar_value(self, cvar_desc):
-        assert cvar_desc["type"] in ["int", "float", "str"]
-        if cvar_desc["type"] == "int":
-            return self._console_service.get_cvar_as(name=cvar_desc["name"], as_type=int)
-        elif cvar_desc["type"] == "float":
-            return self._console_service.get_cvar_as(name=cvar_desc["name"], as_type=float)
-        elif cvar_desc["type"] == "str":
-            return self._console_service.get_cvar_as(name=cvar_desc["name"], as_type=str)
-        else:
-            assert False
 
     def _get_scalability_cvar_names(self, quality_levels):
         # See the int32 fields of Scalability::FQualityLevels in Engine/Source/Runtime/Engine/Public/Scalability.h.
@@ -268,7 +262,7 @@ class RenderingQualityService(spear.Service):
         cvar_names = []
         for group_name, quality_level in quality_levels.items():
             if group_name in scalability_groups:
-                num_levels = self._console_service.get_cvar_as(name=f"sg.{group_name}.NumLevels", as_type=int)
+                num_levels = self.unreal_service.get_console_variable_value_by_name_as_int(console_variable_name=f"sg.{group_name}.NumLevels")
                 section_name = self.cdo.USpScalability.GetScalabilitySectionString(InGroupName=group_name, InQualityLevel=quality_level, InNumLevels=num_levels) # example return value: "ShadowQuality@3"
                 return_values = self.cdo.USpConfigCacheIni.GetSection(Section=section_name, Filename="Scalability", as_dict=True)
                 success = return_values["ReturnValue"]

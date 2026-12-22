@@ -179,14 +179,14 @@ if __name__ == "__main__":
         elapsed_time_seconds = end_time_seconds - start_time_seconds
         spear.log(f"Average time for instance._client.client.get_timeout(): {(elapsed_time_seconds / num_steps)*1000.0:.4f} ms ({num_steps / elapsed_time_seconds:.4f} FPS)")
 
-        # instance.engine_globals_service.get_current_process_id()
+        # instance._engine_service.get_current_process_id()
         num_steps = 10000
         start_time_seconds = time.time()
         for i in range(num_steps):
-            instance.engine_globals_service.get_current_process_id()
+            instance._engine_service.get_current_process_id()
         end_time_seconds = time.time()
         elapsed_time_seconds = end_time_seconds - start_time_seconds
-        spear.log(f"Average time for instance.engine_globals_service.get_current_process_id(): {(elapsed_time_seconds / num_steps)*1000.0:.4f} ms ({num_steps / elapsed_time_seconds:.4f} FPS)")
+        spear.log(f"Average time for instance._engine_service.get_current_process_id(): {(elapsed_time_seconds / num_steps)*1000.0:.4f} ms ({num_steps / elapsed_time_seconds:.4f} FPS)")
 
         # empty with instance.begin_frame() / with instance.end_frame()
         num_steps = 100

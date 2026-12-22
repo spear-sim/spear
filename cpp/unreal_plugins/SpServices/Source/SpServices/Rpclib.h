@@ -40,6 +40,7 @@
     #include <rpc/server.h>
 #elif SP_PLATFORM_CLIENT
     #include <rpc/client.h>
+    #include <rpc/rpc_error.h>
 #else
     #error
 #endif

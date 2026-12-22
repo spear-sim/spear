@@ -27,6 +27,7 @@ class EngineService():
         self._editor_transaction_state = None
         self._is_server_local = None
         self._byte_order = None
+        self._application_instance_key = None
 
         self.entry_point_signature_descs = None
 
@@ -49,11 +50,14 @@ class EngineService():
             self._is_server_local = self._client.is_server_local()
 
         if self._byte_order is None:
-            byte_order = self._client.call("engine_globals_service.call_sync_on_worker_thread.get_byte_order")
+            byte_order = self._client.call("engine_service.call_sync_on_worker_thread.get_byte_order")
             if byte_order == sys.byteorder:
                 self._byte_order = "native"
             else:
                 self._byte_order = byte_order
+
+        if self._application_instance_key is None:
+            self._application_instance_key = self._client.call("engine_service.call_sync_on_worker_thread.get_application_instance_key")
 
     def terminate(self):
         assert self._frame_state is not None
@@ -63,7 +67,20 @@ class EngineService():
 
 
     #
-    # Helper functions to support initializing a spear.Instance
+    # Low-level entry points that can be called before initialize() or after terminate()
+    #
+
+    def ping(self):
+        return self._client.call("engine_service.call_sync_on_worker_thread.ping")
+
+    def get_current_process_id(self):
+        return self._client.call("engine_service.call_sync_on_worker_thread.get_current_process_id")
+
+    def request_exit(self, force):
+        self._client.call("engine_service.call_sync_on_worker_thread.request_exit", force)
+
+    #
+    # Helper functions to support initializing a spear.Instance and other low-level functionality in services
     #
 
     def is_server_local(self):
@@ -73,6 +90,10 @@ class EngineService():
     def get_byte_order(self):
         assert self._byte_order is not None
         return self._byte_order
+
+    def get_application_instance_key(self):
+        assert self._application_instance_key is not None
+        return self._application_instance_key
 
     #
     # These functions advance the server by one or more complete frames, where each frame is an empty

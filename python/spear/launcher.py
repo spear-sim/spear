@@ -132,9 +132,19 @@ class Launcher():
 
             assert os.path.exists(launch_executable_internal)
 
+            if sys.platform == "win32":
+                platform_command_line_args = self._config.SPEAR.LAUNCHER.COMMAND_LINE_ARGS_WINDOWS
+            elif sys.platform == "darwin":
+                platform_command_line_args = self._config.SPEAR.LAUNCHER.COMMAND_LINE_ARGS_MACOS
+            elif sys.platform == "linux":
+                platform_command_line_args = self._config.SPEAR.LAUNCHER.COMMAND_LINE_ARGS_LINUX
+            else:
+                assert False
+
             # spear.tools.popen_unreal_cmd(...) only adds quotes around values that contain spaces, which matters
             # because Unreal doesn't parse quoted numerical values correctly (e.g., -resx="512").
-            for arg, value in (self._config.SPEAR.LAUNCHER.COMMAND_LINE_ARGS).items():
+            command_line_args = list(self._config.SPEAR.LAUNCHER.COMMAND_LINE_ARGS.items()) + list(platform_command_line_args.items())
+            for arg, value in command_line_args:
                 if value is None:
                     launch_args.append(f"-{arg}")
                 else:
@@ -176,9 +186,9 @@ class Launcher():
             pid = client.client.get_current_process_id()
 
             if pid == self.process.pid:
-                spear.log("Validated engine_globals_service.call_sync_on_worker_thread.get_current_process_id: ", pid)
+                spear.log("Validated engine_service.call_sync_on_worker_thread.get_current_process_id: ", pid)
             else:
-                spear.log(f"ERROR: engine_globals_service.call_sync_on_worker_thread.get_current_process_id returned {pid} but the PID of the process we just launched is {self.process.pid}. The Unreal Editor might be open already, or there might be another SpearSim executable running in the background. Close the Unreal Editor and other SpearSim executables and try launching again.")
+                spear.log(f"ERROR: engine_service.call_sync_on_worker_thread.get_current_process_id returned {pid} but the PID of the process we just launched is {self.process.pid}. The Unreal Editor might be open already, or there might be another SpearSim executable running in the background. Close the Unreal Editor and other SpearSim executables and try launching again.")
                 client.terminate()
                 self.kill()
                 assert False

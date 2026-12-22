@@ -45,7 +45,7 @@ if __name__ == "__main__":
         # used for rendering has been configured to enable path tracer output.
         #
 
-        # ray_tracing_enable_cvar_value = game.console_service.get_cvar_as(as_type=int, name="r.RayTracing.Enable")
+        # ray_tracing_enable_cvar_value = game.console_service.get_cvar(name="r.RayTracing.Enable")
         # game.console_service.set_cvar(name="r.RayTracing.Enable", value=1)
         # movie_pipeline_primary_config = game.unreal_service.load_object(uclass="UMoviePipelinePrimaryConfig", name="/SpContent/Cinematic/MPPC_DefaultConfigWithPathTracer.MPPC_DefaultConfigWithPathTracer")
         # spear.log("movie_pipeline_primary_config: ", movie_pipeline_primary_config)

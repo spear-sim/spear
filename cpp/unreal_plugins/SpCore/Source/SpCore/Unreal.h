@@ -21,11 +21,13 @@
 #include <Containers/Array.h>
 #include <Containers/Map.h>
 #include <Containers/UnrealString.h>          // FString::operator*
+#include <CoreGlobals.h>                      // IsInGameThread
 #include <Engine/Engine.h>                    // GEngine
 #include <Engine/LocalPlayer.h>
 #include <Engine/World.h>
 #include <GameFramework/Actor.h>
 #include <GameFramework/PlayerController.h>
+#include <HAL/IConsoleManager.h>              // ECVF_SetByCode, ECVF_SetByMask, EConsoleVariableFlags, IConsoleManager, IConsoleVariable
 #include <HAL/Platform.h>                     // int32, int64, SPCORE_API, TCHAR, uint32
 #include <Internationalization/Text.h>        // FText
 #include <ShowFlags.h>                        // FEngineShowFlags
@@ -59,6 +61,13 @@
 // but we actually need the type std::remove_pointer_t<TStruct> to be passed instead, in order for std::derived_from<...>
 // to behave as expected. So we encode the std::derived_from<...> constraint outside the requires(...) { ... }
 // statement in each concept, where we can manipulate TStruct and TClass more freely.
+
+template <typename TConsoleVariableValue>
+concept CConsoleVariableValue =
+    std::same_as<TConsoleVariableValue, bool> ||
+    std::same_as<TConsoleVariableValue, int> ||
+    std::same_as<TConsoleVariableValue, float> ||
+    std::same_as<TConsoleVariableValue, std::string>;
 
 template <typename TEnum>
 concept CEnum =
@@ -643,6 +652,147 @@ public:
             SP_ASSERT(index != INDEX_NONE);
             engine_show_flags.SetSingleFlag(index, engine_show_flags_setting.Enabled);
         }
+    }
+
+    //
+    // Helper functions for console variables
+    //
+
+    static IConsoleVariable* findConsoleVariable(const std::string& name)
+    {
+        SP_ASSERT(IsInGameThread()); // see IConsoleManager.h
+        return IConsoleManager::Get().FindConsoleVariable(toTCharPtr(name));
+    }
+
+    static IConsoleVariable* getConsoleVariable(const std::string& name)
+    {
+        IConsoleVariable* cvar = findConsoleVariable(name);
+        SP_ASSERT(cvar);
+        return cvar;
+    }
+
+    static bool getConsoleVariableValueAsBool(const IConsoleVariable* cvar)
+    {
+        SP_ASSERT(IsInGameThread()); // see IConsoleManager.h
+        SP_ASSERT(cvar);
+        return cvar->GetBool();
+    }
+
+    static bool getConsoleVariableValueAsBool(const std::string& name)
+    {
+        return getConsoleVariableValueAsBool(getConsoleVariable(name));
+    }
+
+    static int getConsoleVariableValueAsInt(const IConsoleVariable* cvar)
+    {
+        SP_ASSERT(IsInGameThread()); // see IConsoleManager.h
+        SP_ASSERT(cvar);
+        return cvar->GetInt();
+    }
+
+    static int getConsoleVariableValueAsInt(const std::string& name)
+    {
+        return getConsoleVariableValueAsInt(getConsoleVariable(name));
+    }
+
+    static float getConsoleVariableValueAsFloat(const IConsoleVariable* cvar)
+    {
+        SP_ASSERT(IsInGameThread()); // see IConsoleManager.h
+        SP_ASSERT(cvar);
+        return cvar->GetFloat();
+    }
+
+    static float getConsoleVariableValueAsFloat(const std::string& name)
+    {
+        return getConsoleVariableValueAsFloat(getConsoleVariable(name));
+    }
+
+    static std::string getConsoleVariableValueAsString(const IConsoleVariable* cvar)
+    {
+        SP_ASSERT(IsInGameThread()); // see IConsoleManager.h
+        SP_ASSERT(cvar);
+        return toStdString(cvar->GetString());
+    }
+
+    static std::string getConsoleVariableValueAsString(const std::string& name)
+    {
+        return getConsoleVariableValueAsString(getConsoleVariable(name));
+    }
+
+    // Returns "bool", "int", "float", or "string", see IConsoleVariable::IsVariableBool() in
+    // Engine/Source/Runtime/Core/Public/HAL/IConsoleManager.h. Some console variables don't report their type, e.g., the
+    // ShowFlag.* console variables (see FConsoleVariableBitRef in Engine/Source/Runtime/Core/Private/HAL/ConsoleManager.cpp),
+    // but these console variables derive from FConsoleVariableExtendedData<int> and are intended to be accessed as ints,
+    // so we return "int" in this case.
+    static std::string getConsoleVariableTypeAsString(const IConsoleVariable* cvar)
+    {
+        SP_ASSERT(IsInGameThread()); // see IConsoleManager.h
+        SP_ASSERT(cvar);
+        if (cvar->IsVariableBool()) {
+            return "bool";
+        } else if (cvar->IsVariableInt()) {
+            return "int";
+        } else if (cvar->IsVariableFloat()) {
+            return "float";
+        } else if (cvar->IsVariableString()) {
+            return "string";
+        } else {
+            return "int";
+        }
+    }
+
+    static std::string getConsoleVariableTypeAsString(const std::string& name)
+    {
+        return getConsoleVariableTypeAsString(getConsoleVariable(name));
+    }
+
+    // The priority that the console variable was last set with.
+    static EConsoleVariableFlags getConsoleVariableSetBy(const IConsoleVariable* cvar)
+    {
+        SP_ASSERT(IsInGameThread()); // see IConsoleManager.h
+        SP_ASSERT(cvar);
+        return static_cast<EConsoleVariableFlags>(cvar->GetFlags() & ECVF_SetByMask);
+    }
+
+    static EConsoleVariableFlags getConsoleVariableSetBy(const std::string& name)
+    {
+        return getConsoleVariableSetBy(getConsoleVariable(name));
+    }
+
+    template <CConsoleVariableValue TValue>
+    static void setConsoleVariableValue(const std::string& name, const TValue& value, EConsoleVariableFlags set_by = ECVF_SetByCode, const std::string& tag = "")
+    {
+        setConsoleVariableValue(getConsoleVariable(name), value, set_by, tag);
+    }
+
+    // Unreal ignores attempts to set a console variable with a lower priority than the priority it was last set with
+    // (see FConsoleVariableBase::CanChange(...) in Engine/Source/Runtime/Core/Private/HAL/ConsoleManager.cpp).
+    template <CConsoleVariableValue TValue>
+    static void setConsoleVariableValue(IConsoleVariable* cvar, const TValue& value, EConsoleVariableFlags set_by = ECVF_SetByCode, const std::string& tag = "")
+    {
+        SP_ASSERT(IsInGameThread()); // see IConsoleManager.h
+        SP_ASSERT(cvar);
+        cvar->Set(value, set_by, createFName(tag));
+    }
+
+    // Overload resolution prefers this non-template function over the template function above when TValue is std::string.
+    static void setConsoleVariableValue(IConsoleVariable* cvar, const std::string& value, EConsoleVariableFlags set_by = ECVF_SetByCode, const std::string& tag = "")
+    {
+        SP_ASSERT(IsInGameThread()); // see IConsoleManager.h
+        SP_ASSERT(cvar);
+        cvar->Set(toTCharPtr(value), set_by, createFName(tag));
+    }
+
+    template <CConsoleVariableValue TValue>
+    static void setConsoleVariableValueWithCurrentPriority(IConsoleVariable* cvar, const TValue& value, const std::string& tag = "")
+    {
+        setConsoleVariableValue(cvar, value, getConsoleVariableSetBy(cvar), tag);
+    }
+
+    template <CConsoleVariableValue TValue>
+    static void setConsoleVariableValueWithCurrentPriority(const std::string& name, const TValue& value, const std::string& tag = "")
+    {
+        setConsoleVariableValueWithCurrentPriority(getConsoleVariable(name), value, tag);
     }
 
     //

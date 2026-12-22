@@ -48,7 +48,10 @@ public:
         // will be duplicated by default. Each message will get printed once internally by SP_LOG and then
         // again by an internal Linux-only printf() statement in Unreal. In order to avoid this duplication
         // on Linux, a user must pass -nostdout. We include this command-line argument by default on all
-        // platforms in default_config.spear.yaml, but it only has an effect on Linux.
+        // platforms in default_config.spear.yaml, but it only has an effect on Linux. Similarly, on macOS and
+        // Linux, Unreal's FOutputDeviceDebug echoes every message to the terminal (via NSLog(...) on macOS
+        // and via stderr on Linux), so we also pass -nodebugoutput by default on these platforms. On Windows,
+        // FOutputDeviceDebug writes to an attached debugger via OutputDebugString(...), so we leave it enabled.
         //
         // Because we print all non-SPEAR-originating Unreal messages to stdout by default in this Serialize(...)
         // function, it means there is no reason for a user to pass in -stdout (or -fullstdoutlogoutput),

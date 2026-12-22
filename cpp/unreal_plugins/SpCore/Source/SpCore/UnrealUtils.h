@@ -12,7 +12,7 @@
 #include <map>
 #include <ranges>   // std::views::drop, std::views::filter, std::views::transform
 #include <string>   // std::stoi
-#include <utility>  // std::make_pair, std::pair
+#include <utility>  // std::make_pair, std::move, std::pair
 #include <vector>
 
 #include <Components/ActorComponent.h>

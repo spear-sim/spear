@@ -13,7 +13,6 @@
 #include <Containers/Array.h>        // TArray
 #include <Containers/UnrealString.h> // FString
 #include <DynamicRHI.h>              // GDynamicRHI, RHIGetInterfaceType
-#include <HAL/IConsoleManager.h>     // IConsoleManager, IConsoleVariable
 #include <HAL/Platform.h>            // int32, uint32, uint64
 #include <Kismet/BlueprintFunctionLibrary.h>
 #include <RHIDefinitions.h>          // ERHIInterfaceType
@@ -150,9 +149,7 @@ struct FSpRHIMemoryStats
         // percentage before use (see Engine/Source/Runtime/VulkanRHI/Private/VulkanMemory.cpp). It defaults
         // to 100 (a no-op) and is only exposed as the console variable r.Vulkan.BudgetScale, not a linkable
         // symbol, so we read it the same way any other external code would have to.
-        IConsoleVariable* cvar = IConsoleManager::Get().FindConsoleVariable(Unreal::toTCharPtr("r.Vulkan.BudgetScale"));
-        SP_ASSERT(cvar);
-        int32 vulkan_budget_percentage_scale = cvar->GetInt();
+        int32 vulkan_budget_percentage_scale = Unreal::getConsoleVariableValueAsInt("r.Vulkan.BudgetScale");
 
         const VkPhysicalDeviceMemoryProperties& vk_physical_device_memory_properties = vk_physical_device_memory_properties_2.memoryProperties;
         for (uint32 i = 0; i < vk_physical_device_memory_properties.memoryHeapCount; i++) {

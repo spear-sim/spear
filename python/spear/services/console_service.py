@@ -17,44 +17,22 @@ class ConsoleService(spear.Service):
             unreal_service=unreal_service,
             config=config)
 
-        self._cvars = {}
-
-    def invalidate_cache(self):
-        self._cvars = {}
-
     #
     # Get console variable value
     #
 
-    def get_cvar_as(self, name, as_type):
-        cvar = self._find_cvar(name=name)
-        if cvar.ptr == 0:
-            spear.log(f"ERROR: Console variable not found: {name}")
-        assert cvar.ptr != 0
-        if as_type is bool:
-            return self.unreal_service.get_console_variable_value_as_bool(cvar=cvar)
-        elif as_type is int:
-            return self.unreal_service.get_console_variable_value_as_int(cvar=cvar)
-        elif as_type is float:
-            return self.unreal_service.get_console_variable_value_as_float(cvar=cvar)
-        elif as_type is str:
-            return self.unreal_service.get_console_variable_value_as_string(cvar=cvar)
-        else:
-            assert False
-
     def exists(self, name):
-        return self._find_cvar(name=name).ptr != 0
+        return self.unreal_service.find_console_variable_by_name(console_variable_name=name).ptr != 0
+
+    def get_cvar(self, name):
+        return self._get_cvar_as(name=name, as_type=self._get_cvar_type(name=name))
 
     #
     # Set console variable value
     #
 
     def set_cvar(self, name, value, set_by_flags=None, tag="", set_with_current_priority=None):
-        cvar = self._find_cvar(name=name)
-        if cvar.ptr == 0:
-            spear.log(f"ERROR: Console variable not found: {name}")
-        assert cvar.ptr != 0
-        return self.unreal_service.set_console_variable_value(cvar=cvar, value=value, set_by_flags=set_by_flags, tag=tag, set_with_current_priority=set_with_current_priority)
+        return self.unreal_service.set_console_variable_value_by_name(console_variable_name=name, value=value, set_by_flags=set_by_flags, tag=tag, set_with_current_priority=set_with_current_priority)
 
     #
     # Execute console command
@@ -84,12 +62,21 @@ class ConsoleService(spear.Service):
     # Helper functions
     #
 
-    # We only cache cvars that have been found, because a cvar that doesn't exist yet might be registered
-    # later, e.g., when a module is loaded.
-    def _find_cvar(self, name):
-        if name in self._cvars:
-            return self._cvars[name]
-        cvar = self.unreal_service.find_console_variable_by_name(console_variable_name=name)
-        if cvar.ptr != 0:
-            self._cvars[name] = cvar
-        return cvar
+    # Returns bool, int, float, or str.
+    def _get_cvar_type(self, name):
+        type_name = self.unreal_service.get_console_variable_type_by_name(console_variable_name=name)
+        types = {"bool": bool, "int": int, "float": float, "string": str}
+        assert type_name in types
+        return types[type_name]
+
+    def _get_cvar_as(self, name, as_type):
+        if as_type is bool:
+            return self.unreal_service.get_console_variable_value_by_name_as_bool(console_variable_name=name)
+        elif as_type is int:
+            return self.unreal_service.get_console_variable_value_by_name_as_int(console_variable_name=name)
+        elif as_type is float:
+            return self.unreal_service.get_console_variable_value_by_name_as_float(console_variable_name=name)
+        elif as_type is str:
+            return self.unreal_service.get_console_variable_value_by_name_as_string(console_variable_name=name)
+        else:
+            assert False
