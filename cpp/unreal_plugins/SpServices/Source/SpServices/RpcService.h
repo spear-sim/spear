@@ -31,7 +31,7 @@ public:
         // services will be available as soon as an RPC client connects.
 
         int rpc_server_port = 30000;
-        double create_rpc_server_max_time_seconds   = 10.0;
+        double create_rpc_server_max_time_seconds   = 30.0;
         double create_rpc_server_sleep_time_seconds = 1.0;
         if (Config::isInitialized()) {
             rpc_server_port = Config::get<int>("SP_SERVICES.RPC_SERVICE.RPC_SERVER_PORT");

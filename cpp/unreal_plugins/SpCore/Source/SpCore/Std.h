@@ -17,6 +17,7 @@
 #include <concepts>    // std::convertible_to, std::same_as
 #include <cstdlib>     // std::strtoull
 #include <cstring>     // std::memcpy
+#include <functional>  // std::mem_fn
 #include <initializer_list>
 #include <iterator>    // std::back_inserter, std::ranges::distance
 #include <map>
@@ -48,6 +49,27 @@
     static TEnum operator &(TEnum lhs, TEnum rhs) { return static_cast<TEnum>(static_cast<std::underlying_type_t<TEnum>>(lhs) & static_cast<std::underlying_type_t<TEnum>>(rhs)); }; \
     static bool operator ||(TEnum lhs, bool rhs)  { return static_cast<std::underlying_type_t<TEnum>>(lhs) || rhs; };                                                                \
     static bool operator !(TEnum val)             { return !static_cast<std::underlying_type_t<TEnum>>(val); };
+
+// Returns a function object that returns a reference to member_variable_name, which is a protected member variable of
+// class_name, on any class_name object, e.g., SP_PROTECTED_MEMBER_VARIABLE(USceneCaptureComponent, ViewStates)(scene_capture_component).
+// See SP_PROTECTED_MEMBER_FUNCTION(...) for details.
+#define SP_PROTECTED_MEMBER_VARIABLE(class_name, member_variable_name)                   \
+    ([]() -> auto {                                                                      \
+        struct Accessor : public class_name { using class_name::member_variable_name; }; \
+        return std::mem_fn(&Accessor::member_variable_name);                             \
+    }())
+
+// Returns a function object that calls member_function_name, which is a protected member function of class_name, on
+// any class_name object, e.g., SP_PROTECTED_MEMBER_FUNCTION(APawn, SetupPlayerInputComponent)(pawn, input_component).
+// The local Accessor class makes member_function_name public via a using-declaration, so we can form a pointer to it,
+// whose type refers to class_name rather than Accessor. So the function object only requires its first argument to
+// point to a class_name object, and still dispatches virtually to the most derived override. Accessor is never
+// instantiated, and default arguments aren't available through the function object.
+#define SP_PROTECTED_MEMBER_FUNCTION(class_name, member_function_name)                   \
+    ([]() -> auto {                                                                      \
+        struct Accessor : public class_name { using class_name::member_function_name; }; \
+        return std::mem_fn(&Accessor::member_function_name);                             \
+    }())
 
 //
 // Helper concepts

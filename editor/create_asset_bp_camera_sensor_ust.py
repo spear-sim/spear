@@ -45,6 +45,11 @@ user_scene_texture_material_names = \
     "WorldNormal"
 ]
 
+# Lighting-only render settings for components that set use_sp_lighting_only. We set
+# FSpLightingOnlyRenderSettings::bKeepMaterialAO, so SpLightingOnlyRenderer keeps material AO.
+sp_lighting_only_render_settings = unreal.SpLightingOnlyRenderSettings()
+sp_lighting_only_render_settings.set_editor_property(name="keep_material_ao", value=True)
+
 engine_show_flag_settings = {}
 
 #
@@ -132,10 +137,11 @@ engine_show_flag_settings["hit_proxy_ids"] = \
 # lighting_only
 
 #
-# LightingOnlyOverride replaces the diffuse color in the GBuffer, but it doesn't affect materials that use a subsurface
-# profile (e.g., skin), because the subsurface recombine pass multiplies by the original base color. So we also disable
-# Materials, which replaces all lit opaque materials with a default lit material, to match the "Lighting Only" view mode
-# in the editor (see Source/Runtime/Engine/Private/ShowFlags.cpp and PrimitiveDrawingUtils.cpp).
+# Matches the editor's Lighting Only view mode, which disables Materials (see FEngineShowFlags::ApplyViewMode(...) in
+# Engine/Source/Runtime/Engine/Private/ShowFlags.cpp). Disabling Materials replaces all lit opaque and masked materials
+# with an opaque default lit material (see ApplyViewModeOverrides(...) in Engine/Source/Runtime/Engine/Private/PrimitiveDrawingUtils.cpp),
+# so masked materials render as plain unmasked geometry, and materials that use a subsurface profile (e.g., skin) don't
+# keep their base color.
 #
 
 engine_show_flag_settings["lighting_only"] = \
@@ -144,6 +150,29 @@ engine_show_flag_settings["lighting_only"] = \
     unreal.EngineShowFlagsSetting(show_flag_name="LightingOnlyOverride", enabled=True),
     unreal.EngineShowFlagsSetting(show_flag_name="Materials", enabled=False),
     unreal.EngineShowFlagsSetting(show_flag_name="TemporalAA", enabled=False)
+]
+
+# sp_lighting_only == lighting_only - Materials=False + Translucency=False
+
+#
+# For components that set use_sp_lighting_only, USpSceneCaptureComponent2D renders LightingOnlyOverride with
+# SpLightingOnlyRenderer instead of Unreal's default lighting-only path. We don't disable Materials, so masked materials
+# keep their opacity masks. LightingOnlyOverride makes Unreal's renderer replace the diffuse color, but not the base
+# color stored in the GBuffer, and the subsurface recombine pass reads the stored base color directly, so materials that
+# use a subsurface profile (e.g., skin) would keep their base color. So SpLightingOnlyRenderer also overwrites the
+# stored base color after the base pass, see SpLightingOnlyRenderer::overwriteGBufferMaterialsWithLightingOnlyMaterial_RenderThread(...).
+# Unreal's renderer lights translucent surfaces in a separate forward pass, with different lighting than opaque
+# surfaces, and blends them with the surfaces behind them, so we disable Translucency. SpLightingOnlyRenderer can draw
+# translucent surfaces into the GBuffer as opaque lit surfaces instead, but FSpLightingOnlyRenderSettings::TranslucentOpacityThreshold
+# defaults to 1.0, which discards every translucent pixel, so the surfaces behind them are lit instead (see SpLightingOnlyRenderer::drawTranslucentSurfacesIntoGBuffer_RenderThread(...)).
+#
+
+engine_show_flag_settings["sp_lighting_only"] = \
+[
+    unreal.EngineShowFlagsSetting(show_flag_name="AntiAliasing", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="LightingOnlyOverride", enabled=True),
+    unreal.EngineShowFlagsSetting(show_flag_name="TemporalAA", enabled=False),
+    unreal.EngineShowFlagsSetting(show_flag_name="Translucency", enabled=False)
 ]
 
 # sp_proxy_ids_uint8
@@ -343,6 +372,23 @@ blueprint_desc = \
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA8_SRGB
         },
         {
+            "name": "sp_lighting_only",
+            "width": width*spatial_supersampling_factor,
+            "height": height*spatial_supersampling_factor,
+            "fov_angle": fov_angle,
+            "num_channels_per_pixel": 4,
+            "channel_data_type": unreal.SpArrayDataType.U_INT8,
+            "capture_source": unreal.SceneCaptureSource.SCS_FINAL_TONE_CURVE_HDR,
+            "use_sp_lighting_only": True,
+            "lighting_only_render_settings": sp_lighting_only_render_settings,
+            "use_scene_post_process_volumes": False,
+            "dynamic_global_illumination_method": unreal.DynamicGlobalIlluminationMethod.LUMEN,
+            "reflection_method": unreal.ReflectionMethod.LUMEN,
+            "lumen_surface_cache_resolution": 1.0,
+            "show_flag_settings": engine_show_flag_settings["sp_lighting_only"],
+            "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA8_SRGB
+        },
+        {
             "name": "sp_proxy_ids_uint8",
             "width": width,
             "height": height,
@@ -462,6 +508,12 @@ if __name__ == "__main__":
 
         if "proxy_mesh_component_manager_class" in component_desc:
             sp_scene_capture_component_2d.set_editor_property(name="proxy_mesh_component_manager_class", value=component_desc["proxy_mesh_component_manager_class"])
+
+        if "use_sp_lighting_only" in component_desc:
+            sp_scene_capture_component_2d.set_editor_property(name="use_sp_lighting_only", value=component_desc["use_sp_lighting_only"])
+
+        if "lighting_only_render_settings" in component_desc:
+            sp_scene_capture_component_2d.set_editor_property(name="lighting_only_render_settings", value=component_desc["lighting_only_render_settings"])
 
         if "use_scene_post_process_volumes" in component_desc:
             sp_scene_capture_component_2d.set_editor_property(name="use_scene_post_process_volumes", value=component_desc["use_scene_post_process_volumes"])

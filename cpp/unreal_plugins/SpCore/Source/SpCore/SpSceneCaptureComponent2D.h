@@ -19,7 +19,6 @@
 #include <Components/SceneCaptureComponent2D.h>
 #include <Containers/Array.h>
 #include <Containers/EnumAsByte.h>
-#include <Containers/IndirectArray.h>
 #include <Containers/Map.h>
 #include <Containers/UnrealString.h>
 #include <Delegates/IDelegateInstance.h>    // FDelegateHandle
@@ -28,12 +27,9 @@
 #include <Engine/TextureRenderTarget2D.h>   // ETextureRenderTargetFormat
 #include <HAL/Platform.h>                   // int32, SPCORE_API, uint32
 #include <RHIGPUReadback.h>                 // FRHIGPUTextureReadback
-#include <RenderGraphFwd.h>                 // FRDGTextureRef, TRDGUniformBufferRef
 #include <RendererInterface.h>              // IPooledRenderTarget
 #include <SceneTexturesConfig.h>            // FSceneTextureUniformParameters
-#include <SceneTypes.h>                     // FSceneViewStateReference
 #include <SceneView.h>                      // FSceneView, FSceneViewFamily
-#include <SceneViewExtension.h>             // FAutoRegister, FSceneViewExtensionBase, FSceneViewExtensions
 #include <ShaderParameterMacros.h>          // FRenderTargetBindingSlots
 #include <Templates/RefCounting.h>          // TRefCountPtr
 #include <Templates/SharedPointer.h>        // TSharedPtr
@@ -47,10 +43,12 @@
 
 #include "SpCore/Assert.h"
 #include "SpCore/Boost.h"
+#include "SpCore/SpLightingOnlyRenderer.h"
 #include "SpCore/ScopedConsoleVariable.h"
 #include "SpCore/SharedMemory.h"
 #include "SpCore/SpArray.h"
 #include "SpCore/SpFuncComponent.h"
+#include "SpCore/SpProxyIdRenderer.h"
 #include "SpCore/SpProxyMeshComponentManager.h"
 #include "SpCore/SpSceneViewExtension.h"
 #include "SpCore/Std.h"
@@ -92,15 +90,15 @@ struct FPostProcessingInputs;
 // Copying an already-rendered image from the GPU to the CPU happens in two steps. First, the render thread enqueues a
 // GPU command that copies the GPU buffer into a staging buffer (i.e., a buffer that the render thread is allowed to
 // read from via a Lock() and Unlock() interface). We refer to this step as the GPU-to-staging copy. Second, the render
-// thread calls Lock() on the staging buffer and copies its contents into a CPU buffer that is managed by
-// USpSceneCaptureComponent2D. We refer to this step as the staging-to-CPU copy. The GPU can't execute the
-// GPU-to-staging copy until it has finished rendering an image to the GPU buffer, and Lock() blocks until the GPU has
-// finished executing the GPU-to-staging copy. If the GPU-to-staging copy happens too late after the frame is finished
-// rendering, or if the staging-to-CPU copy happens too soon after the GPU-to-staging copy has been enqueued, then the
-// end-to-end copy operation will block waiting for the GPU. So the key design question is how to arrange the
-// GPU-to-staging and staging-to-CPU copy operations with respect to the rest of the rendering work that must happen
-// during each frame. USpSceneCaptureComponent2D supports three buffering modes, each of which addresses this question
-// differently in a way that makes a different latency-vs-throughput tradeoff.
+// thread calls Lock() on the staging buffer and copies its contents into a CPU buffer that is managed by USpSceneCaptureComponent2D.
+// We refer to this step as the staging-to-CPU copy. The GPU can't execute the GPU-to-staging copy until it has finished
+// rendering an image to the GPU buffer, and Lock() blocks until the GPU has finished executing the GPU-to-staging copy.
+// If the GPU-to-staging copy happens too late after the frame is finished rendering, or if the staging-to-CPU copy
+// happens too soon after the GPU-to-staging copy has been enqueued, then the end-to-end copy operation will block
+// waiting for the GPU. So the key design question is how to arrange the GPU-to-staging and staging-to-CPU copy
+// operations with respect to the rest of the rendering work that must happen during each frame. USpSceneCaptureComponent2D
+// supports three buffering modes, each of which addresses this question differently in a way that makes a different
+// latency-vs-throughput tradeoff.
 //
 //     - SingleBuffered: The user's Python code calls read_pixels() in its instance.end_frame() context. At this point,
 //                       the game thread has already enqueued the necessary commands to render the current frame to the
@@ -175,9 +173,9 @@ struct FPostProcessingInputs;
 // return large images to the user's Python code efficiently, because the images don't need to be serialized and sent
 // over an RPC connection to the user's Python code. Our use of shared memory doesn't fundamentally change how any of
 // our buffering modes work, it only changes the CPU destination of our staging-to-CPU copy operations. When shared
-// memory is enabled, our implementation performs the staging-to-CPU copies directly into shared memory regions, and
-// read_pixels() returns SpPackedArrays that refer to these regions, so returning images to the user's Python code
-// doesn't require any additional copying.
+// memory is enabled, our implementation performs the staging-to-CPU copies directly into shared memory regions, and read_pixels()
+// returns SpPackedArrays that refer to these regions, so returning images to the user's Python code doesn't require any
+// additional copying.
 //
 // To facilitate the use of shared memory, we must introduce a volatility contract with the user that governs when the
 // user is allowed to read from shared memory, and when our implementation is allowed to write to shared memory. This
@@ -197,32 +195,6 @@ struct FPostProcessingInputs;
 //
 //     - TripleBuffered: Same as DoubleBuffered mode.
 //
-
-// FSpSceneCaptureComponent2DViewExtension handles the views of a single USpSceneCaptureComponent2D, and forwards its
-// callbacks to the component.
-class FSpSceneCaptureComponent2DViewExtension : public FSpSceneViewExtension
-{
-public:
-    FSpSceneCaptureComponent2DViewExtension(const FAutoRegister& auto_register);
-    ~FSpSceneCaptureComponent2DViewExtension() override;
-
-    void initialize(USpSceneCaptureComponent2D* component) { SP_ASSERT(component); component_ = component; }
-    void terminate() { component_ = nullptr; }
-
-protected:
-    bool isInitialized() const override { return component_ != nullptr; }
-    bool shouldHandleView(const FSceneViewFamily* view_family, const FSceneView* view) const override;
-
-    void setupView(FSceneViewFamily& view_family, FSceneView& view) override;
-    void postRenderBasePassDeferred_RenderThread(FRDGBuilder& graph_builder, FSceneView& view, const FRenderTargetBindingSlots& render_targets) override;
-    void prePostProcessPass_RenderThread(FRDGBuilder& graph_builder, const FSceneView& view, const FPostProcessingInputs& inputs) override;
-    void postRenderViewFamily_RenderThread(FRDGBuilder& graph_builder, FSceneViewFamily& view_family) override;
-
-private:
-    USpSceneCaptureComponent2D* getComponent() const { SP_ASSERT(component_); return component_; };
-
-    USpSceneCaptureComponent2D* component_ = nullptr;
-};
 
 UENUM(BlueprintType)
 enum class ESpBufferingMode : uint8
@@ -257,9 +229,9 @@ struct SPCORE_API FSpUserSceneTextureMaterialDesc
 };
 
 // The user's state that USpSceneCaptureComponent2D::Initialize() modifies, saved so USpSceneCaptureComponent2D::Terminate()
-// can restore it exactly. TextureTarget, WeightedBlendables, and HiddenActors reference UObjects, so they need to be
-// UPROPERTYs so the garbage collector doesn't destroy the objects they reference, and so it clears references to
-// destroyed objects. The other members don't need to be UPROPERTYs, but we make them UPROPERTYs for consistency.
+// can restore it exactly. TextureTarget, WeightedBlendables, and HiddenActors reference UObjects, so they need to be UPROPERTYs
+// so the garbage collector doesn't destroy the objects they reference, and so it clears references to destroyed
+// objects. The other members don't need to be UPROPERTYs, but we make them UPROPERTYs for consistency.
 USTRUCT()
 struct SPCORE_API FSpSceneCaptureComponent2DSavedState
 {
@@ -311,29 +283,30 @@ public:
     UFUNCTION()
     TArray<uint64> GetViewStates(); // uint64 not supported for BlueprintCallable, can't be const, FSceneViewStateInterface is not a UCLASS so we can't return FSceneViewStateInterface* and we return uint64 instead
 
-    // Functions for setting deferred state that gets consumed in an FSceneViewExtension callback
+    // Functions for setting path tracer state
+
     UFUNCTION(BlueprintCallable, CallInEditor, Category="SPEAR")
     void RequestPathTracerReset();
+
     UFUNCTION(BlueprintCallable, Category="SPEAR")
     void RequestSetOfflineRender(bool bOverrideIsOfflineRender, bool bIsOfflineRender);
 
-    // called from FSpSceneCaptureComponent2DViewExtension::shouldHandleView(...) when deciding whether or not this component matches the current view
-    const TIndirectArray<FSceneViewStateReference>& getViewStates() const { return ViewStates; }
-
-    // called from FSpSceneCaptureComponent2DViewExtension::setupView(...) to set up the view before rendering
+    // TSpSceneViewExtension handler interface
     void setupView(FSceneViewFamily& view_family, FSceneView& view);
-
-    // called from FSpSceneCaptureComponent2DViewExtension::postRenderBasePassDeferred_RenderThread(...) to save scene color before hair strands are composited into it, see ProxyRenderer::renderPreHairSceneColor_RenderThread(...)
     void postRenderBasePassDeferred_RenderThread(FRDGBuilder& graph_builder, FSceneView& view, const FRenderTargetBindingSlots& render_targets);
-
-    // called from FSpSceneCaptureComponent2DViewExtension::prePostProcessPass_RenderThread(...) to render extra passes before post-processing
     void prePostProcessPass_RenderThread(FRDGBuilder& graph_builder, const FSceneView& view, const FPostProcessingInputs& inputs);
-
-    // called from FSpSceneCaptureComponent2DViewExtension::postRenderViewFamily_RenderThread(...) to do post-render work on the render thread
     void postRenderViewFamily_RenderThread(FRDGBuilder& graph_builder, FSceneViewFamily& view_family);
 
 private:
+    // Policy for which rendering paths this component needs, based on our UPROPERTYs. Only called from Initialize(),
+    // which snapshots the results into constant_render_state_.
+    bool needSceneViewExtension() const;
+    bool needSpProxyIdRendering() const;
+    bool needSpLightingOnlyRendering() const;
+    bool needHitProxyIdRendering() const;
+
     bool showFlagsNeedSceneViewExtension() const;
+    bool showFlagsNeedSpLightingOnlyRendering() const;
     bool showFlagsNeedHitProxyRendering() const;
 
 public:
@@ -376,9 +349,6 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPEAR")
     float TextureRenderTargetGamma = 0.0;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPEAR")
-    TObjectPtr<UMaterialInterface> Material = nullptr;
-
     // If true (the default), the post-process volumes in the scene are blended into this component's view as usual, and
     // this component's PostProcessSettings are applied on top of them. If false, the post-process volumes in the scene
     // are ignored, so this component's PostProcessSettings are applied on top of the engine's defaults instead. Setting
@@ -388,40 +358,8 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPEAR")
     bool bUseScenePostProcessVolumes = true;
 
-    // If this is set, we render the proxy components of the proxy mesh component manager of this class, e.g., to render
-    // proxy IDs. In this case, PrimitiveRenderMode, ShowOnlyActors, and ShowOnlyComponents are reserved for internal use,
-    // so they must have their default values when Initialize() is called, i.e., to only render specific actors, users
-    // must configure the proxy mesh component manager instead. HiddenActors and HiddenComponents can be used as usual.
-    // This guarantees that every rendered hair group has a proxy ID, see ProxyRenderer::renderHairStrandsAsSpProxyIds_RenderThread(...).
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPEAR")
-    TSubclassOf<ASpProxyMeshComponentManager> ProxyMeshComponentManagerClass;
-
-    // When rendering proxy IDs, each hair pixel gets the proxy ID of the hair group that covers the largest fraction of
-    // the pixel. If that fraction is less than this threshold, the pixel gets the proxy ID of whatever is behind the hair
-    // instead. Coverage is in [0, 1], and a threshold of 0 keeps every hair pixel, see
-    // ProxyRenderer::renderHairStrandsAsSpProxyIds_RenderThread(...).
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPEAR", meta=(ClampMin=0.0, ClampMax=1.0))
-    float HairProxyIdCoverageThreshold = 0.0f;
-
-    // When rendering proxy IDs, each pixel of a translucent hair card gets the hair card's proxy ID if the hair card's
-    // opacity is greater than this threshold. Otherwise, the pixel gets the proxy ID of whatever is behind the hair card.
-    // Opacity is in [0, 1], see ProxyRenderer::renderHairCardsAndMeshesAsSpProxyIds_RenderThread(...).
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPEAR", meta=(ClampMin=0.0, ClampMax=1.0))
-    float HairProxyIdOpacityThreshold = 0.0f;
-
-    // When rendering proxy IDs, opaque and masked hair cards are depth-tested against the depth that the base pass wrote
-    // for them, but our depth occasionally differs from the base pass depth by a rounding error, which causes isolated
-    // hair card pixels to fail the depth test. So we move hair cards towards the camera by this fraction of their
-    // distance to the camera, see ProxyRenderer::renderHairCardsAndMeshesAsSpProxyIds_RenderThread(...).
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPEAR", meta=(ClampMin=0.0))
-    float HairProxyIdDepthBias = 1e-6f;
-
-    // Rounding errors are larger for hair cards that are nearly edge-on to the camera, so we additionally move hair cards
-    // towards the camera by this multiple of their change in device depth between neighboring pixels. Larger values
-    // eliminate more stray pixels, but also let hair cards win the depth test against surfaces that are very slightly in
-    // front of them, see ProxyRenderer::renderHairCardsAndMeshesAsSpProxyIds_RenderThread(...).
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPEAR", meta=(ClampMin=0.0))
-    float HairProxyIdSlopeScaledDepthBias = 1.0f;
+    TObjectPtr<UMaterialInterface> Material = nullptr;
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPEAR")
     ESpBufferingMode BufferingMode = ESpBufferingMode::SingleBuffered;
@@ -441,6 +379,27 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPEAR")
     bool bReadPrimaryPixelData = true;
 
+    // If this is set, we render the proxy components of the proxy mesh component manager of this class, e.g., to render
+    // proxy IDs. In this case, PrimitiveRenderMode, ShowOnlyActors, and ShowOnlyComponents are reserved for internal
+    // use, so they must have their default values when Initialize() is called, i.e., to only render specific actors,
+    // users must configure the proxy mesh component manager instead. HiddenActors and HiddenComponents can be used as
+    // usual. This guarantees that every rendered hair group has a proxy ID, see SpProxyIdRenderer::overwriteSceneColorWithHairStrandProxyIds_RenderThread(...).
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPEAR")
+    TSubclassOf<ASpProxyMeshComponentManager> ProxyMeshComponentManagerClass;
+
+    // If this is set and the LightingOnlyOverride show flag is enabled, we modify Unreal's lighting-only rendering, see
+    // SpLightingOnlyRenderer. Otherwise, we use Unreal's default lighting-only rendering path.
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPEAR")
+    bool bUseSpLightingOnly = false;
+
+    // Describes how to resolve the proxy IDs of show-only components, see FSpProxyIdRenderSettings.
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPEAR")
+    FSpProxyIdRenderSettings ProxyIdRenderSettings;
+
+    // Describes how to render if bUseSpLightingOnly is set and the LightingOnlyOverride show flag is enabled, see FSpLightingOnlyRenderSettings.
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPEAR")
+    FSpLightingOnlyRenderSettings LightingOnlyRenderSettings;
+    
     // Can be disabled for debugging
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPEAR")
@@ -496,24 +455,24 @@ private:
 
         // Double-buffered consume gate. Incremented on the render thread inside enqueueReadPixelsDoubleBuffered()'s
         // command, immediately after the GPU-to-staging EnqueueCopy() populates the staging texture, and decremented on
-        // the render thread in postRenderViewFamily_RenderThread() when the staging-to-CPU copy consumes it. Because the
-        // GPU-to-staging copy runs in an async command but the staging-to-CPU copy runs in a separate render-thread
-        // callback (postRenderViewFamily_RenderThread), we can't gate the consume on num_readbacks_pending_: under
-        // r.OneFrameThreadLag>0 the render thread runs behind the game thread, so a postRenderViewFamily callback from an
-        // in-flight frame can fire after the game thread bumped num_readbacks_pending_ but before the command populated
-        // the staging texture, and would then Lock() an empty slot. Gating on this render-thread-only counter guarantees
-        // we only consume a slot whose EnqueueCopy() has actually executed. Triple-buffered does not need this because
-        // its consume runs inside the same command, in render-thread FIFO order behind the slot's populating command.
+        // the render thread in postRenderViewFamily_RenderThread() when the staging-to-CPU copy consumes it. Because
+        // the GPU-to-staging copy runs in an async command but the staging-to-CPU copy runs in a separate render-thread
+        // callback (postRenderViewFamily_RenderThread), we can't gate the consume on num_readbacks_pending_: under r.OneFrameThreadLag>0
+        // the render thread runs behind the game thread, so a postRenderViewFamily callback from an in-flight frame can
+        // fire after the game thread bumped num_readbacks_pending_ but before the command populated the staging
+        // texture, and would then Lock() an empty slot. Gating on this render-thread-only counter guarantees we only
+        // consume a slot whose EnqueueCopy() has actually executed. Triple-buffered does not need this because its
+        // consume runs inside the same command, in render-thread FIFO order behind the slot's populating command.
         std::atomic<int> num_staging_copies_pending_rt_ = 0;
 
         // Triple-buffered
         int readback_enqueue_index_gt_ = 0;     // GT-only: ring-buffer index, advanced in requestSwapRHIGPUTextureReadbacks()
         bool readback_primed_gt_       = false; // GT-only: one-way latch, set true by the first requestSwapRHIGPUTextureReadbacks() call
 
-        // A user scene texture's extracted transient render target (null for the main texture, which reads from
-        // TextureTarget). Written on the render thread by postRenderViewFamily_RenderThread() every frame. Its address
-        // is stable for the desc's lifetime, but its value is not, so only the render thread reads its value (via the
-        // minimal desc's pooled_render_target_ptr_); the game thread only ever takes its address.
+        // A user scene texture's extracted transient render target (null for the main texture, which reads from TextureTarget).
+        // Written on the render thread by postRenderViewFamily_RenderThread() every frame. Its address is stable for
+        // the desc's lifetime, but its value is not, so only the render thread reads its value (via the minimal desc's pooled_render_target_ptr_);
+        // the game thread only ever takes its address.
         TRefCountPtr<IPooledRenderTarget> pooled_render_target_rt_;
     };
 
@@ -549,26 +508,30 @@ private:
     };
 
     // A snapshot of the UPROPERTYs that we need after Initialize() returns. Initialize() creates resources based on
-    // these values (e.g., our readback buffers and our scene view extension), so we never read the corresponding
-    // UPROPERTYs after Initialize() returns, and changing them while we're initialized has no effect until we're
-    // re-initialized. Written on the game thread in Initialize() before we create any resources that the render thread
-    // can access, and reset on the game thread at the end of Terminate() after we flush the render thread, so it is
-    // constant whenever the render thread can access it, and both threads can read it without synchronization.
+    // these values (e.g., our readback buffers and our scene view extension), so we never read the corresponding UPROPERTYs
+    // after Initialize() returns, and changing them while we're initialized has no effect until we're re-initialized.
+    // Written on the game thread in Initialize() before we create any resources that the render thread can access, and
+    // reset on the game thread at the end of Terminate() after we flush the render thread, so it is constant whenever
+    // the render thread can access it, and both threads can read it without synchronization.
     struct ConstantRenderState
     {
         int32 width_  = 0;
         int32 height_ = 0;
+
         ESpBufferingMode buffering_mode_ = ESpBufferingMode::SingleBuffered;
+
         std::map<std::string, UserSceneTextureDesc> user_scene_texture_descs_; // keyed by public name
-        bool read_primary_pixel_data_             = false;
-        bool use_shared_memory_                   = false;
-        bool read_pixel_data_                     = false;
-        bool capture_every_frame_                 = false;
-        bool print_frame_time_every_frame_        = false;
-        bool read_pixels_every_frame_             = false;
-        bool use_proxy_mesh_component_manager_    = false;
-        bool show_flags_need_hit_proxy_rendering_ = false;
-        bool use_scene_view_extension_            = false;
+
+        bool read_primary_pixel_data_         = false;
+        bool use_shared_memory_               = false;
+        bool read_pixel_data_                 = false;
+        bool capture_every_frame_             = false;
+        bool print_frame_time_every_frame_    = false;
+        bool read_pixels_every_frame_         = false;
+        bool need_scene_view_extension_       = false;
+        bool need_sp_proxy_id_rendering_      = false;
+        bool need_sp_lighting_only_rendering_ = false;
+        bool need_hit_proxy_id_rendering_     = false;
 
         // Console variables that Initialize() sets. Only accessed on the game thread. Resetting constant_render_state_
         // at the end of Terminate() destroys these objects, which restores the console variables when the last
@@ -588,28 +551,8 @@ private:
     struct DynamicRenderState_RenderThread
     {
         bool initialized_ = false;
-
-        // The proxy IDs for each component that our proxy mesh component manager adds to our show-only lists, keyed by
-        // FPrimitiveComponentId, see UpdateSceneCaptureContents(...).
-        std::map<uint32_t, std::vector<uint32_t>> prim_id_to_proxy_ids_;
-
-        // A snapshot of HairProxyIdCoverageThreshold, see UpdateSceneCaptureContents(...).
-        float hair_proxy_id_coverage_threshold_ = 0.0f;
-
-        // A snapshot of HairProxyIdOpacityThreshold, see UpdateSceneCaptureContents(...).
-        float hair_proxy_id_opacity_threshold_ = 0.0f;
-
-        // A snapshot of HairProxyIdDepthBias, see UpdateSceneCaptureContents(...).
-        float hair_proxy_id_depth_bias_ = 0.0f;
-
-        // A snapshot of HairProxyIdSlopeScaledDepthBias, see UpdateSceneCaptureContents(...).
-        float hair_proxy_id_slope_scaled_depth_bias_ = 0.0f;
-
-        // A copy of scene color from before hair strands are composited into it, with hair card proxy IDs drawn on top,
-        // see postRenderBasePassDeferred_RenderThread(...).
-        // Only valid between postRenderBasePassDeferred_RenderThread(...) and postRenderViewFamily_RenderThread(...) in
-        // the same FRDGBuilder.
-        FRDGTextureRef pre_hair_scene_color_ = nullptr;
+        SpProxyIdRenderState sp_proxy_id_render_state_;
+        SpLightingOnlyRenderState sp_lighting_only_render_state_;
     };
 
     // callbacks
@@ -672,7 +615,7 @@ private:
     TWeakObjectPtr<ASpProxyMeshComponentManager> proxy_mesh_component_manager_ = nullptr;
 
     // Scene view extension
-    TSharedPtr<FSpSceneCaptureComponent2DViewExtension, ESPMode::ThreadSafe> scene_view_extension_ = nullptr;
+    TSharedPtr<TSpSceneViewExtension<FSpCaptureViewExtension, USpSceneCaptureComponent2D>, ESPMode::ThreadSafe> scene_view_extension_ = nullptr;
 
     // Texture readback state for main texture and user scene textures
     TextureReadbackDesc texture_readback_desc_;

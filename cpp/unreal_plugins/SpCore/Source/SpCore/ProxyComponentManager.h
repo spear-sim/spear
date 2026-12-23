@@ -46,7 +46,7 @@ class UWorld;
 //     ASpProxyMeshComponentManager
 //         Exposes mesh-specific functionality (e.g., segmentation ID descs, allow and ignore lists) to Python.
 //
-//     ASpProxyIdsComponentManager, ASpProxyIdsVisualizerComponentManager
+//     ASpProxyIdsComponentManager, ASpProxyIdsComponentManagerVisualizer
 //         Choose a proxy strategy by owning a concrete ProxyMeshComponentManager subclass.
 //
 // The plain C++ layer consists of the following classes:
@@ -57,10 +57,11 @@ class UWorld;
 //         This bookkeeping is independent of the component type, so it is written once here.
 //
 //     ProxyMeshComponentManager
-//         Chooses which component types get proxies (UStaticMeshComponent, USkeletalMeshComponent), decides which mesh
-//         components are eligible, and creates and configures proxy mesh components.
+//         Chooses which component types get proxies (e.g., UStaticMeshComponent, USplineMeshComponent,
+//         USkeletalMeshComponent), decides which mesh components are eligible, and creates and configures proxy mesh
+//         components.
 //
-//     ProxyIdsProxyMeshComponentManager, ProxyIdsVisualizerProxyMeshComponentManager
+//     ProxyIdsComponentManager, ProxyIdsComponentManagerVisualizer
 //         Choose the material for each proxy component material slot.
 //
 // Keeping UE plumbing (UCLASS, UFUNCTION, ticking, PIE) in the actors and proxy logic in plain C++ classes keeps
@@ -146,11 +147,16 @@ public:
 
     void initialize() override
     {
+        SP_ASSERT(!isInitialized());
         SP_ASSERT(valid_non_proxy_component_descs_.empty());
         SP_ASSERT(invalid_non_proxy_component_descs_.empty());
         SP_ASSERT(non_proxy_component_ids_.empty());
         SP_ASSERT(non_proxy_component_id_initial_guess_ == 1);
         SP_ASSERT(unregister_delay_frames_ == s_default_unregister_delay_frames_);
+
+        // We set initialized_ before calling into TDerivedProxyComponentManager, because derived classes assert that
+        // we're initialized in all of their functions, including the ones we call while initializing.
+        initialized_ = true;
 
         std::map<UClass*, std::vector<UActorComponent*>> non_proxy_components = getNonProxyComponentsForAllTypes();
 
@@ -161,6 +167,8 @@ public:
 
     void terminate() override
     {
+        SP_ASSERT(isInitialized());
+
         unregisterNonProxyComponentsAndDestroyProxyComponentsForAllTypes();
         terminateNonProxyComponentClassesForAllTypes();
         terminateImpl();
@@ -171,10 +179,14 @@ public:
 
         non_proxy_component_id_initial_guess_ = 1;
         unregister_delay_frames_ = s_default_unregister_delay_frames_;
+
+        initialized_ = false;
     }
 
     void update() override
     {
+        SP_ASSERT(isInitialized());
+
         std::map<UClass*, std::vector<UActorComponent*>> non_proxy_components = getNonProxyComponentsForAllTypes();
 
         requestUnregisterNonProxyComponentsAndDestroyProxyComponentsForAllTypes(non_proxy_components); // incremental update
@@ -183,6 +195,8 @@ public:
 
     void rebuild() override
     {
+        SP_ASSERT(isInitialized());
+
         std::map<UClass*, std::vector<UActorComponent*>> non_proxy_components = getNonProxyComponentsForAllTypes();
 
         unregisterNonProxyComponentsAndDestroyProxyComponentsForAllTypes(); // full update
@@ -197,10 +211,13 @@ public:
     // and ASpProxyMeshComponentManager::SetUnregisterDelayFrames(...)).
     //
 
-    int getUnregisterDelayFrames() const { return unregister_delay_frames_; }
-    void setUnregisterDelayFrames(int value) { SP_ASSERT(value >= 0); unregister_delay_frames_ = value; }
+    int getUnregisterDelayFrames() const { SP_ASSERT(isInitialized()); return unregister_delay_frames_; }
+    void setUnregisterDelayFrames(int value) { SP_ASSERT(isInitialized()); SP_ASSERT(value >= 0); unregister_delay_frames_ = value; }
 
 protected:
+
+    // Called from derived classes, which assert that we're initialized in all of their public and protected functions.
+    bool isInitialized() const { return initialized_; }
 
     //
     // Called from initialize() and terminate(). Derived classes override these functions to set up and tear down their
@@ -208,8 +225,8 @@ protected:
     // after all proxy components have been destroyed.
     //
 
-    virtual void initializeImpl() {}
-    virtual void terminateImpl() {}
+    virtual void initializeImpl() { SP_ASSERT(isInitialized()); }
+    virtual void terminateImpl() { SP_ASSERT(isInitialized()); }
 
     //
     // Called from createProxyComponents(...) to get a unique proxy component name for a
@@ -219,6 +236,7 @@ protected:
 
     std::string getProxyComponentLongNamePrefix(UActorComponent* non_proxy_component) const
     {
+        SP_ASSERT(isInitialized());
         return getProxyComponentNamePrefix() + getManagerName() + "_" + Std::toStringFromPtr(non_proxy_component) + "__";
     }
 
@@ -662,4 +680,6 @@ private:
 
     inline static constexpr int s_default_unregister_delay_frames_ = 3;
     int unregister_delay_frames_ = s_default_unregister_delay_frames_;
+
+    bool initialized_ = false;
 };

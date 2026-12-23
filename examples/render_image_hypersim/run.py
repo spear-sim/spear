@@ -114,6 +114,17 @@ component_descs = \
         }
     },
     {
+        "name": "sp_lighting_only",
+        "spatial_supersampling_factor": 2,
+        "read_primary_pixel_data": False,
+        "user_scene_texture_names": ["DiffuseColor", "PostProcessInput2"],
+        "visualize_funcs":
+        {
+            "DiffuseColor":      lambda data : data,
+            "PostProcessInput2": lambda data : data
+        }
+    },
+    {
         "name": "sp_proxy_ids_uint8",
         "spatial_supersampling_factor": 1,
         "read_primary_pixel_data": True,
@@ -389,24 +400,36 @@ if __name__ == "__main__":
     image_file = spear.path.realpath(images_dir, "_diffuse_reflectance.png")
     spear.image.save_image(image=diffuse_reflectance, image_file=image_file)
 
-    # diffuse_illumination
-    spatial_supersampling_factor = component_desc_map["lighting_only"]["spatial_supersampling_factor"]
-    mask = proxy_id_image != 0
-    mask = np.repeat(np.repeat(mask, spatial_supersampling_factor, axis=0), spatial_supersampling_factor, axis=1)
-
-    # Unlike for diffuse_reflectance above, reading the DiffuseColor scene texture is correct here, because the
-    # lighting_only component disables the Materials show flag, which replaces all lit opaque materials (including
-    # materials that use a subsurface profile) with a default lit material whose DiffuseColor is the same constant
-    # (see editor/create_asset_bp_camera_sensor_ust.py). So dividing by DiffuseColor recovers diffuse illumination.
-    lighting_only_diffuse_color = component_desc_map["lighting_only"]["arrays"]["DiffuseColor"][:,:,[0,1,2]].astype(np.float32)
-    lighting_only_post_process_input_2 = component_desc_map["lighting_only"]["arrays"]["PostProcessInput2"][:,:,[0,1,2]].astype(np.float32)
-    diffuse_illumination = spear.image.tone_map_hypersim(image=lighting_only_post_process_input_2/lighting_only_diffuse_color, mask=mask)
-    diffuse_illumination = np.clip(diffuse_illumination, 0.0, 1.0)
-    diffuse_illumination = PIL.Image.fromarray((diffuse_illumination*255.0).astype(np.uint8))
-    diffuse_illumination = diffuse_illumination.resize((diffuse_illumination.width // spatial_supersampling_factor, diffuse_illumination.height // spatial_supersampling_factor), resample=PIL.Image.Resampling.LANCZOS)
-    diffuse_illumination = np.asarray(diffuse_illumination).astype(np.float32)/255.0
-    image_file = spear.path.realpath(images_dir, "_diffuse_illumination.png")
-    spear.image.save_image(image=diffuse_illumination, image_file=image_file)
+    # diffuse_illumination and diffuse_illumination_sp
+    #
+    # Unlike for diffuse_reflectance above, reading the DiffuseColor scene texture is correct here, because both
+    # components enable the LightingOnlyOverride show flag, which replaces the diffuse color of all lit materials with
+    # the same constant. So dividing by DiffuseColor recovers diffuse illumination. The lighting_only component matches
+    # the editor's Lighting Only view mode, which replaces all lit opaque and masked materials with an opaque default
+    # lit material, so masked materials render as plain unmasked geometry. The sp_lighting_only component uses
+    # SpLightingOnlyRenderer, which keeps opacity masks, and draws translucent surfaces as opaque lit surfaces (see
+    # editor/create_asset_bp_camera_sensor_ust.py). We get scale and gamma from tone-mapping diffuse_illumination and
+    # use them for both images, so the images can be compared directly.
+    tone_map_scale = None
+    tone_map_gamma = None
+    for component_name, image_name in [("lighting_only", "_diffuse_illumination"), ("sp_lighting_only", "_diffuse_illumination_sp")]:
+        spatial_supersampling_factor = component_desc_map[component_name]["spatial_supersampling_factor"]
+        diffuse_color = component_desc_map[component_name]["arrays"]["DiffuseColor"][:,:,[0,1,2]].astype(np.float32)
+        post_process_input_2 = component_desc_map[component_name]["arrays"]["PostProcessInput2"][:,:,[0,1,2]].astype(np.float32)
+        diffuse_illumination = post_process_input_2/diffuse_color
+        if tone_map_scale is None:
+            mask = proxy_id_image != 0
+            mask = np.repeat(np.repeat(mask, spatial_supersampling_factor, axis=0), spatial_supersampling_factor, axis=1)
+            tone_map_result_dict = spear.image.tone_map_hypersim(image=diffuse_illumination, mask=mask, as_dict=True)
+            diffuse_illumination, tone_map_scale, tone_map_gamma = tone_map_result_dict["image_tone_map"], tone_map_result_dict["scale"], tone_map_result_dict["gamma"]
+        else:
+            diffuse_illumination = np.power(np.maximum(tone_map_scale*diffuse_illumination, 0.0), tone_map_gamma) # use previous scale and gamma
+        diffuse_illumination = np.clip(diffuse_illumination, 0.0, 1.0)
+        diffuse_illumination = PIL.Image.fromarray((diffuse_illumination*255.0).astype(np.uint8))
+        diffuse_illumination = diffuse_illumination.resize((diffuse_illumination.width // spatial_supersampling_factor, diffuse_illumination.height // spatial_supersampling_factor), resample=PIL.Image.Resampling.LANCZOS)
+        diffuse_illumination = np.asarray(diffuse_illumination).astype(np.float32)/255.0
+        image_file = spear.path.realpath(images_dir, f"{image_name}.png")
+        spear.image.save_image(image=diffuse_illumination, image_file=image_file)
 
     # diffuse_and_specular
     spatial_supersampling_factor = component_desc_map["diffuse_and_specular"]["spatial_supersampling_factor"]

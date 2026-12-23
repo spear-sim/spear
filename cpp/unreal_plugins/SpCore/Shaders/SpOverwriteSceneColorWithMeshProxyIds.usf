@@ -1,0 +1,146 @@
+//
+// Copyright (c) 2025 The SPEAR Development Team. Licensed under the MIT License <http://opensource.org/licenses/MIT>.
+// Copyright (c) 2022 Intel. Licensed under the MIT License <http://opensource.org/licenses/MIT>.
+//
+
+// Adapted from Engine/Shaders/Private/DepthOnlyVertexShader.usf and Engine/Shaders/Private/HitProxyPixelShader.usf.
+// Overwrites scene color with proxy IDs using each mesh's own material, so masked pixels are discarded and world
+// position offset is applied exactly like the base pass, see SpProxyIdRenderer::overwriteSceneColorWithHairCardAndMeshProxyIds_RenderThread(...)
+// and SpProxyIdRenderer::overwriteSceneColorWithShowOnlyMeshProxyIds_RenderThread(...) in SpCore/SpProxyIdRenderer.cpp.
+
+#include "/Engine/Private/Common.ush"
+#include "/Engine/Generated/Material.ush"
+#include "/Engine/Generated/VertexFactory.ush"
+
+struct FSpOverwriteSceneColorWithMeshProxyIdsVSToPS
+{
+    FVertexFactoryInterpolantsVSToPS FactoryInterpolants;
+    float4 PixelPosition : TEXCOORD6;
+    #if USE_WORLD_POSITION_EXCLUDING_SHADER_OFFSETS
+        float3 PixelPositionExcludingWPO : TEXCOORD7;
+    #endif
+    nointerpolation uint ProxyId : SP_PROXY_ID;
+    INVARIANT_OUTPUT float4 Position : SV_POSITION;
+};
+
+#if VERTEXSHADER
+
+#if SP_USE_PROXY_ID_BUFFER
+    // Each draw reads SpNumProxyIds proxy IDs starting at SpProxyIdsOffset, indexed by instance, see SpProxyIdRenderer::updateSpProxyIdRenderState_RenderThread(...).
+    Buffer<uint> SpProxyIds;
+    uint SpProxyIdsOffset;
+    uint SpNumProxyIds;
+#else
+    uint SpProxyId;
+#endif
+
+void MainVS(FVertexFactoryInput Input, out FSpOverwriteSceneColorWithMeshProxyIdsVSToPS Output)
+{
+    ResolvedView = ResolveView();
+
+    FVertexFactoryIntermediates VFIntermediates = GetVertexFactoryIntermediates(Input);
+    float4 WorldPos = VertexFactoryGetWorldPosition(Input, VFIntermediates);
+    float4 WorldPositionExcludingWPO = WorldPos;
+    half3x3 TangentToLocal = VertexFactoryGetTangentToLocal(Input, VFIntermediates);
+    FMaterialVertexParameters VertexParameters = GetMaterialVertexParameters(Input, VFIntermediates, WorldPos.xyz, TangentToLocal);
+
+    // We test against the depth written by the base pass, so we compute our position exactly like the depth-only and
+    // base pass vertex shaders do, including the scopes that isolate the world position offset instructions (see
+    // Engine/Shaders/Private/DepthOnlyVertexShader.usf).
+    {
+        WorldPos.xyz += GetMaterialWorldPositionOffset(VertexParameters);
+    }
+    {
+        float4 RasterizedWorldPosition = VertexFactoryGetRasterizedWorldPosition(Input, VFIntermediates, WorldPos);
+        Output.Position = INVARIANT(mul(RasterizedWorldPosition, ResolvedView.TranslatedWorldToClip));
+    }
+
+    Output.FactoryInterpolants = VertexFactoryGetInterpolantsVSToPS(Input, VFIntermediates, VertexParameters);
+    Output.PixelPosition = WorldPos;
+    #if USE_WORLD_POSITION_EXCLUDING_SHADER_OFFSETS
+        Output.PixelPositionExcludingWPO = WorldPositionExcludingWPO.xyz;
+    #endif
+
+    // If a draw has a single proxy ID, all of its instances share it. Otherwise, each instance's proxy ID is indexed by
+    // its index within its primitive's instances in the GPU scene. Our renderer asserts that each instance has a proxy
+    // ID, see FSpOverwriteSceneColorWithShowOnlyMeshProxyIdsMeshProcessor::AddMeshBatch(...) in SpCore/SpProxyIdRenderer.cpp.
+    #if SP_USE_PROXY_ID_BUFFER
+        uint InstanceIndex = 0;
+        if (SpNumProxyIds > 1) {
+            InstanceIndex = VertexParameters.SceneData.InstanceData.RelativeId;
+        }
+        Output.ProxyId = SpProxyIds[SpProxyIdsOffset + InstanceIndex];
+    #else
+        Output.ProxyId = SpProxyId;
+    #endif
+}
+
+#endif
+
+#if PIXELSHADER
+
+float SpOpacityThreshold;
+float SpDepthBias;
+float SpSlopeScaledDepthBias;
+
+void MainPS(
+    FVertexFactoryInterpolantsVSToPS Interpolants,
+    float4 PixelPosition : TEXCOORD6,
+    #if USE_WORLD_POSITION_EXCLUDING_SHADER_OFFSETS
+        float3 PixelPositionExcludingWPO : TEXCOORD7,
+    #endif
+    nointerpolation uint ProxyId : SP_PROXY_ID,
+    in INPUT_POSITION_QUALIFIERS float4 SvPosition : SV_Position
+    OPTIONAL_IsFrontFace,
+    out float4 OutColor : SV_Target0,
+    out float OutDepth : SV_Depth)
+{
+    ResolvedView = ResolveView();
+
+    // We compute our depth derivatives before any pixels can be discarded, because derivatives are undefined in
+    // non-uniform control flow.
+    float DepthSlope = max(abs(ddx(SvPosition.z)), abs(ddy(SvPosition.z)));
+    OutDepth = SvPosition.z;
+
+    FMaterialPixelParameters MaterialParameters = GetMaterialPixelParameters(Interpolants, SvPosition);
+    FPixelMaterialInputs PixelMaterialInputs;
+
+    #if USE_WORLD_POSITION_EXCLUDING_SHADER_OFFSETS
+        float4 ScreenPosition = SvPositionToResolvedScreenPosition(SvPosition);
+        float3 TranslatedWorldPosition = SvPositionToResolvedTranslatedWorld(SvPosition);
+        CalcMaterialParametersEx(MaterialParameters, PixelMaterialInputs, SvPosition, ScreenPosition, bIsFrontFace, TranslatedWorldPosition, PixelPositionExcludingWPO);
+    #else
+        CalcMaterialParameters(MaterialParameters, PixelMaterialInputs, SvPosition, bIsFrontFace);
+    #endif
+
+    #if OUTPUT_PIXEL_DEPTH_OFFSET
+        ApplyPixelDepthOffsetToMaterialParameters(MaterialParameters, PixelMaterialInputs, OutDepth);
+    #endif
+
+    // Discard pixels that the base pass discards, e.g., pixels outside a masked material's opacity mask.
+    GetMaterialCoverageAndClipping(MaterialParameters, PixelMaterialInputs);
+
+    // Translucent materials don't discard any pixels, so we discard pixels whose opacity is at or below our threshold
+    // instead, otherwise each translucent show-only mesh or hair card would get its proxy ID wherever it is rasterized,
+    // e.g., across a hair card's entire quad.
+    #if MATERIALBLENDING_ANY_TRANSLUCENT
+        if (GetMaterialOpacity(PixelMaterialInputs) <= SpOpacityThreshold) {
+            discard;
+        }
+    #endif
+
+    // We compute our vertex positions exactly like the base pass does, so our depth should match the base pass depth
+    // exactly, and our depth biases are 0 by default. If our depth ever differs by a rounding error, isolated pixels
+    // fail the depth test, so we optionally move our depth towards the camera by a constant relative bias, which
+    // absorbs rounding errors on surfaces that face the camera, plus a slope-scaled bias, which absorbs the larger
+    // rounding errors on surfaces that are nearly edge-on to the camera. We use reversed-Z, so larger depth values are
+    // closer to the camera (see FSpProxyIdRenderSettings::DepthBias and FSpProxyIdRenderSettings::SlopeScaledDepthBias).
+    // We write depth explicitly rather than using a conservative depth semantic, because moving depth towards the
+    // camera prevents early depth rejection anyway.
+    OutDepth = saturate(OutDepth*(1.0f + SpDepthBias) + SpSlopeScaledDepthBias*DepthSlope);
+
+    // Must match ProxyMeshComponentManager::getIdAsLinearColor(...) in SpCore/ProxyMeshComponentManager.h.
+    OutColor = float4(float((ProxyId >> 16) & 0xFF), float((ProxyId >> 8) & 0xFF), float((ProxyId >> 0) & 0xFF), 255.0f) / 255.0f;
+}
+
+#endif

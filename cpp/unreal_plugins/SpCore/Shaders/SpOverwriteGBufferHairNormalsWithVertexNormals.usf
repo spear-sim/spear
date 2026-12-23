@@ -3,13 +3,15 @@
 // Copyright (c) 2022 Intel. Licensed under the MIT License <http://opensource.org/licenses/MIT>.
 //
 
-// Adapted from Engine/Shaders/Private/DepthOnlyVertexShader.usf and Engine/Shaders/Private/HitProxyPixelShader.usf.
+// Adapted from SpCore/Shaders/SpDrawTranslucentSurfacesIntoGBuffer.usf. Overwrites the stored normals of opaque and
+// masked surfaces that use the hair shading model in the GBuffer with their vertex normals, see SpLightingOnlyRenderer::overwriteGBufferHairNormalsWithVertexNormals_RenderThread(...)
+// in SpCore/SpLightingOnlyRenderer.cpp.
 
 #include "/Engine/Private/Common.ush"
 #include "/Engine/Generated/Material.ush"
 #include "/Engine/Generated/VertexFactory.ush"
 
-struct FSpHairCardsAndMeshesAsProxyIdsVSToPS
+struct FSpOverwriteGBufferHairNormalsWithVertexNormalsVSToPS
 {
     FVertexFactoryInterpolantsVSToPS FactoryInterpolants;
     float4 PixelPosition : TEXCOORD6;
@@ -21,7 +23,7 @@ struct FSpHairCardsAndMeshesAsProxyIdsVSToPS
 
 #if VERTEXSHADER
 
-void MainVS(FVertexFactoryInput Input, out FSpHairCardsAndMeshesAsProxyIdsVSToPS Output)
+void MainVS(FVertexFactoryInput Input, out FSpOverwriteGBufferHairNormalsWithVertexNormalsVSToPS Output)
 {
     ResolvedView = ResolveView();
 
@@ -31,16 +33,9 @@ void MainVS(FVertexFactoryInput Input, out FSpHairCardsAndMeshesAsProxyIdsVSToPS
     half3x3 TangentToLocal = VertexFactoryGetTangentToLocal(Input, VFIntermediates);
     FMaterialVertexParameters VertexParameters = GetMaterialVertexParameters(Input, VFIntermediates, WorldPos.xyz, TangentToLocal);
 
-    // We test against the depth written by the base pass, so we compute our position exactly like the depth-only and
-    // base pass vertex shaders do, including the scopes that isolate the world position offset instructions (see
-    // Engine/Shaders/Private/DepthOnlyVertexShader.usf).
-    {
-        WorldPos.xyz += GetMaterialWorldPositionOffset(VertexParameters);
-    }
-    {
-        float4 RasterizedWorldPosition = VertexFactoryGetRasterizedWorldPosition(Input, VFIntermediates, WorldPos);
-        Output.Position = INVARIANT(mul(RasterizedWorldPosition, ResolvedView.TranslatedWorldToClip));
-    }
+    WorldPos.xyz += GetMaterialWorldPositionOffset(VertexParameters);
+    float4 RasterizedWorldPosition = VertexFactoryGetRasterizedWorldPosition(Input, VFIntermediates, WorldPos);
+    Output.Position = INVARIANT(mul(RasterizedWorldPosition, ResolvedView.TranslatedWorldToClip));
 
     Output.FactoryInterpolants = VertexFactoryGetInterpolantsVSToPS(Input, VFIntermediates, VertexParameters);
     Output.PixelPosition = WorldPos;
@@ -53,11 +48,6 @@ void MainVS(FVertexFactoryInput Input, out FSpHairCardsAndMeshesAsProxyIdsVSToPS
 
 #if PIXELSHADER
 
-uint SpProxyId;
-float SpOpacityThreshold;
-float SpDepthBias;
-float SpSlopeScaledDepthBias;
-
 void MainPS(
     FVertexFactoryInterpolantsVSToPS Interpolants,
     float4 PixelPosition : TEXCOORD6,
@@ -66,14 +56,11 @@ void MainPS(
     #endif
     in INPUT_POSITION_QUALIFIERS float4 SvPosition : SV_Position
     OPTIONAL_IsFrontFace,
-    out float4 OutColor : SV_Target0,
+    out float4 OutGBufferA : SV_Target0,
     out float OutDepth : SV_Depth)
 {
     ResolvedView = ResolveView();
 
-    // We compute our depth derivatives before any pixels can be discarded, because derivatives are undefined in
-    // non-uniform control flow.
-    float DepthSlope = max(abs(ddx(SvPosition.z)), abs(ddy(SvPosition.z)));
     OutDepth = SvPosition.z;
 
     FMaterialPixelParameters MaterialParameters = GetMaterialPixelParameters(Interpolants, SvPosition);
@@ -94,25 +81,17 @@ void MainPS(
     // Discard pixels that the base pass discards, e.g., pixels outside a masked material's opacity mask.
     GetMaterialCoverageAndClipping(MaterialParameters, PixelMaterialInputs);
 
-    // Translucent materials don't discard any pixels, so we discard pixels whose opacity is at or below our threshold
-    // instead, otherwise each translucent hair card would get its proxy ID across its entire quad.
-    #if MATERIALBLENDING_ANY_TRANSLUCENT
-        if (GetMaterialOpacity(PixelMaterialInputs) <= SpOpacityThreshold) {
-            discard;
-        }
-    #endif
+    // A material can choose its shading model per pixel, so we only draw the pixels that use the hair shading model.
+    if (GetMaterialShadingModel(PixelMaterialInputs) != SHADINGMODELID_HAIR) {
+        discard;
+    }
 
-    // Even though we compute our vertex positions exactly like the base pass does, our depth occasionally differs from
-    // the base pass depth by a rounding error, which causes isolated pixels to fail the depth test. So we move our depth
-    // towards the camera by a constant relative bias, which absorbs rounding errors on surfaces that face the camera, plus
-    // a slope-scaled bias, which absorbs the larger rounding errors on surfaces that are nearly edge-on to the camera. We
-    // use reversed-Z, so larger depth values are closer to the camera (see USpSceneCaptureComponent2D::HairProxyIdDepthBias
-    // and USpSceneCaptureComponent2D::HairProxyIdSlopeScaledDepthBias). We write depth explicitly rather than using a
-    // conservative depth semantic, because moving depth towards the camera prevents early depth rejection anyway.
-    OutDepth = saturate(OutDepth*(1.0f + SpDepthBias) + SpSlopeScaledDepthBias*DepthSlope);
-
-    // Must match ProxyMeshComponentManager::getIdAsLinearColor(...) in SpCore/ProxyMeshComponentManager.h.
-    OutColor = float4(float((SpProxyId >> 16) & 0xFF), float((SpProxyId >> 8) & 0xFF), float((SpProxyId >> 0) & 0xFF), 255.0f) / 255.0f;
+    // Pixels that use the hair shading model store the hair tangent instead of the normal (see HairShading(...) in Engine/Shaders/Private/HairBsdf.ush),
+    // so we store the vertex normal instead, i.e., we light each hair card or hair mesh like any other surface. Like
+    // the base pass does for the normals of two-sided materials, we flip the vertex normal for back faces. We only
+    // write GBufferA.rgb, see SpLightingOnlyRenderer::overwriteGBufferHairNormalsWithVertexNormals_RenderThread(...).
+    const float3 VertexNormal = normalize(MaterialParameters.TangentToWorld[2]) * MaterialParameters.TwoSidedSign;
+    OutGBufferA = float4(EncodeNormal(VertexNormal), 0.0f);
 }
 
 #endif

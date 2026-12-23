@@ -1,0 +1,82 @@
+//
+// Copyright (c) 2025 The SPEAR Development Team. Licensed under the MIT License <http://opensource.org/licenses/MIT>.
+// Copyright (c) 2022 Intel. Licensed under the MIT License <http://opensource.org/licenses/MIT>.
+//
+
+#include "/Engine/Private/Common.ush"
+#include "/Engine/Private/DeferredShadingCommon.ush"
+
+Texture2D<float4> SpOriginalGBufferB;
+Texture2D<float4> SpOriginalGBufferC;
+uint SpKeepMaterialAO;
+
+void MainPS(in float4 SvPosition : SV_Position, out float4 OutGBufferC : SV_Target0, out float4 OutGBufferB : SV_Target1)
+{
+    const int3 PixelCoord = int3(SvPosition.xy, 0);
+    const float4 OriginalGBufferB = SpOriginalGBufferB.Load(PixelCoord);
+    const float4 OriginalGBufferC = SpOriginalGBufferC.Load(PixelCoord);
+
+    const uint OriginalShadingModelId = DecodeShadingModelId(OriginalGBufferB.a);
+    const uint SelectiveOutputMask = DecodeSelectiveOutputMask(OriginalGBufferB.a);
+
+    OutGBufferB = OriginalGBufferB;
+
+    // Unlit pixels, including pixels that aren't covered by any geometry, don't store a base color.
+    if (OriginalShadingModelId == SHADINGMODELID_UNLIT) {
+        OutGBufferC = OriginalGBufferC;
+        return;
+    }
+
+    // We want to remove all view-dependent lighting. The deferred lighting passes replace the specular color with a
+    // constant of 0 when LightingOnlyOverride is enabled, but some shading models have view-dependent terms that don't
+    // depend on the specular color (see ClearCoatBxDF(...), ClothBxDF(...), and EyeBxDF(...) in
+    // Engine/Shaders/Private/ShadingModels.ush, and HairShading(...) in Engine/Shaders/Private/HairBsdf.ush). So we
+    // convert these shading models to the default lit shading model, which doesn't have any such terms, and we set the
+    // stored specular value to 0.
+    uint ShadingModelId = OriginalShadingModelId;
+    if (ShadingModelId == SHADINGMODELID_CLEAR_COAT || ShadingModelId == SHADINGMODELID_CLOTH || ShadingModelId == SHADINGMODELID_EYE) {
+        ShadingModelId = SHADINGMODELID_DEFAULT_LIT;
+    }
+
+    // Pixels that use the hair shading model (e.g., hair cards and hair meshes, but not hair strands, which aren't
+    // rendered into the GBuffer before lighting) already store their vertex normal instead of the hair tangent, see SpCore/Shaders/SpOverwriteGBufferHairNormalsWithVertexNormals.usf.
+    // So we convert them to the default lit shading model too. The stored metallic value contains the hair scatter
+    // amount (see HairShading(...) in Engine/Shaders/Private/HairBsdf.ush), so we set it to 0.
+    if (ShadingModelId == SHADINGMODELID_HAIR) {
+        ShadingModelId = SHADINGMODELID_DEFAULT_LIT;
+        OutGBufferB.r = 0.0f; // metallic
+    }
+
+    OutGBufferB.g = 0.0f; // specular
+    OutGBufferB.a = EncodeShadingModelIdAndSelectiveOutputMask(ShadingModelId, SelectiveOutputMask);
+
+    // Store the same constant that the deferred lighting passes use as the diffuse color when LightingOnlyOverride is
+    // enabled (see DecodeGBufferData(...) in Engine/Shaders/Private/DeferredShadingCommon.ush). For subsurface profile
+    // pixels (e.g., skin), the deferred lighting passes have already applied this constant, and the subsurface
+    // recombine pass multiplies the lighting by the stored base color again (see SubsurfaceRecombinePS(...) in
+    // Engine/Shaders/Private/PostProcessSubsurface.usf), so we store white to avoid applying the constant twice. The
+    // subsurface scattering pass gets its albedo from the subsurface profile rather than the stored base color, so
+    // storing white doesn't affect the scattering.
+    if (UseSubsurfaceProfile(ShadingModelId)) {
+        OutGBufferC.rgb = EncodeBaseColor(float3(1.0f, 1.0f, 1.0f));
+    } else {
+        OutGBufferC.rgb = EncodeBaseColor(View.DiffuseOverrideParameter.xyz);
+    }
+
+    // GBufferC.a stores different data depending on the GBuffer layout (see EncodeGBuffer(...) in Engine/Shaders/Private/DeferredShadingCommon.ush).
+    // If it stores material AO, we remove it unless SpKeepMaterialAO is set, like the "Lighting Only" view mode in the
+    // editor, which uses a default material whose AO is 1. If static lighting is allowed, material AO is premultiplied
+    // into the stored indirect irradiance, so we can't remove it.
+    if (SpKeepMaterialAO) {
+        OutGBufferC.a = OriginalGBufferC.a;
+        return;
+    }
+
+    #if GBUFFER_HAS_DIFFUSE_SAMPLE_OCCLUSION
+        OutGBufferC.a = 0.0f; // no occluded samples
+    #elif ALLOW_STATIC_LIGHTING
+        OutGBufferC.a = OriginalGBufferC.a;
+    #else
+        OutGBufferC.a = 1.0f;
+    #endif
+}

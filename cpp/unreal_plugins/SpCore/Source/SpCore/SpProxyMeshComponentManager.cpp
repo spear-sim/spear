@@ -8,9 +8,7 @@
 #include <stdint.h> // uint32_t
 
 #include <map>
-#include <ranges>  // std::views::filter, std::views::transform
-#include <utility> // std::make_pair
-#include <vector>
+#include <utility> // std::move
 
 #include <Components/PrimitiveComponent.h>
 #include <Containers/Array.h>
@@ -19,25 +17,22 @@
 #include <HAL/Platform.h>                // int32, int64
 #include <Materials/MaterialInterface.h>
 #include <Math/Color.h>                  // FLinearColor
-#include <RenderGraphFwd.h>              // FRDGTextureRef
 #include <RenderingThread.h>             // ENQUEUE_RENDER_COMMAND, FlushRenderingCommands
 #include <RHICommandList.h>              // FRHICommandListImmediate
 #include <SceneView.h>                   // FSceneView, FSceneViewFamily
-#include <SceneViewExtension.h>          // FAutoRegister, FSceneViewExtensions
+#include <SceneViewExtension.h>          // FSceneViewExtensions
 #include <ShaderParameterMacros.h>       // FRenderTargetBindingSlots
 
 #include "SpCore/Assert.h"
-#include "SpCore/Log.h"
 #include "SpCore/ProxyMeshComponentManager.h"
-#include "SpCore/ProxyRenderer.h"
 #include "SpCore/SpProxyComponentManager.h"
 #include "SpCore/SpProxyIdDesc.h"
+#include "SpCore/SpProxyIdRenderer.h"
 #include "SpCore/SpSceneViewExtension.h"
 #include "SpCore/Std.h"
 #include "SpCore/Unreal.h"
 
 class FRDGBuilder;
-class FSceneInterface;
 struct FPostProcessingInputs;
 
 //
@@ -73,9 +68,9 @@ TArray<FSpProxyIdDesc> ASpProxyMeshComponentManager::GetSpProxyIdDescs(bool bInc
         proxy_id_desc.InstanceId = desc.instance_id_;
         proxy_id_desc.bIsValid   = desc.is_valid_;
 
-        // It is possible for desc.is_valid_ to be true, but for Unreal::toPtr(desc.non_proxy_component_) or
-        // Unreal::toPtr(desc.non_proxy_material_) to return nullptr, e.g., if an actor gets destroyed after
-        // SpProxyComponentManager has ticked, but before this function is called.
+        // It is possible for desc.is_valid_ to be true, but for Unreal::toPtr(desc.non_proxy_component_) or Unreal::toPtr(desc.non_proxy_material_)
+        // to return nullptr, e.g., if an actor gets destroyed after SpProxyComponentManager has ticked, but before this
+        // function is called.
 
         if (desc.is_valid_) {
             UPrimitiveComponent* component = Unreal::toPtr(desc.non_proxy_component_);
@@ -178,23 +173,10 @@ int64 ASpProxyMeshComponentManager::GetReservedId()
     return ProxyMeshComponentManager::getReservedId();
 }
 
-TArray<AActor*> ASpProxyMeshComponentManager::getShowOnlyActors()
+const std::map<uint32_t, ProxyMeshComponentData>& ASpProxyMeshComponentManager::getShowOnlyComponents() const
 {
-    return {this};
-}
-
-std::map<UPrimitiveComponent*, std::vector<uint32_t>> ASpProxyMeshComponentManager::getShowOnlyComponents() const
-{
-    // In PIE, this manager might not be initialized until its first tick, so we return an empty list instead of asserting.
-    if (!IsInitialized()) {
-        return {};
-    }
-
-    // It is possible for a non-proxy component to be destroyed after this manager has ticked, but before this function is called.
-    return Std::toMap<UPrimitiveComponent*, std::vector<uint32_t>>(
-        getProxyComponentManager()->getShowOnlyComponents() |
-        std::views::filter([](const auto& pair) { const auto& [non_proxy_id, data] = pair; return Unreal::isValid(data.non_proxy_component_); }) |
-        std::views::transform([](const auto& pair) { const auto& [non_proxy_id, data] = pair; return std::make_pair(Unreal::toPtr(data.non_proxy_component_), data.hair_group_colors_); }));
+    SP_ASSERT(IsInitialized());
+    return getProxyComponentManager()->getShowOnlyComponents();
 }
 
 void ASpProxyMeshComponentManager::initializeImpl()
@@ -214,68 +196,17 @@ void ASpProxyMeshComponentManager::terminateImpl()
 }
 
 //
-// FSpProxyIdsVisualizerViewExtension
+// ASpProxyIdsComponentManagerVisualizer
 //
 
-FSpProxyIdsVisualizerViewExtension::FSpProxyIdsVisualizerViewExtension(const FAutoRegister& auto_register) : FSpSceneViewExtension(auto_register)
+ASpProxyIdsComponentManagerVisualizer::ASpProxyIdsComponentManagerVisualizer()
 {
-    SP_LOG_CURRENT_FUNCTION();
-}
-
-FSpProxyIdsVisualizerViewExtension::~FSpProxyIdsVisualizerViewExtension()
-{
-    SP_LOG_CURRENT_FUNCTION();
-}
-
-void FSpProxyIdsVisualizerViewExtension::initialize(ASpProxyIdsVisualizerComponentManager* manager, FSceneInterface* scene)
-{
-    SP_ASSERT(manager);
-    SP_ASSERT(scene);
-    manager_ = manager;
-    scene_ = scene;
-}
-
-void FSpProxyIdsVisualizerViewExtension::terminate()
-{
-    manager_ = nullptr;
-    scene_ = nullptr;
-}
-
-bool FSpProxyIdsVisualizerViewExtension::shouldHandleView(const FSceneViewFamily* view_family, const FSceneView* view) const
-{
-    SP_ASSERT(view_family);
-    SP_ASSERT(view);
-
-    // only handle viewport views of our world's scene, i.e., not scene captures, reflection captures, or planar reflections
-    return view_family->Scene == scene_ && !view->bIsSceneCapture && !view->bIsReflectionCapture && !view->bIsPlanarReflection;
-}
-
-void FSpProxyIdsVisualizerViewExtension::postRenderBasePassDeferred_RenderThread(FRDGBuilder& graph_builder, FSceneView& view, const FRenderTargetBindingSlots& render_targets)
-{
-    getManager()->postRenderBasePassDeferred_RenderThread(graph_builder, view, render_targets);
-}
-
-void FSpProxyIdsVisualizerViewExtension::prePostProcessPass_RenderThread(FRDGBuilder& graph_builder, const FSceneView& view, const FPostProcessingInputs& inputs)
-{
-    getManager()->prePostProcessPass_RenderThread(graph_builder, view, inputs);
-}
-
-void FSpProxyIdsVisualizerViewExtension::postRenderViewFamily_RenderThread(FRDGBuilder& graph_builder, FSceneViewFamily& view_family)
-{
-    getManager()->postRenderViewFamily_RenderThread(graph_builder, view_family);
-}
-
-//
-// ASpProxyIdsVisualizerComponentManager
-//
-
-ASpProxyIdsVisualizerComponentManager::ASpProxyIdsVisualizerComponentManager()
-{
-    // ASpProxyIdsVisualizerComponentManager is intended for debugging in the editor, so keep debug info up to date by default.
+    // ASpProxyIdsComponentManagerVisualizer is intended for debugging in the editor, so keep debug info up to date by
+    // default.
     bUpdateDebugInfoEveryTick = true;
 }
 
-void ASpProxyIdsVisualizerComponentManager::BeginDestroy()
+void ASpProxyIdsComponentManagerVisualizer::BeginDestroy()
 {
     // In the editor, actors that haven't begun play don't get EndPlay(...) when they're deleted, so we might still be
     // initialized here. Our scene view extension's render-thread callbacks access this actor, so we must terminate it
@@ -287,7 +218,7 @@ void ASpProxyIdsVisualizerComponentManager::BeginDestroy()
     ASpProxyMeshComponentManager::BeginDestroy();
 }
 
-void ASpProxyIdsVisualizerComponentManager::Tick(float delta_time)
+void ASpProxyIdsComponentManagerVisualizer::Tick(float delta_time)
 {
     ASpProxyMeshComponentManager::Tick(delta_time);
 
@@ -297,85 +228,46 @@ void ASpProxyIdsVisualizerComponentManager::Tick(float delta_time)
 
     // Snapshot our UPROPERTYs every tick, so they can be adjusted interactively in the editor.
 
-    std::map<uint32_t, std::vector<uint32_t>> prim_id_to_hair_group_colors;
-    for (auto& [component, hair_group_colors] : getShowOnlyComponents()) {
-        if (!hair_group_colors.empty()) {
-            Std::insert(prim_id_to_hair_group_colors, component->GetPrimitiveSceneId().PrimIDValue, hair_group_colors);
-        }
-    }
+    ShowOnlyComponentsDesc show_only_components_desc = SpProxyIdRenderer::getShowOnlyComponentsDesc(getShowOnlyComponents());
 
-    float hair_proxy_id_coverage_threshold = HairProxyIdCoverageThreshold;
-    float hair_proxy_id_opacity_threshold = HairProxyIdOpacityThreshold;
-    float hair_proxy_id_depth_bias = HairProxyIdDepthBias;
-    float hair_proxy_id_slope_scaled_depth_bias = HairProxyIdSlopeScaledDepthBias;
+    FSpProxyIdRenderSettings sp_proxy_id_render_settings = ProxyIdRenderSettings;
+    sp_proxy_id_render_settings.skip_unmapped_hair_groups_ = true;
 
-    ENQUEUE_RENDER_COMMAND(SpUpdateHairGroupColors)(
-        [this, prim_id_to_hair_group_colors = std::move(prim_id_to_hair_group_colors), hair_proxy_id_coverage_threshold, hair_proxy_id_opacity_threshold, hair_proxy_id_depth_bias,
-         hair_proxy_id_slope_scaled_depth_bias](FRHICommandListImmediate& rhi_command_list_immediate) mutable -> void {
+    ENQUEUE_RENDER_COMMAND(SpUpdateShowOnlyComponentColors)(
+        [this, show_only_components_desc = std::move(show_only_components_desc),
+         sp_proxy_id_render_settings](FRHICommandListImmediate& rhi_command_list_immediate) mutable -> void {
             SP_ASSERT(dynamic_render_state_rt_.initialized_);
-            dynamic_render_state_rt_.prim_id_to_hair_group_colors_          = std::move(prim_id_to_hair_group_colors);
-            dynamic_render_state_rt_.hair_proxy_id_coverage_threshold_      = hair_proxy_id_coverage_threshold;
-            dynamic_render_state_rt_.hair_proxy_id_opacity_threshold_       = hair_proxy_id_opacity_threshold;
-            dynamic_render_state_rt_.hair_proxy_id_depth_bias_              = hair_proxy_id_depth_bias;
-            dynamic_render_state_rt_.hair_proxy_id_slope_scaled_depth_bias_ = hair_proxy_id_slope_scaled_depth_bias;
+            SpProxyIdRenderer::updateSpProxyIdRenderState_RenderThread(rhi_command_list_immediate, dynamic_render_state_rt_.sp_proxy_id_render_state_, std::move(show_only_components_desc), sp_proxy_id_render_settings);
         });
 }
 
-void ASpProxyIdsVisualizerComponentManager::postRenderBasePassDeferred_RenderThread(FRDGBuilder& graph_builder, FSceneView& view, const FRenderTargetBindingSlots& render_targets)
+void ASpProxyIdsComponentManagerVisualizer::postRenderBasePassDeferred_RenderThread(FRDGBuilder& graph_builder, FSceneView& view, const FRenderTargetBindingSlots& render_targets)
 {
     SP_ASSERT(dynamic_render_state_rt_.initialized_);
-
-    bool skip_unmapped_hair_groups = true;
-    FRDGTextureRef pre_hair_scene_color = ProxyRenderer::renderPreHairSceneColor_RenderThread(
-        graph_builder,
-        view,
-        render_targets,
-        dynamic_render_state_rt_.prim_id_to_hair_group_colors_,
-        skip_unmapped_hair_groups,
-        dynamic_render_state_rt_.hair_proxy_id_coverage_threshold_,
-        dynamic_render_state_rt_.hair_proxy_id_opacity_threshold_,
-        dynamic_render_state_rt_.hair_proxy_id_depth_bias_,
-        dynamic_render_state_rt_.hair_proxy_id_slope_scaled_depth_bias_);
-
-    if (pre_hair_scene_color) {
-        Std::insert(dynamic_render_state_rt_.pre_hair_scene_colors_, &view, pre_hair_scene_color);
-    }
+    SpProxyIdRenderer::postRenderBasePassDeferred_RenderThread(graph_builder, view, render_targets, dynamic_render_state_rt_.sp_proxy_id_render_state_);
 }
 
-void ASpProxyIdsVisualizerComponentManager::prePostProcessPass_RenderThread(FRDGBuilder& graph_builder, const FSceneView& view, const FPostProcessingInputs& inputs)
+void ASpProxyIdsComponentManagerVisualizer::prePostProcessPass_RenderThread(FRDGBuilder& graph_builder, const FSceneView& view, const FPostProcessingInputs& inputs)
 {
     SP_ASSERT(dynamic_render_state_rt_.initialized_);
-
-    FRDGTextureRef pre_hair_scene_color = nullptr;
-    if (Std::containsKey(dynamic_render_state_rt_.pre_hair_scene_colors_, &view)) {
-        pre_hair_scene_color = dynamic_render_state_rt_.pre_hair_scene_colors_.at(&view);
-    }
-
-    bool skip_unmapped_hair_groups = true;
-    ProxyRenderer::renderHairAsSpProxyIds_RenderThread(
-        graph_builder,
-        view,
-        inputs,
-        dynamic_render_state_rt_.prim_id_to_hair_group_colors_,
-        skip_unmapped_hair_groups,
-        dynamic_render_state_rt_.hair_proxy_id_coverage_threshold_,
-        dynamic_render_state_rt_.hair_proxy_id_opacity_threshold_,
-        dynamic_render_state_rt_.hair_proxy_id_depth_bias_,
-        dynamic_render_state_rt_.hair_proxy_id_slope_scaled_depth_bias_,
-        pre_hair_scene_color);
+    SpProxyIdRenderer::prePostProcessPass_RenderThread(graph_builder, view, inputs, dynamic_render_state_rt_.sp_proxy_id_render_state_);
 }
 
-void ASpProxyIdsVisualizerComponentManager::postRenderViewFamily_RenderThread(FRDGBuilder& graph_builder, FSceneViewFamily& view_family)
-{
-    SP_ASSERT(dynamic_render_state_rt_.initialized_);
-
-    // pre_hair_scene_colors_ belongs to this view family's FRDGBuilder, so it must not be used after this point.
-    dynamic_render_state_rt_.pre_hair_scene_colors_.clear();
-}
-
-void ASpProxyIdsVisualizerComponentManager::initializeImpl()
+void ASpProxyIdsComponentManagerVisualizer::initializeImpl()
 {
     ASpProxyMeshComponentManager::initializeImpl();
+    initializeSceneViewExtension();
+}
+
+void ASpProxyIdsComponentManagerVisualizer::terminateImpl()
+{
+    terminateSceneViewExtension();
+    ASpProxyMeshComponentManager::terminateImpl();
+}
+
+void ASpProxyIdsComponentManagerVisualizer::initializeSceneViewExtension()
+{
+    SP_ASSERT(!scene_view_extension_);
 
     UWorld* world = GetWorld();
     SP_ASSERT(world);
@@ -389,17 +281,11 @@ void ASpProxyIdsVisualizerComponentManager::initializeImpl()
             dynamic_render_state_rt_.initialized_ = true;
         });
 
-    scene_view_extension_ = FSceneViewExtensions::NewExtension<FSpProxyIdsVisualizerViewExtension>();
-    scene_view_extension_->initialize(this, world->Scene);
+    scene_view_extension_ = FSceneViewExtensions::NewExtension<TSpSceneViewExtension<FSpViewportViewExtension, ASpProxyIdsComponentManagerVisualizer>>();
+    scene_view_extension_->initialize(this, world->Scene); // handler, scene
 }
 
-void ASpProxyIdsVisualizerComponentManager::terminateImpl()
-{
-    terminateSceneViewExtension();
-    ASpProxyMeshComponentManager::terminateImpl();
-}
-
-void ASpProxyIdsVisualizerComponentManager::terminateSceneViewExtension()
+void ASpProxyIdsComponentManagerVisualizer::terminateSceneViewExtension()
 {
     SP_ASSERT(scene_view_extension_);
 

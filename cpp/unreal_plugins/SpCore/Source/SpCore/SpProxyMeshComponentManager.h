@@ -8,14 +8,11 @@
 #include <stdint.h> // uint32_t
 
 #include <map>
-#include <vector>
 
 #include <Containers/Array.h>
 #include <HAL/Platform.h>               // int32, int64, SPCORE_API
 #include <Math/Color.h>                 // FLinearColor
-#include <RenderGraphFwd.h>             // FRDGTextureRef
 #include <SceneView.h>                  // FSceneView, FSceneViewFamily
-#include <SceneViewExtension.h>         // FAutoRegister
 #include <ShaderParameterMacros.h>      // FRenderTargetBindingSlots
 #include <Templates/SharedPointer.h>    // TSharedPtr
 #include <Templates/SharedPointerFwd.h> // ESPMode
@@ -25,14 +22,13 @@
 #include "SpCore/ProxyMeshComponentManager.h"
 #include "SpCore/SpProxyComponentManager.h"
 #include "SpCore/SpProxyIdDesc.h"
+#include "SpCore/SpProxyIdRenderer.h"
 #include "SpCore/SpSceneViewExtension.h"
 
 #include "SpProxyMeshComponentManager.generated.h"
 
 class AActor;
-class ASpProxyIdsVisualizerComponentManager;
 class FRDGBuilder;
-class FSceneInterface;
 class UPrimitiveComponent;
 struct FPostProcessingInputs;
 
@@ -106,19 +102,13 @@ public:
     bool bUpdateDebugInfoEveryTick = false;
 
     //
-    // Public interface for USpSceneCaptureComponent2D. A scene capture that renders with this manager adds these actors
-    // and components to its show-only lists before every capture, see USpSceneCaptureComponent2D::UpdateSceneCaptureContents(...).
-    // These lists include this manager, which owns all proxy components, and every non-proxy component that needs to be
-    // rendered directly (e.g., grooms), see ProxyMeshComponentManager::getShowOnlyComponents().
+    // Public interface for USpSceneCaptureComponent2D, which renders every non-proxy component that needs to be
+    // rendered directly (i.e., grooms and non-Nanite mesh components), see ProxyMeshComponentManager::getShowOnlyComponents()
+    // and USpSceneCaptureComponent2D::UpdateSceneCaptureContents(...). Must only be called if this manager is
+    // initialized.
     //
 
-    // getShowOnlyComponents() also returns the color that each hair group of each groom is drawn with, where the color
-    // for hair group i is at index i, i.e., its proxy ID for ASpProxyIdsComponentManager, or a random color for
-    // ASpProxyIdsVisualizerComponentManager, see ProxyMeshComponentManager::createProxyComponents(...) for
-    // UGroomComponent.
-
-    TArray<AActor*> getShowOnlyActors();
-    std::map<UPrimitiveComponent*, std::vector<uint32_t>> getShowOnlyComponents() const;
+    const std::map<uint32_t, ProxyMeshComponentData>& getShowOnlyComponents() const;
 
 protected:
 
@@ -145,11 +135,11 @@ private:
 };
 
 //
-// ASpProxyIdsComponentManager and ASpProxyIdsVisualizerComponentManager choose a proxy strategy by owning a
-// ProxyIdsProxyMeshComponentManager or a ProxyIdsVisualizerProxyMeshComponentManager, see ProxyMeshComponentManager.h.
-// ASpProxyIdsComponentManager renders proxy components only in scene captures, and is used by SegmentationService
-// (python/spear/services/segmentation_service.py). ASpProxyIdsVisualizerComponentManager renders proxy components
-// with random colors in the viewport, so users can inspect the segmentation in the editor.
+// ASpProxyIdsComponentManager and ASpProxyIdsComponentManagerVisualizer choose a proxy strategy by owning a ProxyIdsComponentManager
+// or a ProxyIdsComponentManagerVisualizer, see ProxyMeshComponentManager.h. ASpProxyIdsComponentManager renders proxy
+// components only in scene captures, and is used by SegmentationService (python/spear/services/segmentation_service.py).
+// ASpProxyIdsComponentManagerVisualizer renders proxy components with random colors in the viewport, so users can
+// inspect the segmentation in the editor.
 //
 
 UCLASS(ClassGroup="SPEAR", HideCategories=(Actor, Collision, Cooking, DataLayers, HLOD, Input, LevelInstance, Navigation, Networking, Physics, Rendering, Replication, WorldPartition))
@@ -158,53 +148,28 @@ class SPCORE_API ASpProxyIdsComponentManager : public ASpProxyMeshComponentManag
     GENERATED_BODY()
 
 protected:
-    ProxyIdsProxyMeshComponentManager* getProxyComponentManager() override { return &proxy_ids_proxy_mesh_component_manager_; }
-    const ProxyIdsProxyMeshComponentManager* getProxyComponentManager() const override { return &proxy_ids_proxy_mesh_component_manager_; }
+    ProxyIdsComponentManager* getProxyComponentManager() override { return &proxy_ids_component_manager_; }
+    const ProxyIdsComponentManager* getProxyComponentManager() const override { return &proxy_ids_component_manager_; }
 
 private:
-    ProxyIdsProxyMeshComponentManager proxy_ids_proxy_mesh_component_manager_ = ProxyIdsProxyMeshComponentManager(this);
+    ProxyIdsComponentManager proxy_ids_component_manager_ = ProxyIdsComponentManager(this);
 };
 
 //
-// Grooms don't get proxy components, so ASpProxyIdsVisualizerComponentManager draws each hair group with a random color
-// in the viewport, using the same render passes that USpSceneCaptureComponent2D uses to draw proxy IDs, see
-// ProxyRenderer::renderHairAsSpProxyIds_RenderThread(...). FSpProxyIdsVisualizerViewExtension handles the viewport
-// views of the manager's world, i.e., views of the world's scene that aren't scene captures, and forwards its callbacks
-// to the manager. The renderer applies exposure and tonemapping after our passes, so the colors in the viewport are
-// approximate.
+// Grooms and non-Nanite mesh components don't get proxy components, so ASpProxyIdsComponentManagerVisualizer draws each
+// hair group, material slot, and instance with a random color in the viewport, using the same render passes that USpSceneCaptureComponent2D
+// uses to draw proxy IDs, see SpProxyIdRenderer::overwriteSceneColorWithAllShowOnlyComponentProxyIds_RenderThread(...).
+// While the visualizer is initialized, it handles the viewport views of its world, see FSpViewportViewExtension. The
+// renderer applies exposure and tonemapping after our passes, so the colors in the viewport are approximate.
 //
-
-class FSpProxyIdsVisualizerViewExtension : public FSpSceneViewExtension
-{
-public:
-    FSpProxyIdsVisualizerViewExtension(const FAutoRegister& auto_register);
-    ~FSpProxyIdsVisualizerViewExtension() override;
-
-    void initialize(ASpProxyIdsVisualizerComponentManager* manager, FSceneInterface* scene);
-    void terminate();
-
-protected:
-    bool isInitialized() const override { return manager_ != nullptr; }
-    bool shouldHandleView(const FSceneViewFamily* view_family, const FSceneView* view) const override;
-
-    void postRenderBasePassDeferred_RenderThread(FRDGBuilder& graph_builder, FSceneView& view, const FRenderTargetBindingSlots& render_targets) override;
-    void prePostProcessPass_RenderThread(FRDGBuilder& graph_builder, const FSceneView& view, const FPostProcessingInputs& inputs) override;
-    void postRenderViewFamily_RenderThread(FRDGBuilder& graph_builder, FSceneViewFamily& view_family) override;
-
-private:
-    ASpProxyIdsVisualizerComponentManager* getManager() const { SP_ASSERT(manager_); return manager_; };
-
-    ASpProxyIdsVisualizerComponentManager* manager_ = nullptr;
-    FSceneInterface* scene_ = nullptr;
-};
 
 UCLASS(ClassGroup="SPEAR", HideCategories=(Actor, Collision, Cooking, DataLayers, HLOD, Input, LevelInstance, Navigation, Networking, Physics, Rendering, Replication, WorldPartition))
-class SPCORE_API ASpProxyIdsVisualizerComponentManager : public ASpProxyMeshComponentManager
+class SPCORE_API ASpProxyIdsComponentManagerVisualizer : public ASpProxyMeshComponentManager
 {
     GENERATED_BODY()
 
 public:
-    ASpProxyIdsVisualizerComponentManager();
+    ASpProxyIdsComponentManagerVisualizer();
 
     // UObject interface
     void BeginDestroy() override;
@@ -212,29 +177,12 @@ public:
     // AActor interface
     void Tick(float delta_time) override;
 
-    // These properties have the same meaning as the corresponding properties of USpSceneCaptureComponent2D, except that
-    // they apply to the random colors that we draw in the viewport instead of proxy IDs. Changes take effect on the next
-    // tick, so they can be adjusted interactively in the editor.
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPEAR")
+    FSpProxyIdRenderSettings ProxyIdRenderSettings;
 
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPEAR", meta=(ClampMin=0.0, ClampMax=1.0))
-    float HairProxyIdCoverageThreshold = 0.0f;
-
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPEAR", meta=(ClampMin=0.0, ClampMax=1.0))
-    float HairProxyIdOpacityThreshold = 0.0f;
-
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPEAR", meta=(ClampMin=0.0))
-    float HairProxyIdDepthBias = 1e-6f;
-
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPEAR", meta=(ClampMin=0.0))
-    float HairProxyIdSlopeScaledDepthBias = 1.0f;
-
-    //
-    // Called from FSpProxyIdsVisualizerViewExtension
-    //
-
+    // TSpSceneViewExtension handler interface
     void postRenderBasePassDeferred_RenderThread(FRDGBuilder& graph_builder, FSceneView& view, const FRenderTargetBindingSlots& render_targets);
     void prePostProcessPass_RenderThread(FRDGBuilder& graph_builder, const FSceneView& view, const FPostProcessingInputs& inputs);
-    void postRenderViewFamily_RenderThread(FRDGBuilder& graph_builder, FSceneViewFamily& view_family);
 
 protected:
 
@@ -245,8 +193,8 @@ protected:
     void initializeImpl() override;
     void terminateImpl() override;
 
-    ProxyIdsVisualizerProxyMeshComponentManager* getProxyComponentManager() override { return &proxy_ids_visualizer_proxy_mesh_component_manager_; }
-    const ProxyIdsVisualizerProxyMeshComponentManager* getProxyComponentManager() const override { return &proxy_ids_visualizer_proxy_mesh_component_manager_; }
+    ProxyIdsComponentManagerVisualizer* getProxyComponentManager() override { return &proxy_ids_component_manager_visualizer_; }
+    const ProxyIdsComponentManagerVisualizer* getProxyComponentManager() const override { return &proxy_ids_component_manager_visualizer_; }
 
 private:
 
@@ -254,26 +202,14 @@ private:
     struct DynamicRenderState_RenderThread
     {
         bool initialized_ = false;
-
-        // The color for each hair group of each groom, keyed by FPrimitiveComponentId, see getShowOnlyComponents().
-        std::map<uint32_t, std::vector<uint32_t>> prim_id_to_hair_group_colors_;
-
-        // Snapshots of the corresponding UPROPERTYs.
-        float hair_proxy_id_coverage_threshold_      = 0.0f;
-        float hair_proxy_id_opacity_threshold_       = 0.0f;
-        float hair_proxy_id_depth_bias_              = 0.0f;
-        float hair_proxy_id_slope_scaled_depth_bias_ = 0.0f;
-
-        // A copy of scene color from before hair strands are composited into it for each view, see
-        // ProxyRenderer::renderPreHairSceneColor_RenderThread(...). Only valid between postRenderBasePassDeferred_RenderThread(...)
-        // and postRenderViewFamily_RenderThread(...) in the same FRDGBuilder.
-        std::map<const FSceneView*, FRDGTextureRef> pre_hair_scene_colors_;
+        SpProxyIdRenderState sp_proxy_id_render_state_;
     };
 
+    void initializeSceneViewExtension();
     void terminateSceneViewExtension();
 
-    ProxyIdsVisualizerProxyMeshComponentManager proxy_ids_visualizer_proxy_mesh_component_manager_ = ProxyIdsVisualizerProxyMeshComponentManager(this);
+    ProxyIdsComponentManagerVisualizer proxy_ids_component_manager_visualizer_ = ProxyIdsComponentManagerVisualizer(this);
 
-    TSharedPtr<FSpProxyIdsVisualizerViewExtension, ESPMode::ThreadSafe> scene_view_extension_ = nullptr;
+    TSharedPtr<TSpSceneViewExtension<FSpViewportViewExtension, ASpProxyIdsComponentManagerVisualizer>, ESPMode::ThreadSafe> scene_view_extension_ = nullptr;
     DynamicRenderState_RenderThread dynamic_render_state_rt_;
 };
