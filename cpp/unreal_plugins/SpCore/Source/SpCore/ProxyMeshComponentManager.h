@@ -882,11 +882,11 @@ private:
 // way, a scene capture can render a segmentation image whose pixels can be mapped back to non-proxy components and
 // materials via getProxyIdDescs(). For instanced static mesh components, each slot can instead get a per-instance
 // emissive material that computes a different ID for each instance. ProxyIdsComponentManagerVisualizer assigns each
-// slot a diffuse material with a random color (a different random color for each instance in instanced static mesh
-// components), and keeps proxy components visible in the viewport, so users can inspect the segmentation in the editor.
-// Grooms and non-Nanite mesh components don't get proxy components, so each hair group, material slot, or instance
-// instead gets the color that it is drawn with, i.e., its ID for ProxyIdsComponentManager, or a random color for ProxyIdsComponentManagerVisualizer,
-// see createProxyComponents(...).
+// slot a diffuse material with a scaled random color (a different scaled random color for each instance in instanced
+// static mesh components), and keeps proxy components visible in the viewport, so users can inspect the segmentation in
+// the editor. Grooms and non-Nanite mesh components don't get proxy components, so each hair group, material slot, or
+// instance instead gets the color that it is drawn with, i.e., its ID for ProxyIdsComponentManager, or a random color
+// for ProxyIdsComponentManagerVisualizer, see createProxyComponents(...).
 //
 
 class ProxyIdsComponentManager : public ProxyMeshComponentManager
@@ -971,6 +971,9 @@ class ProxyIdsComponentManagerVisualizer : public ProxyMeshComponentManager
 public:
     ProxyIdsComponentManagerVisualizer(AActor* owner) : ProxyMeshComponentManager(owner) {}
 
+    // Only affects proxy components that are created after calling this function, see createDiffuseColor().
+    void setDiffuseColorScale(float value) { diffuse_color_scale_ = value; }
+
 protected:
 
     // ProxyComponentManager<...> interface
@@ -1009,13 +1012,14 @@ private:
         SP_ASSERT(diffuse_material_.Get());
         UMaterialInstanceDynamic* material = UMaterialInstanceDynamic::Create(diffuse_material_.Get(), getOwner());
         SP_ASSERT(material);
-        FColor color = FColor::MakeRandomColor();
+        FLinearColor color = createDiffuseColor();
         material->SetVectorParameterValue("BaseColor", color);
         return material;
     }
 
     // M_SpProxyId_Diffuse_Instanced reads each instance's base color from a table in its per-instance custom data, with
-    // one RGB color for each material slot at index 3*MaterialSlotIndex, so we fill the table with random colors.
+    // one RGB color for each material slot at index 3*MaterialSlotIndex, so we fill the table with scaled random colors,
+    // see createDiffuseColor().
     void initializeProxyComponentPerInstanceCustomData(UInstancedStaticMeshComponent* proxy_component, int32_t num_material_slots) override
     {
         SP_ASSERT(proxy_component);
@@ -1023,7 +1027,7 @@ private:
         proxy_component->SetNumCustomDataFloats(3*num_material_slots);
         for (int32_t i = 0; i < proxy_component->GetInstanceCount(); i++) {
             for (int32_t j = 0; j < num_material_slots; j++) {
-                FLinearColor color = FLinearColor(FColor::MakeRandomColor());
+                FLinearColor color = createDiffuseColor();
                 proxy_component->SetCustomDataValue(i, 3*j + 0, color.R, mark_render_state_dirty);
                 proxy_component->SetCustomDataValue(i, 3*j + 1, color.G, mark_render_state_dirty);
                 proxy_component->SetCustomDataValue(i, 3*j + 2, color.B, mark_render_state_dirty);
@@ -1051,6 +1055,17 @@ private:
         }
         return color;
     }
+
+    // Proxy components are drawn with a lit diffuse material, and components that are rendered directly are drawn with
+    // a constant color, so they would look similar if they both used full-brightness random colors. So we scale the
+    // diffuse colors (e.g., to darken them), which makes it easy to distinguish proxy components from components that
+    // are rendered directly.
+    FLinearColor createDiffuseColor() const
+    {
+        return FLinearColor(FColor::MakeRandomColor())*diffuse_color_scale_;
+    }
+
+    float diffuse_color_scale_ = 1.0f;
 
     TStrongObjectPtr<UMaterialInterface> diffuse_material_;
     TStrongObjectPtr<UMaterialInterface> diffuse_instanced_material_;

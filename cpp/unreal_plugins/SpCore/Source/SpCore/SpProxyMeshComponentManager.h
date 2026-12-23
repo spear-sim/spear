@@ -180,6 +180,12 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPEAR")
     FSpProxyIdRenderSettings ProxyIdRenderSettings;
 
+    // Scales the random colors of proxy components (i.e., Nanite mesh components), so they are easy to distinguish from
+    // components that are rendered directly. Changes only affect proxy components that are created after the change, so
+    // call Rebuild() after changing this value.
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPEAR")
+    float ProxyComponentColorScale = 0.5f;
+
     // TSpSceneViewExtension handler interface
     void postRenderBasePassDeferred_RenderThread(FRDGBuilder& graph_builder, FSceneView& view, const FRenderTargetBindingSlots& render_targets);
     void prePostProcessPass_RenderThread(FRDGBuilder& graph_builder, const FSceneView& view, const FPostProcessingInputs& inputs);

@@ -220,6 +220,9 @@ void ASpProxyIdsComponentManagerVisualizer::BeginDestroy()
 
 void ASpProxyIdsComponentManagerVisualizer::Tick(float delta_time)
 {
+    // ASpProxyMeshComponentManager::Tick(...) might create proxy components, so we set the color scale first.
+    proxy_ids_component_manager_visualizer_.setDiffuseColorScale(ProxyComponentColorScale);
+
     ASpProxyMeshComponentManager::Tick(delta_time);
 
     if (!scene_view_extension_) {
@@ -255,6 +258,7 @@ void ASpProxyIdsComponentManagerVisualizer::prePostProcessPass_RenderThread(FRDG
 
 void ASpProxyIdsComponentManagerVisualizer::initializeImpl()
 {
+    proxy_ids_component_manager_visualizer_.setDiffuseColorScale(ProxyComponentColorScale);
     ASpProxyMeshComponentManager::initializeImpl();
     initializeSceneViewExtension();
 }
