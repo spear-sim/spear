@@ -102,8 +102,8 @@ public:
     bool bUpdateDebugInfoEveryTick = false;
 
     //
-    // Public interface for USpSceneCaptureComponent2D, which renders every non-proxy component that needs to be
-    // rendered directly (i.e., grooms and non-Nanite mesh components), see ProxyMeshComponentManager::getShowOnlyComponents()
+    // Public interface for USpSceneCaptureComponent2D, which renders every non-proxy component that doesn't have proxy
+    // geometry (i.e., grooms and non-Nanite mesh components), see ProxyMeshComponentManager::getShowOnlyComponents()
     // and USpSceneCaptureComponent2D::UpdateSceneCaptureContents(...). Must only be called if this manager is
     // initialized.
     //
@@ -159,8 +159,8 @@ private:
 // Grooms and non-Nanite mesh components don't get proxy components, so ASpProxyIdsComponentManagerVisualizer draws each
 // hair group, material slot, and instance with a random color in the viewport, using the same render passes that USpSceneCaptureComponent2D
 // uses to draw proxy IDs, see SpProxyIdRenderer::overwriteSceneColorWithAllShowOnlyComponentProxyIds_RenderThread(...).
-// While the visualizer is initialized, it handles the viewport views of its world, see FSpViewportViewExtension. The
-// renderer applies exposure and tonemapping after our passes, so the colors in the viewport are approximate.
+// While the visualizer is initialized, it handles the viewport views of its world, see ViewportViewFilter. The renderer
+// applies exposure and tonemapping after our passes, so the colors in the viewport are approximate.
 //
 
 UCLASS(ClassGroup="SPEAR", HideCategories=(Actor, Collision, Cooking, DataLayers, HLOD, Input, LevelInstance, Navigation, Networking, Physics, Rendering, Replication, WorldPartition))
@@ -181,10 +181,10 @@ public:
     FSpProxyIdRenderSettings ProxyIdRenderSettings;
 
     // Scales the random colors of proxy components (i.e., Nanite mesh components), so they are easy to distinguish from
-    // components that are rendered directly. Changes only affect proxy components that are created after the change, so
-    // call Rebuild() after changing this value.
+    // components that don't have proxy geometry. Changes only affect proxy components that are created after the
+    // change, so call Rebuild() after changing this value.
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPEAR")
-    float ProxyComponentColorScale = 0.5f;
+    float ProxyComponentColorScale = 0.35f;
 
     // TSpSceneViewExtension handler interface
     void postRenderBasePassDeferred_RenderThread(FRDGBuilder& graph_builder, FSceneView& view, const FRenderTargetBindingSlots& render_targets);
@@ -216,6 +216,6 @@ private:
 
     ProxyIdsComponentManagerVisualizer proxy_ids_component_manager_visualizer_ = ProxyIdsComponentManagerVisualizer(this);
 
-    TSharedPtr<TSpSceneViewExtension<FSpViewportViewExtension, ASpProxyIdsComponentManagerVisualizer>, ESPMode::ThreadSafe> scene_view_extension_ = nullptr;
+    TSharedPtr<TSpSceneViewExtension<ViewportViewFilter, ASpProxyIdsComponentManagerVisualizer>, ESPMode::ThreadSafe> scene_view_extension_ = nullptr;
     DynamicRenderState_RenderThread dynamic_render_state_rt_;
 };

@@ -151,7 +151,7 @@ void USpSceneCaptureComponent2D::UpdateSceneCaptureContents(FSceneInterface* sce
         FSpProxyIdRenderSettings sp_proxy_id_render_settings = ProxyIdRenderSettings;
         sp_proxy_id_render_settings.skip_unmapped_hair_groups_ = false;
 
-        ENQUEUE_RENDER_COMMAND(SpUpdateShowOnlyComponentProxyIds)(
+        ENQUEUE_RENDER_COMMAND(SpUpdateProxyIdRenderState)(
             [this, show_only_components_desc = std::move(show_only_components_desc), sp_proxy_id_render_settings] (FRHICommandListImmediate& rhi_command_list_immediate) mutable -> void {
                 SP_ASSERT(dynamic_render_state_rt_.initialized_);
                 SpProxyIdRenderer::updateSpProxyIdRenderState_RenderThread(rhi_command_list_immediate, dynamic_render_state_rt_.sp_proxy_id_render_state_, std::move(show_only_components_desc), sp_proxy_id_render_settings);
@@ -255,7 +255,7 @@ void USpSceneCaptureComponent2D::Initialize()
     // in Engine/Source/Runtime/Engine/Private/SceneUtils.cpp), but ScopedConsoleVariable skips setting the value if it
     // wouldn't change. Our DefaultEngine.ini already sets r.CustomDepth=3, but other projects might not.
 
-    bool verbose = false;
+    bool verbose = true;
     std::string tag = "";
     bool set_with_current_priority = true;
     ScopedConsoleVariable scoped_console_variable;
@@ -455,10 +455,10 @@ void USpSceneCaptureComponent2D::Initialize()
                 dynamic_render_state_rt_.initialized_ = true;
             });
 
-        // ensure that the underlying view-state data is stable across frames so FSpCaptureViewExtension can match
-        // view-state data to this component
+        // ensure that the underlying view-state data is stable across frames so CaptureViewFilter can match view-state
+        // data to this component
         bAlwaysPersistRenderingState = true;
-        scene_view_extension_ = FSceneViewExtensions::NewExtension<TSpSceneViewExtension<FSpCaptureViewExtension, USpSceneCaptureComponent2D>>();
+        scene_view_extension_ = FSceneViewExtensions::NewExtension<TSpSceneViewExtension<CaptureViewFilter, USpSceneCaptureComponent2D>>();
         scene_view_extension_->initialize(this, this); // handler, scene capture component
     }
 
@@ -785,6 +785,10 @@ void USpSceneCaptureComponent2D::RequestSetOfflineRender(bool bOverrideIsOffline
     dynamic_path_tracer_state_.request_override_is_offline_render_ = bOverrideIsOfflineRender;
     dynamic_path_tracer_state_.request_is_offline_render_          = bIsOfflineRender;
 }
+
+//
+// TSpSceneViewExtension handler interface
+//
 
 void USpSceneCaptureComponent2D::setupView(FSceneViewFamily& view_family, FSceneView& view)
 {

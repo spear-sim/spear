@@ -75,7 +75,7 @@ struct SPCORE_API FSpProxyIdRenderSettings
     bool draw_translucent_ = false;
 };
 
-// Describes how to draw the proxy IDs of a mesh component that doesn't get a proxy component, see ProxyMeshComponentManager::createProxyComponents(...)
+// Describes how to draw the proxy IDs of a mesh component that doesn't get a proxy component, see ProxyMeshComponentManager::createProxyIds(...)
 // for mesh components.
 struct ShowOnlyMeshDesc
 {
@@ -111,13 +111,13 @@ public:
     ~SpProxyIdRenderer() = delete;
 
     //
-    // Show-only component rendering. Grooms and non-Nanite mesh components don't get proxy components, so we render
-    // them directly and draw their proxy IDs over them, see ProxyMeshComponentManager::createProxyComponents(...). In
-    // the render-thread functions below, sp_proxy_id_render_state contains the proxy IDs of each of these components,
-    // see USpSceneCaptureComponent2D::UpdateSceneCaptureContents(...). ASpProxyIdsComponentManagerVisualizer uses the
-    // same functions to draw random colors in the viewport, so in this case, sp_proxy_id_render_state contains random
-    // colors encoded as proxy IDs. Mesh components that aren't in sp_proxy_id_render_state are always left as the
-    // renderer drew them, and hair groups that aren't in sp_proxy_id_render_state are handled as described in FSpProxyIdRenderSettings.
+    // Show-only component rendering. Grooms and non-Nanite mesh components don't get proxy geometry, so we render them
+    // and draw their proxy IDs over them, see ProxyMeshComponentManager::createProxyIds(...). In the render-thread
+    // functions below, sp_proxy_id_render_state contains the proxy IDs of each of these components, see USpSceneCaptureComponent2D::UpdateSceneCaptureContents(...).
+    // ASpProxyIdsComponentManagerVisualizer uses the same functions to draw random colors in the viewport, so in this
+    // case, sp_proxy_id_render_state contains random colors encoded as proxy IDs. Mesh components that aren't in sp_proxy_id_render_state
+    // are always left as the renderer drew them, and hair groups that aren't in sp_proxy_id_render_state are handled as
+    // described in FSpProxyIdRenderSettings.
     //
 
     static ShowOnlyComponentsDesc getShowOnlyComponentsDesc(const std::map<uint32_t, ProxyMeshComponentData>& show_only_components);

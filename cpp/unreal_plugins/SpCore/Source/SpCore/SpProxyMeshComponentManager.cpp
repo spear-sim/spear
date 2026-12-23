@@ -83,6 +83,10 @@ TArray<FSpProxyIdDesc> ASpProxyMeshComponentManager::GetSpProxyIdDescs(bool bInc
             if (material) {
                 proxy_id_desc.setMaterial(material, bIncludeDebugInfo);
             }
+
+            if (bIncludeDebugInfo) {
+                proxy_id_desc.bHasProxyGeometry = desc.has_proxy_geometry_;
+            }
         }
 
         proxy_id_descs.Add(proxy_id_desc);
@@ -236,13 +240,15 @@ void ASpProxyIdsComponentManagerVisualizer::Tick(float delta_time)
     FSpProxyIdRenderSettings sp_proxy_id_render_settings = ProxyIdRenderSettings;
     sp_proxy_id_render_settings.skip_unmapped_hair_groups_ = true;
 
-    ENQUEUE_RENDER_COMMAND(SpUpdateShowOnlyComponentColors)(
+    ENQUEUE_RENDER_COMMAND(SpUpdateProxyIdRenderState)(
         [this, show_only_components_desc = std::move(show_only_components_desc),
          sp_proxy_id_render_settings](FRHICommandListImmediate& rhi_command_list_immediate) mutable -> void {
             SP_ASSERT(dynamic_render_state_rt_.initialized_);
             SpProxyIdRenderer::updateSpProxyIdRenderState_RenderThread(rhi_command_list_immediate, dynamic_render_state_rt_.sp_proxy_id_render_state_, std::move(show_only_components_desc), sp_proxy_id_render_settings);
         });
 }
+
+// TSpSceneViewExtension handler interface
 
 void ASpProxyIdsComponentManagerVisualizer::postRenderBasePassDeferred_RenderThread(FRDGBuilder& graph_builder, FSceneView& view, const FRenderTargetBindingSlots& render_targets)
 {
@@ -285,7 +291,7 @@ void ASpProxyIdsComponentManagerVisualizer::initializeSceneViewExtension()
             dynamic_render_state_rt_.initialized_ = true;
         });
 
-    scene_view_extension_ = FSceneViewExtensions::NewExtension<TSpSceneViewExtension<FSpViewportViewExtension, ASpProxyIdsComponentManagerVisualizer>>();
+    scene_view_extension_ = FSceneViewExtensions::NewExtension<TSpSceneViewExtension<ViewportViewFilter, ASpProxyIdsComponentManagerVisualizer>>();
     scene_view_extension_->initialize(this, world->Scene); // handler, scene
 }
 

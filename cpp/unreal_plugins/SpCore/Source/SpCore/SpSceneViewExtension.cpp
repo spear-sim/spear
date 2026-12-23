@@ -6,103 +6,30 @@
 
 #include <Components/SceneCaptureComponent.h>
 #include <Containers/IndirectArray.h>
-#include <HAL/Platform.h>          // int32, uint32
-#include <RenderGraphFwd.h>        // TRDGUniformBufferRef
-#include <SceneManagement.h>       // FSceneViewStateInterface
-#include <SceneTexturesConfig.h>   // FSceneTextureUniformParameters
-#include <SceneTypes.h>            // FSceneViewStateReference
-#include <SceneView.h>             // FSceneView, FSceneViewFamily
-#include <SceneViewExtension.h>    // FAutoRegister, FSceneViewExtensionBase, FSceneViewExtensionContext
-#include <ShaderParameterMacros.h> // FRenderTargetBindingSlots
+#include <HAL/Platform.h>    // int32, uint32
+#include <SceneManagement.h> // FSceneViewStateInterface
+#include <SceneTypes.h>      // FSceneViewStateReference
+#include <SceneView.h>       // FSceneView, FSceneViewFamily
 
 #include "SpCore/Assert.h"
 #include "SpCore/Std.h"
 
-class FRDGBuilder;
-struct FPostProcessingInputs;
-
-bool FSpSceneViewExtension::IsActiveThisFrame_Internal(const FSceneViewExtensionContext& context) const
-{
-    return isInitialized();
-}
-
-void FSpSceneViewExtension::SetupViewFamily(FSceneViewFamily& in_view_family)
-{
-    if (shouldHandleViewFamily(&in_view_family)) {
-        setupViewFamily(in_view_family);
-    }
-}
-
-void FSpSceneViewExtension::SetupView(FSceneViewFamily& in_view_family, FSceneView& in_view)
-{
-    if (isInitialized() && shouldHandleView(&in_view_family, &in_view)) {
-        setupView(in_view_family, in_view);
-    }
-}
-
-void FSpSceneViewExtension::BeginRenderViewFamily(FSceneViewFamily& in_view_family)
-{
-    if (shouldHandleViewFamily(&in_view_family)) {
-        beginRenderViewFamily(in_view_family);
-    }
-}
-
-void FSpSceneViewExtension::PostRenderBasePassDeferred_RenderThread(FRDGBuilder& graph_builder, FSceneView& in_view, const FRenderTargetBindingSlots& render_targets, TRDGUniformBufferRef<FSceneTextureUniformParameters> scene_textures)
-{
-    if (isInitialized() && shouldHandleView(in_view.Family, &in_view)) {
-        postRenderBasePassDeferred_RenderThread(graph_builder, in_view, render_targets);
-    }
-}
-
-void FSpSceneViewExtension::PrePostProcessPass_RenderThread(FRDGBuilder& graph_builder, const FSceneView& view, const FPostProcessingInputs& inputs)
-{
-    if (isInitialized() && shouldHandleView(view.Family, &view)) {
-        prePostProcessPass_RenderThread(graph_builder, view, inputs);
-    }
-}
-
-void FSpSceneViewExtension::PostRenderViewFamily_RenderThread(FRDGBuilder& graph_builder, FSceneViewFamily& in_view_family)
-{
-    if (shouldHandleViewFamily(&in_view_family)) {
-        postRenderViewFamily_RenderThread(graph_builder, in_view_family);
-    }
-}
-
-bool FSpSceneViewExtension::shouldHandleViewFamily(const FSceneViewFamily* view_family) const
-{
-    SP_ASSERT(view_family);
-
-    if (!isInitialized()) {
-        return false;
-    }
-
-    for (int i = 0; i < view_family->Views.Num(); i++) {
-        const FSceneView* view = view_family->Views[i];
-        if (shouldHandleView(view_family, view)) {
-            return true;
-        }
-    }
-    return false;
-}
-
 //
-// FSpCaptureViewExtension
+// CaptureViewFilter
 //
 
-void FSpCaptureViewExtension::initialize(USceneCaptureComponent* scene_capture_component)
+void CaptureViewFilter::initialize(USceneCaptureComponent* scene_capture_component)
 {
     SP_ASSERT(scene_capture_component);
     scene_capture_component_ = scene_capture_component;
-    FSpSceneViewExtension::initialize();
 }
 
-void FSpCaptureViewExtension::terminate()
+void CaptureViewFilter::terminate()
 {
-    FSpSceneViewExtension::terminate();
     scene_capture_component_ = nullptr;
 }
 
-bool FSpCaptureViewExtension::shouldHandleView(const FSceneViewFamily* view_family, const FSceneView* view) const
+bool CaptureViewFilter::shouldHandleView(const FSceneViewFamily* view_family, const FSceneView* view) const
 {
     SP_ASSERT(view_family);
     SP_ASSERT(view);
@@ -139,23 +66,21 @@ bool FSpCaptureViewExtension::shouldHandleView(const FSceneViewFamily* view_fami
 }
 
 //
-// FSpViewportViewExtension
+// ViewportViewFilter
 //
 
-void FSpViewportViewExtension::initialize(FSceneInterface* scene)
+void ViewportViewFilter::initialize(FSceneInterface* scene)
 {
     SP_ASSERT(scene);
     scene_ = scene;
-    FSpSceneViewExtension::initialize();
 }
 
-void FSpViewportViewExtension::terminate()
+void ViewportViewFilter::terminate()
 {
-    FSpSceneViewExtension::terminate();
     scene_ = nullptr;
 }
 
-bool FSpViewportViewExtension::shouldHandleView(const FSceneViewFamily* view_family, const FSceneView* view) const
+bool ViewportViewFilter::shouldHandleView(const FSceneViewFamily* view_family, const FSceneView* view) const
 {
     SP_ASSERT(view_family);
     SP_ASSERT(view);

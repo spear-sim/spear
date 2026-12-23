@@ -247,11 +247,11 @@ class SegmentationService(spear.Service):
 
     def get_update_every_frame(self):
         assert self._proxy_component_manager is not None
-        return self._proxy_component_manager.bUpdateProxyComponentsEveryTick.get()
+        return self._proxy_component_manager.bUpdateProxyIdsEveryTick.get()
 
     def set_update_every_frame(self, update_every_frame):
         assert self._proxy_component_manager is not None
-        self._proxy_component_manager.bUpdateProxyComponentsEveryTick = update_every_frame
+        self._proxy_component_manager.bUpdateProxyIdsEveryTick = update_every_frame
 
     def get_use_per_instance_ids(self):
         assert self._proxy_component_manager is not None

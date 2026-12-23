@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 
+#include <Components/ActorComponent.h>
 #include <Components/HierarchicalInstancedStaticMeshComponent.h>
 #include <Components/InstancedStaticMeshComponent.h>
 #include <Components/PrimitiveComponent.h>
@@ -34,6 +35,8 @@
 #include <Math/Color.h>
 #include <Math/Transform.h>                 // FTransform
 #include <Misc/CoreMiscDefines.h>           // INDEX_NONE
+#include <RenderUtils.h>                    // NaniteSplineMeshesSupported
+#include <UObject/NameTypes.h>              // FName
 #include <UObject/ObjectMacros.h>           // RF_Transient
 #include <UObject/ObjectPtr.h>              // TObjectPtr
 #include <UObject/StrongObjectPtr.h>        // TStrongObjectPtr
@@ -57,10 +60,10 @@ struct ProxyMeshComponentData
     TWeakObjectPtr<UPrimitiveComponent> proxy_component_; // could be a vector but we currently create at most one proxy component per non-proxy component
     std::set<uint32_t> proxy_ids_;
 
-    // Only for mesh components that are rendered directly, see ProxyMeshComponentManager::createProxyComponents(...) for mesh components.
+    // Only for mesh components that don't have proxy geometry, see ProxyMeshComponentManager::createProxyIds(...) for mesh components.
     std::vector<std::vector<uint32_t>> material_slot_colors_; // one color for each material slot and instance, or one color for each material slot if all instances share an ID
 
-    // Only for grooms, see ProxyMeshComponentManager::createProxyComponents(...) for UGroomComponent.
+    // Only for grooms, see ProxyMeshComponentManager::createProxyIds(...) for UGroomComponent.
     std::vector<uint32_t> hair_group_colors_;
 };
 
@@ -69,6 +72,7 @@ struct ProxyIdDesc
     uint32_t proxy_id_ = 0;
     int32_t instance_id_ = -1; // -1 for non-instanced components, or if per-instance IDs are disabled
     bool is_valid_ = false;
+    bool has_proxy_geometry_ = false; // true if non_proxy_component_ has a proxy component, see ProxyMeshComponentManager::createProxyIds(...)
     TWeakObjectPtr<UPrimitiveComponent> non_proxy_component_;
     TWeakObjectPtr<UMaterialInterface> non_proxy_material_;
 };
@@ -147,8 +151,8 @@ public:
 
     const std::map<uint32_t, ProxyIdDesc>& getProxyIdDescs() const { SP_ASSERT(isInitialized()); return proxy_id_descs_; }
 
-    // Returns the non-proxy components that scene captures need to render directly, keyed by non-proxy component ID,
-    // i.e., grooms and non-Nanite mesh components, which don't get proxy components, see createProxyComponents(...).
+    // Returns the non-proxy components that don't have proxy geometry, keyed by non-proxy component ID, i.e., grooms
+    // and non-Nanite mesh components, which scene captures render with their own materials, see createProxyIds(...).
     const std::map<uint32_t, ProxyMeshComponentData>& getShowOnlyComponents() const { SP_ASSERT(isInitialized()); return show_only_components_; }
 
     std::vector<AActor*> getAllowedActors() const
@@ -242,7 +246,7 @@ public:
         std::same_as<TMeshComponent, UInstancedStaticMeshComponent>             ||
         std::same_as<TMeshComponent, UHierarchicalInstancedStaticMeshComponent> ||
         std::same_as<TMeshComponent, UGroomComponent>
-    bool shouldCreateProxiesForComponent(TMeshComponent* non_proxy_component) const
+    bool shouldCreateProxyIdsForComponent(TMeshComponent* non_proxy_component) const
     {
         SP_ASSERT(isInitialized());
         SP_ASSERT(non_proxy_component->GetClass() == TMeshComponent::StaticClass());
@@ -256,21 +260,21 @@ public:
         std::same_as<TMeshComponent, UInstancedStaticMeshComponent>             ||
         std::same_as<TMeshComponent, UHierarchicalInstancedStaticMeshComponent> ||
         std::same_as<TMeshComponent, UGroomComponent>
-    bool shouldDestroyProxiesForComponent(TMeshComponent* non_proxy_component) const
+    bool shouldDestroyProxyIdsForComponent(TMeshComponent* non_proxy_component) const
     {
         SP_ASSERT(isInitialized());
         SP_ASSERT(non_proxy_component->GetClass() == TMeshComponent::StaticClass());
-        return !shouldCreateProxiesForComponent(non_proxy_component);
+        return !shouldCreateProxyIdsForComponent(non_proxy_component);
     }
 
-    // Non-Nanite mesh components don't get proxy components, because USpSceneCaptureComponent2D renders them directly
-    // and overwrites their pixels with proxy IDs using their own materials, so pixels that their materials discard, and
+    // Non-Nanite mesh components don't get proxy geometry, because USpSceneCaptureComponent2D renders them and
+    // overwrites their pixels with proxy IDs using their own materials, so pixels that their materials discard, and
     // vertices that their materials move, are handled exactly like the renderer handles them, see SpProxyIdRenderer::overwriteSceneColorWithShowOnlyMeshProxyIds_RenderThread(...)
     // in SpProxyIdRenderer.cpp. So we only allocate and register IDs, choose the color that each material slot (and
     // instance) is drawn with, and add the component to show_only_components_. Our renderer doesn't support Nanite, so
     // Nanite mesh components get a proxy component of the same type, attached to the non-proxy component, which renders
     // the same geometry with materials that encode its proxy IDs. The parts that depend on the component type are
-    // implemented in shouldRenderDirectly(...), createShowOnlyMeshData(...), copyComponentState(...), createProxyComponentMaterials(...),
+    // implemented in shouldCreateProxyGeometry(...), createShowOnlyMeshData(...), copyComponentState(...), createProxyComponentMaterials(...),
     // and markProxyComponentDirty(...).
     template <typename TMeshComponent> requires
         std::same_as<TMeshComponent, UStaticMeshComponent>          ||
@@ -278,14 +282,14 @@ public:
         std::same_as<TMeshComponent, USkeletalMeshComponent>        ||
         std::same_as<TMeshComponent, UInstancedStaticMeshComponent> ||
         std::same_as<TMeshComponent, UHierarchicalInstancedStaticMeshComponent>
-    ProxyMeshComponentData createProxyComponents(uint32_t non_proxy_component_id, TMeshComponent* non_proxy_component)
+    ProxyMeshComponentData createProxyIds(uint32_t non_proxy_component_id, TMeshComponent* non_proxy_component)
     {
         SP_ASSERT(isInitialized());
 
         ProxyMeshComponentData proxy_mesh_component_data;
         proxy_mesh_component_data.non_proxy_component_ = non_proxy_component;
 
-        if (shouldRenderDirectly(non_proxy_component)) {
+        if (!shouldCreateProxyGeometry(non_proxy_component)) {
             createShowOnlyMeshData(&proxy_mesh_component_data, non_proxy_component);
             Std::insert(show_only_components_, non_proxy_component_id, proxy_mesh_component_data);
             return proxy_mesh_component_data;
@@ -347,14 +351,14 @@ public:
         return proxy_mesh_component_data;
     }
 
-    // Grooms don't get proxy components, because USpSceneCaptureComponent2D renders them directly and overwrites their
-    // pixels with proxy IDs, see SpProxyIdRenderer::overwriteSceneColorWithHairStrandProxyIds_RenderThread(...) and SpProxyIdRenderer::overwriteSceneColorWithHairCardAndMeshProxyIds_RenderThread(...)
+    // Grooms don't get proxy geometry, because USpSceneCaptureComponent2D renders them and overwrites their pixels with
+    // proxy IDs, see SpProxyIdRenderer::overwriteSceneColorWithHairStrandProxyIds_RenderThread(...) and SpProxyIdRenderer::overwriteSceneColorWithHairCardAndMeshProxyIds_RenderThread(...)
     // in SpProxyIdRenderer.cpp. So we only allocate a contiguous block of IDs, where hair group i has ID initial_id +
     // i, register the material that each hair group renders its strands with, choose the color that each hair group is
     // drawn with, and add the groom to show_only_components_.
     template <typename TGroomComponent> requires
         std::same_as<TGroomComponent, UGroomComponent>
-    ProxyMeshComponentData createProxyComponents(uint32_t non_proxy_component_id, TGroomComponent* non_proxy_component)
+    ProxyMeshComponentData createProxyIds(uint32_t non_proxy_component_id, TGroomComponent* non_proxy_component)
     {
         SP_ASSERT(isInitialized());
 
@@ -400,25 +404,25 @@ public:
         std::same_as<TMeshComponent, USkeletalMeshComponent>        ||
         std::same_as<TMeshComponent, UInstancedStaticMeshComponent> ||
         std::same_as<TMeshComponent, UHierarchicalInstancedStaticMeshComponent>
-    void destroyProxyComponents(uint32_t non_proxy_component_id, ProxyMeshComponentData* proxy_mesh_component_data)
+    void destroyProxyIds(uint32_t non_proxy_component_id, ProxyMeshComponentData* proxy_mesh_component_data)
     {
         SP_ASSERT(isInitialized());
         if (Std::containsKey(show_only_components_, non_proxy_component_id)) {
             Std::remove(show_only_components_, non_proxy_component_id);
         }
-        destroyProxyComponentsImpl(proxy_mesh_component_data);
+        destroyProxyIdsImpl(proxy_mesh_component_data);
     }
 
     template <typename TGroomComponent> requires
         std::same_as<TGroomComponent, UGroomComponent>
-    void destroyProxyComponents(uint32_t non_proxy_component_id, ProxyMeshComponentData* proxy_mesh_component_data)
+    void destroyProxyIds(uint32_t non_proxy_component_id, ProxyMeshComponentData* proxy_mesh_component_data)
     {
         SP_ASSERT(isInitialized());
         Std::remove(show_only_components_, non_proxy_component_id);
-        destroyProxyComponentsImpl(proxy_mesh_component_data);
+        destroyProxyIdsImpl(proxy_mesh_component_data);
     }
 
-    void flushProxyComponents(ProxyMeshComponentData* proxy_mesh_component_data)
+    void flushProxyIds(ProxyMeshComponentData* proxy_mesh_component_data)
     {
         SP_ASSERT(isInitialized());
         SP_ASSERT(proxy_mesh_component_data);
@@ -434,8 +438,8 @@ public:
 private:
 
     //
-    // Called from createProxyComponents(...) for mesh components that are rendered directly. Each function is
-    // overloaded on the non-proxy component type.
+    // Called from createProxyIds(...) to decide whether a mesh component gets proxy geometry, and to handle mesh
+    // components that don't. Each function is overloaded on the non-proxy component type.
     //
 
     // Our renderer doesn't support Nanite, see shouldCompileOverwriteSceneColorWithShowOnlyMeshProxyIdsShader(...) in SpProxyIdRenderer.cpp.
@@ -447,24 +451,49 @@ private:
     // without modifying the engine. So we fall back to proxy geometry for Nanite meshes.
     template <typename TNonProxyComponent> requires
         std::same_as<TNonProxyComponent, UStaticMeshComponent>          ||
-        std::same_as<TNonProxyComponent, USplineMeshComponent>          ||
         std::same_as<TNonProxyComponent, UInstancedStaticMeshComponent> ||
         std::same_as<TNonProxyComponent, UHierarchicalInstancedStaticMeshComponent>
-    static bool shouldRenderDirectly(TNonProxyComponent* non_proxy_component)
+    static bool shouldCreateProxyGeometry(TNonProxyComponent* non_proxy_component)
+    {
+        return shouldCreateNaniteProxy(non_proxy_component) || hasShouldCreateProxyGeometryTag(non_proxy_component);
+    }
+
+    // Spline mesh components only render with Nanite if r.Nanite.AllowSplineMeshes and r.SplineMesh.RenderNanite are
+    // both set, even if UStaticMeshComponent::ShouldCreateNaniteProxy(...) returns true, see USplineMeshComponent::CreateStaticMeshSceneProxy(...)
+    // in Engine/Source/Runtime/Engine/Private/Components/SplineMeshComponent.cpp.
+    template <typename TNonProxyComponent> requires
+        std::same_as<TNonProxyComponent, USplineMeshComponent>
+    static bool shouldCreateProxyGeometry(TNonProxyComponent* non_proxy_component)
+    {
+        bool render_nanite_spline_meshes = NaniteSplineMeshesSupported() && Unreal::getConsoleVariableValueAsBool("r.SplineMesh.RenderNanite");
+        return
+            (shouldCreateNaniteProxy(non_proxy_component) && render_nanite_spline_meshes) ||
+            hasShouldCreateProxyGeometryTag(non_proxy_component);
+    }
+
+    template <typename TNonProxyComponent> requires
+        std::same_as<TNonProxyComponent, USkeletalMeshComponent>
+    static bool shouldCreateProxyGeometry(TNonProxyComponent* non_proxy_component)
+    {
+        return
+            non_proxy_component->ShouldNaniteSkin() ||
+            hasShouldCreateProxyGeometryTag(non_proxy_component);
+    }
+
+    static bool shouldCreateNaniteProxy(UStaticMeshComponent* non_proxy_component)
     {
         // UStaticMeshComponent::ShouldCreateNaniteProxy(...) is protected. We can't call the public
         // FStaticMeshSceneProxyDesc::ShouldCreateNaniteProxy(...) instead, because constructing an FStaticMeshSceneProxyDesc
         // dereferences the component's FSceneInterface, which is null if the component isn't registered.
         Nanite::FMaterialAudit* nanite_materials = nullptr;
-        bool should_create_nanite_proxy = SP_PROTECTED_MEMBER_FUNCTION(UStaticMeshComponent, ShouldCreateNaniteProxy)(non_proxy_component, nanite_materials);
-        return !should_create_nanite_proxy;
+        return SP_PROTECTED_MEMBER_FUNCTION(UStaticMeshComponent, ShouldCreateNaniteProxy)(non_proxy_component, nanite_materials);
     }
 
-    template <typename TNonProxyComponent> requires
-        std::same_as<TNonProxyComponent, USkeletalMeshComponent>
-    static bool shouldRenderDirectly(TNonProxyComponent* non_proxy_component)
+    static bool hasShouldCreateProxyGeometryTag(const UActorComponent* non_proxy_component)
     {
-        return !non_proxy_component->ShouldNaniteSkin();
+        const FName tag = "__SP_SHOULD_CREATE_PROXY_GEOMETRY__";
+        const AActor* owner = non_proxy_component->GetOwner();
+        return non_proxy_component->ComponentHasTag(tag) || (owner && owner->ActorHasTag(tag));
     }
 
     // Allocates one ID for each material slot, registers it, and chooses the color that it's drawn with.
@@ -521,7 +550,7 @@ private:
     }
 
     //
-    // Called from createProxyComponents(...) for mesh components that get proxy components. Each function is overloaded
+    // Called from createProxyIds(...) for mesh components that get proxy components. Each function is overloaded
     // on the proxy and non-proxy component types, so supporting a new mesh component type only requires overloading
     // the functions whose default behavior isn't appropriate for that type.
     //
@@ -718,7 +747,7 @@ private:
     //
     // ProxyMeshComponentManager interface. Derived classes (e.g., ProxyIdsComponentManager) override these functions to
     // choose whether proxy components are hidden in the viewport, and which material to use for each proxy component
-    // material slot. Called from createProxyComponents(...) and createProxyComponentMaterials(...). These functions are
+    // material slot. Called from createProxyIds(...) and createProxyComponentMaterials(...). These functions are
     // private because derived classes override them but don't call them.
     //
 
@@ -731,10 +760,10 @@ private:
     virtual void initializeProxyComponentPerInstanceCustomData(UInstancedStaticMeshComponent* proxy_component, int32_t num_material_slots) = 0;
     virtual UMaterialInterface* createPerInstanceMaterialForProxyComponentMaterialSlot(uint32_t initial_id, int32_t material_slot_index) = 0;
 
-    // Used by createProxyComponents(...) for components that are rendered directly. Returns the color that the hair
-    // group, material slot, or instance with ID id is drawn with, packed as 8-bit RGB in the same way as proxy IDs, see
-    // getIdAsLinearColor(...) and SpProxyIdRenderer::overwriteSceneColorWithAllShowOnlyComponentProxyIds_RenderThread(...).
-    // Must not return the reserved ID.
+    // Used by createProxyIds(...) for components that don't have proxy geometry. Returns the color that the hair group,
+    // material slot, or instance with ID id is drawn with, packed as 8-bit RGB in the same way as proxy IDs, see getIdAsLinearColor(...)
+    // and SpProxyIdRenderer::overwriteSceneColorWithAllShowOnlyComponentProxyIds_RenderThread(...). Must not return the
+    // reserved ID.
     virtual uint32_t createColorForProxyId(uint32_t id) = 0;
 
     bool isVisible(UPrimitiveComponent* non_proxy_component) const
@@ -801,16 +830,17 @@ private:
 
         ProxyIdDesc proxy_id_desc;
         proxy_id_desc.proxy_id_            = proxy_id;
-        proxy_id_desc.is_valid_            = true;
-        proxy_id_desc.non_proxy_component_ = non_proxy_component;
-        proxy_id_desc.non_proxy_material_  = non_proxy_material;
-        proxy_id_desc.instance_id_         = instance_id;
+        proxy_id_desc.is_valid_               = true;
+        proxy_id_desc.has_proxy_geometry_     = Unreal::isSet(proxy_mesh_component_data->proxy_component_);
+        proxy_id_desc.non_proxy_component_    = non_proxy_component;
+        proxy_id_desc.non_proxy_material_     = non_proxy_material;
+        proxy_id_desc.instance_id_            = instance_id;
 
         Std::insert(proxy_id_descs_, proxy_id, proxy_id_desc);
         Std::insert(proxy_mesh_component_data->proxy_ids_, proxy_id);
     }
 
-    void destroyProxyComponentsImpl(ProxyMeshComponentData* proxy_mesh_component_data)
+    void destroyProxyIdsImpl(ProxyMeshComponentData* proxy_mesh_component_data)
     {
         SP_ASSERT(proxy_mesh_component_data);
 
@@ -821,9 +851,8 @@ private:
             invalidateProxyIdDescImpl(proxy_id);
         }
 
-        // Components that are rendered directly don't get proxy components, see createProxyComponents(...). We check
-        // Unreal::isSet(...) rather than validity, so we still assert if a proxy component was destroyed by someone other
-        // than us.
+        // Components that don't have proxy geometry don't have proxy components, see createProxyIds(...). We check Unreal::isSet(...)
+        // rather than validity, so we still assert if a proxy component was destroyed by someone other than us.
         if (Unreal::isSet(proxy_mesh_component_data->proxy_component_)) {
             UPrimitiveComponent* proxy_component = Unreal::toPtr(proxy_mesh_component_data->proxy_component_);
             SP_ASSERT(proxy_component);
@@ -839,9 +868,10 @@ private:
     {
         ProxyIdDesc& proxy_id_desc = proxy_id_descs_.at(proxy_id);
 
-        proxy_id_desc.is_valid_            = false;
-        proxy_id_desc.non_proxy_component_ = nullptr;
-        proxy_id_desc.non_proxy_material_  = nullptr;
+        proxy_id_desc.is_valid_               = false;
+        proxy_id_desc.has_proxy_geometry_     = false;
+        proxy_id_desc.non_proxy_component_    = nullptr;
+        proxy_id_desc.non_proxy_material_     = nullptr;
     }
 
     void unregisterProxyIdDescImpl(uint32_t proxy_id)
@@ -886,7 +916,7 @@ private:
 // static mesh components), and keeps proxy components visible in the viewport, so users can inspect the segmentation in
 // the editor. Grooms and non-Nanite mesh components don't get proxy components, so each hair group, material slot, or
 // instance instead gets the color that it is drawn with, i.e., its ID for ProxyIdsComponentManager, or a random color
-// for ProxyIdsComponentManagerVisualizer, see createProxyComponents(...).
+// for ProxyIdsComponentManagerVisualizer, see createProxyIds(...).
 //
 
 class ProxyIdsComponentManager : public ProxyMeshComponentManager
@@ -1044,7 +1074,7 @@ private:
         return new_material;
     }
 
-    // Components that are rendered directly are drawn with a constant color rather than a diffuse material, so we
+    // Components that don't have proxy geometry are drawn with a constant color rather than a diffuse material, so we
     // quantize a random color in linear space, which is how it's written to scene color, see SpProxyIdRenderer::overwriteSceneColorWithAllShowOnlyComponentProxyIds_RenderThread(...).
     uint32_t createColorForProxyId(uint32_t id) override
     {
@@ -1056,10 +1086,10 @@ private:
         return color;
     }
 
-    // Proxy components are drawn with a lit diffuse material, and components that are rendered directly are drawn with
-    // a constant color, so they would look similar if they both used full-brightness random colors. So we scale the
-    // diffuse colors (e.g., to darken them), which makes it easy to distinguish proxy components from components that
-    // are rendered directly.
+    // Proxy components are drawn with a lit diffuse material, and components that don't have proxy geometry are drawn
+    // with a constant color, so they would look similar if they both used full-brightness random colors. So we scale
+    // the diffuse colors (e.g., to darken them), which makes it easy to distinguish proxy components from components
+    // that don't have proxy geometry.
     FLinearColor createDiffuseColor() const
     {
         return FLinearColor(FColor::MakeRandomColor())*diffuse_color_scale_;

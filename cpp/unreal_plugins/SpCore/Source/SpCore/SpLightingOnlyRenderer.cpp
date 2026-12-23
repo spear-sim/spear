@@ -665,6 +665,17 @@ void ASpLightingOnlyRendererVisualizer::EndPlay(const EEndPlayReason::Type end_p
     AActor::EndPlay(end_play_reason);
 }
 
+void ASpLightingOnlyRendererVisualizer::Destroyed()
+{
+    SP_LOG_CURRENT_FUNCTION();
+
+    // In the editor, deleting an actor that hasn't begun play calls Destroyed(), but not EndPlay(...), and BeginDestroy()
+    // isn't called until the next garbage collection, so we would keep rendering the viewport until then. So we
+    // terminate here, while our components are still registered.
+    Terminate();
+    AActor::Destroyed();
+}
+
 void ASpLightingOnlyRendererVisualizer::Tick(float delta_time)
 {
     AActor::Tick(delta_time);
@@ -708,7 +719,7 @@ void ASpLightingOnlyRendererVisualizer::Initialize()
             dynamic_render_state_rt_.initialized_ = true;
         });
 
-    scene_view_extension_ = FSceneViewExtensions::NewExtension<TSpSceneViewExtension<FSpViewportViewExtension, ASpLightingOnlyRendererVisualizer>>();
+    scene_view_extension_ = FSceneViewExtensions::NewExtension<TSpSceneViewExtension<ViewportViewFilter, ASpLightingOnlyRendererVisualizer>>();
     scene_view_extension_->initialize(this, world->Scene); // handler, scene
 
     // If scene color doesn't have an alpha channel (e.g., r.SceneColorFormat=3), then subsurface profile pixels are lit
@@ -720,7 +731,7 @@ void ASpLightingOnlyRendererVisualizer::Initialize()
     // materials with a default lit material (see the !EngineShowFlags.Materials case in Engine/Source/Runtime/Engine/Private/PrimitiveDrawingUtils.cpp),
     // but we want to render with the original materials like USpSceneCaptureComponent2D does. So we set
     // r.SSS.Checkerboard=0 while the visualizer is initialized, and restore the previous value when it is terminated.
-    bool verbose = false;
+    bool verbose = true;
     std::string tag = "";
     bool set_with_current_priority = true;
     scoped_console_variable_ = ScopedConsoleVariable("r.SSS.Checkerboard", 0, verbose, ECVF_SetByCode, tag, set_with_current_priority);
@@ -758,13 +769,16 @@ void ASpLightingOnlyRendererVisualizer::Terminate()
     bIsInitialized = false;
 }
 
+// TSpSceneViewExtension handler interface
+
 void ASpLightingOnlyRendererVisualizer::setupView(FSceneViewFamily& view_family, FSceneView& view)
 {
-    // The view family is created before its views, so we can't modify its show flags in setupViewFamily(...), because FSpSceneViewExtension::shouldHandleViewFamily(...)
-    // needs the views. So we modify them here instead, before the view family is rendered. The editor sets the diffuse
-    // and specular overrides from the LightingOnlyOverride show flag after calling this function (see FEditorViewportClient::SetupViewForRendering(...)
-    // in Engine/Source/Editor/UnrealEd/Private/EditorViewportClient.cpp), but we also set them here like USpSceneCaptureComponent2D::setupView(...)
-    // does, so we don't depend on the viewport client.
+    // We set the view family's show flags here instead of in setupViewFamily(...), because Unreal calls SetupViewFamily(...)
+    // before adding any views to the view family, so TSpSceneViewExtension can't tell if the view family contains our
+    // views and doesn't forward the call. We also set the diffuse and specular overrides here, like USpSceneCaptureComponent2D::setupView(...)
+    // does. The editor also sets them from the LightingOnlyOverride show flag after calling this function (see FEditorViewportClient::SetupViewForRendering(...)
+    // in Engine/Source/Editor/UnrealEd/Private/EditorViewportClient.cpp), but setting them here means we don't depend
+    // on the editor.
     view_family.EngineShowFlags.SetLightingOnlyOverride(true);
     view_family.EngineShowFlags.SetTranslucency(false);
     view.DiffuseOverrideParameter = FVector4f(GEngine->LightingOnlyBrightness.R, GEngine->LightingOnlyBrightness.G, GEngine->LightingOnlyBrightness.B, 0.0f);

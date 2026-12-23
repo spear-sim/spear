@@ -134,8 +134,8 @@ private:
 //
 // ASpLightingOnlyRendererVisualizer renders the viewport with SpLightingOnlyRenderer, like USpSceneCaptureComponent2D
 // does when USpSceneCaptureComponent2D::bUseSpLightingOnly is set, so users can inspect SpLightingOnly rendering in the
-// editor. While the visualizer is initialized, it handles the viewport views of its world, see FSpViewportViewExtension.
-// It enables the LightingOnlyOverride show flag and disables the Translucency show flag in these views, like USpSceneCaptureComponent2D
+// editor. While the visualizer is initialized, it handles the viewport views of its world, see ViewportViewFilter. It
+// enables the LightingOnlyOverride show flag and disables the Translucency show flag in these views, like USpSceneCaptureComponent2D
 // requires for SpLightingOnly rendering. It also sets r.SSS.Checkerboard=0 while it is initialized, see Initialize().
 //
 
@@ -154,6 +154,7 @@ public:
     // AActor interface
     void BeginPlay() override;
     void EndPlay(const EEndPlayReason::Type end_play_reason) override;
+    void Destroyed() override;
     void Tick(float delta_time) override;
     bool ShouldTickIfViewportsOnly() const override { return true; }
 
@@ -191,6 +192,6 @@ private:
     // Console variable that Initialize() sets, see Initialize(). Only accessed on the game thread.
     ScopedConsoleVariable scoped_console_variable_;
 
-    TSharedPtr<TSpSceneViewExtension<FSpViewportViewExtension, ASpLightingOnlyRendererVisualizer>, ESPMode::ThreadSafe> scene_view_extension_ = nullptr;
+    TSharedPtr<TSpSceneViewExtension<ViewportViewFilter, ASpLightingOnlyRendererVisualizer>, ESPMode::ThreadSafe> scene_view_extension_ = nullptr;
     DynamicRenderState_RenderThread dynamic_render_state_rt_;
 };

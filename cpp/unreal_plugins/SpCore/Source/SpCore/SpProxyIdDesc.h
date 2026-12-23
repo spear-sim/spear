@@ -64,4 +64,6 @@ public:
     FString MaterialPropertiesString = "{}";
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPEAR")
     FString ActorPropertiesString = "{}";
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPEAR")
+    bool bHasProxyGeometry = false; // only set by ASpProxyMeshComponentManager::GetSpProxyIdDescs(...)
 };

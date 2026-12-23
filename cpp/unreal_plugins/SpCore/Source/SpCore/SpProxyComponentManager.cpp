@@ -56,6 +56,17 @@ void ASpProxyComponentManager::EndPlay(const EEndPlayReason::Type end_play_reaso
     AActor::EndPlay(end_play_reason);
 }
 
+void ASpProxyComponentManager::Destroyed()
+{
+    SP_LOG_CURRENT_FUNCTION();
+
+    // In the editor, deleting an actor that hasn't begun play calls Destroyed(), but not EndPlay(...), and BeginDestroy()
+    // isn't called until the next garbage collection, so we would stay initialized until then (e.g., a visualizer would
+    // keep rendering the viewport). So we terminate here, while our components are still registered.
+    Terminate();
+    AActor::Destroyed();
+}
+
 void ASpProxyComponentManager::Tick(float delta_time)
 {
     AActor::Tick(delta_time);
@@ -73,7 +84,7 @@ void ASpProxyComponentManager::Tick(float delta_time)
         request_reinitialize_ = false;
         Terminate(); // no-op unless Initialize() has already been called in the PIE world
         Initialize();
-    } else if (IsInitialized() && bUpdateProxyComponentsEveryTick) {
+    } else if (IsInitialized() && bUpdateProxyIdsEveryTick) {
         getProxyComponentManager()->update();
     }
 }

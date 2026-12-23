@@ -98,7 +98,7 @@ static bool shouldCompileOverwriteSceneColorWithHairCardAndMeshProxyIdsShader(co
     return IsHairStrandsSupported(EHairStrandsShaderType::Cards, parameters.Platform) && isHairCardsVertexFactory(parameters);
 }
 
-// Show-only meshes are non-Nanite mesh components, which don't get proxy components, see ProxyMeshComponentManager::createProxyComponents(...).
+// Show-only meshes are non-Nanite mesh components, which don't get proxy components, see ProxyMeshComponentManager::createProxyIds(...).
 // For opaque and masked materials, we compile our shaders for the same materials as FHitProxyVS (see Engine/Source/Runtime/Renderer/Private/SceneHitProxyRendering.cpp),
 // i.e., for the default material, and for materials that discard pixels, move vertices, or are two-sided. Every other
 // opaque material covers exactly the same pixels as the default material, so it falls back to the default material, see
@@ -641,7 +641,7 @@ ShowOnlyComponentsDesc SpProxyIdRenderer::getShowOnlyComponentsDesc(const std::m
         uint32_t prim_id = component->GetPrimitiveSceneId().PrimIDValue;
 
         //
-        // Grooms have one color for each hair group, see ProxyMeshComponentManager::createProxyComponents(...) for UGroomComponent.
+        // Grooms have one color for each hair group, see ProxyMeshComponentManager::createProxyIds(...) for UGroomComponent.
         //
 
         if (!proxy_mesh_component_data.hair_group_colors_.empty()) {
@@ -649,7 +649,7 @@ ShowOnlyComponentsDesc SpProxyIdRenderer::getShowOnlyComponentsDesc(const std::m
         }
 
         //
-        // Mesh components have one color for each material slot (and instance), see ProxyMeshComponentManager::createProxyComponents(...)
+        // Mesh components have one color for each material slot (and instance), see ProxyMeshComponentManager::createProxyIds(...)
         // for mesh components.
         //
 
@@ -718,7 +718,7 @@ void SpProxyIdRenderer::updateSpProxyIdRenderState_RenderThread(
         TResourceArray<uint32> mesh_proxy_ids;
         mesh_proxy_ids.Append(show_only_components_desc.mesh_proxy_ids_.data(), show_only_components_desc.mesh_proxy_ids_.size());
         sp_proxy_id_render_state.mesh_proxy_ids_buffer_.Initialize(
-            rhi_command_list, TEXT("SpShowOnlyMeshesProxyIds"), sizeof(uint32_t), static_cast<uint32_t>(show_only_components_desc.mesh_proxy_ids_.size()), PF_R32_UINT, BUF_None, &mesh_proxy_ids);
+            rhi_command_list, TEXT("SpShowOnlyMeshProxyIds"), sizeof(uint32_t), static_cast<uint32_t>(show_only_components_desc.mesh_proxy_ids_.size()), PF_R32_UINT, BUF_None, &mesh_proxy_ids);
     }
 
     sp_proxy_id_render_state.show_only_components_desc_ = std::move(show_only_components_desc);

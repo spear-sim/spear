@@ -14,14 +14,15 @@
 #include "SpCore/Unreal.h"
 
 // Saves the value of a console variable when constructed, and restores the saved value when destroyed. Saving and
-// restoring are ref-counted per console variable, i.e., if there are multiple ScopedConsoleVariable objects for the same
-// console variable, the value is saved when the first object is constructed, and restored when the last object is
-// destroyed, so the objects don't need to be destroyed in the reverse order of construction. Unreal ignores attempts
-// to set a console variable with a lower priority than the priority it was last set with, so we restore the saved
-// value with the console variable's current priority. ScopedConsoleVariable objects are movable but not copyable. A
+// restoring are ref-counted per console variable, i.e., if there are multiple ScopedConsoleVariable objects for the
+// same console variable, the value is saved when the first object is constructed, and restored when the last object is
+// destroyed, so the objects don't need to be destroyed in the reverse order of construction. Unreal ignores attempts to
+// set a console variable with a lower priority than the priority it was last set with, so we restore the saved value
+// with the console variable's current priority. ScopedConsoleVariable objects are movable but not copyable. A
 // default-constructed or moved-from object is empty, i.e., it doesn't refer to a console variable, and it doesn't
 // restore anything when it is destroyed. If verbose is true when setting a value, then setting and restoring the value
-// are logged. ScopedConsoleVariable objects must only be constructed, assigned, and destroyed on the game thread.
+// are logged, but only if they actually set the console variable. ScopedConsoleVariable objects must only be
+// constructed, assigned, and destroyed on the game thread.
 class SPCORE_API ScopedConsoleVariable
 {
 public:
@@ -68,8 +69,8 @@ public:
     // are expensive (e.g., the r.CustomDepth callback flushes rendering commands and reregisters every component, see
     // OnCustomDepthChanged(...) in Engine/Source/Runtime/Engine/Private/SceneUtils.cpp). So we skip setting the value if
     // the console variable already has the same value and the same priority. We don't skip if a tag is specified,
-    // because Unreal records tagged values in the console variable's history. If verbose is true, then restoring the
-    // value is also logged.
+    // because Unreal records tagged values in the console variable's history. If verbose is true, then setting and
+    // restoring the value are logged, unless they are skipped.
     template <CConsoleVariableValue TValue>
     void setValue(const TValue& value, bool verbose = false, EConsoleVariableFlags set_by = ECVF_SetByCode, const std::string& tag = "")
     {
@@ -78,9 +79,6 @@ public:
         }
 
         if (hasValue(value) && set_by == getCurrentSetBy() && tag.empty()) {
-            if (verbose) {
-                SP_LOG("Not setting console variable ", name_, " because it already has the value ", getValueAsString(), " with the same priority (set_by: ", Unreal::toStdString(GetConsoleVariableSetByName(set_by)), ", tag: \"", tag, "\")");
-            }
             return;
         }
 
@@ -90,7 +88,7 @@ public:
         }
         Unreal::setConsoleVariableValue(cvar_, value, set_by, tag);
         if (verbose) {
-            SP_LOG("Set console variable ", name_, " from its current value ", old_value, " to ", getValueAsString(), " (set_by: ", Unreal::toStdString(GetConsoleVariableSetByName(set_by)), ", tag: \"", tag, "\")");
+            SP_LOG("Set console variable: ", name_, " (old_value = ", old_value, ", new_value = ", getValueAsString(), ", set_by = ", Unreal::toStdString(GetConsoleVariableSetByName(set_by)), ", tag = \"", tag, "\")");
         }
     }
 

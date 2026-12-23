@@ -615,7 +615,7 @@ private:
     TWeakObjectPtr<ASpProxyMeshComponentManager> proxy_mesh_component_manager_ = nullptr;
 
     // Scene view extension
-    TSharedPtr<TSpSceneViewExtension<FSpCaptureViewExtension, USpSceneCaptureComponent2D>, ESPMode::ThreadSafe> scene_view_extension_ = nullptr;
+    TSharedPtr<TSpSceneViewExtension<CaptureViewFilter, USpSceneCaptureComponent2D>, ESPMode::ThreadSafe> scene_view_extension_ = nullptr;
 
     // Texture readback state for main texture and user scene textures
     TextureReadbackDesc texture_readback_desc_;

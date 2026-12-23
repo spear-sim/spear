@@ -121,12 +121,8 @@ void ScopedConsoleVariable::release()
             SP_ASSERT(false);
         }
 
-        if (verbose_) {
-            if (restored) {
-                SP_LOG("Restored console variable ", name_, " from ", old_value, " to its initial value of ", Unreal::getConsoleVariableValueAsString(cvar_), " (set_by: ", Unreal::toStdString(GetConsoleVariableSetByName(set_by)), ", tag: \"", tag, "\")");
-            } else {
-                SP_LOG("Not restoring console variable ", name_, " because it already has its initial value ", old_value);
-            }
+        if (verbose_ && restored) {
+            SP_LOG("Restored console variable: ", name_, " (old_value = ", old_value, ", new_value = ", Unreal::getConsoleVariableValueAsString(cvar_), ", set_by = ", Unreal::toStdString(GetConsoleVariableSetByName(set_by)), ", tag = \"", tag, "\")");
         }
 
         Std::remove(s_scoped_console_variable_entries, cvar_);

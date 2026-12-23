@@ -40,6 +40,7 @@ public:
 
     void BeginPlay() override;
     void EndPlay(const EEndPlayReason::Type end_play_reason) override;
+    void Destroyed() override;
     void Tick(float delta_time) override;
     bool ShouldTickIfViewportsOnly() const override { return true; }
 
@@ -49,18 +50,18 @@ public:
     UFUNCTION(BlueprintCallable, CallInEditor, Category="SPEAR")
     void Terminate();
 
-    // Update() incrementally creates proxy components for new non-proxy components, and destroys proxy components
-    // whose non-proxy components have been destroyed or are no longer visible or allowed. If bUpdateProxyComponentsEveryTick
-    // is true, this happens automatically every tick. Otherwise, call Update() after spawning or destroying actors.
+    // Update() incrementally creates proxy IDs for new non-proxy components, and destroys proxy IDs whose non-proxy
+    // components have been destroyed or are no longer visible or allowed. If bUpdateProxyIdsEveryTick is true, this
+    // happens automatically every tick. Otherwise, call Update() after spawning or destroying actors.
 
     UFUNCTION(BlueprintCallable, CallInEditor, Category="SPEAR")
     void Update();
 
-    // Rebuild() destroys and recreates all proxy components. Update() doesn't refresh proxy components whose non-proxy
-    // components have changed (e.g., a new mesh or new materials), so call Rebuild() after making such changes. Note
-    // that proxy IDs will be different after calling Rebuild(). Rebuild() unregisters all non-proxy components
-    // immediately, ignoring the unregister delay, so after calling Rebuild(), flush enough frames to ensure that
-    // rendered images no longer contain old IDs.
+    // Rebuild() destroys and recreates all proxy IDs. Update() doesn't refresh proxy IDs whose non-proxy components
+    // have changed (e.g., a new mesh or new materials), so call Rebuild() after making such changes. Note that proxy
+    // IDs will be different after calling Rebuild(). Rebuild() unregisters all non-proxy components immediately,
+    // ignoring the unregister delay, so after calling Rebuild(), flush enough frames to ensure that rendered images no
+    // longer contain old IDs.
 
     UFUNCTION(BlueprintCallable, CallInEditor, Category="SPEAR")
     void Rebuild();
@@ -94,7 +95,7 @@ private:
     bool bIsInitialized = false;
 
     UPROPERTY(VisibleAnywhere, Category="SPEAR")
-    bool bUpdateProxyComponentsEveryTick = true;
+    bool bUpdateProxyIdsEveryTick = true;
 
     bool request_reinitialize_ = false;
     bool initialized_ = false;
