@@ -595,7 +595,7 @@ public:
         if (num_proxy_ids > 1) {
             const FPrimitiveSceneInfo* primitive_scene_info = primitive_scene_proxy->GetPrimitiveSceneInfo();
             SP_ASSERT(primitive_scene_info);
-            SP_ASSERT(primitive_scene_info->GetNumInstanceSceneDataEntries() <= num_proxy_ids);
+            SP_ASSERT(primitive_scene_info->GetNumInstanceSceneDataEntries() <= static_cast<int64_t>(num_proxy_ids));
         }
 
         FSpOverwriteSceneColorWithMeshProxyIdsShaderElementData shader_element_data;
