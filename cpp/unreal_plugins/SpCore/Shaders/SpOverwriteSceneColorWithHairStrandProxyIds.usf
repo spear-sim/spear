@@ -19,9 +19,11 @@ StructuredBuffer<uint> SpProxyIds;
     Texture2D<float4> SpPreHairStrandsSceneColor;
 #endif
 
-void MainPS(in float4 SvPosition : SV_Position, out float4 OutColor : SV_Target0)
+// The input must match the output of MainVS(...) in Engine/Shaders/Private/HairStrands/HairStrandsVisibilityTile.usf,
+// because D3D12 can't create a pipeline whose pixel shader inputs don't match its vertex shader outputs.
+void MainPS(in FScreenVertexOutput Input, out float4 OutColor : SV_Target0)
 {
-    const uint2 PixelCoord = uint2(SvPosition.xy);
+    const uint2 PixelCoord = uint2(Input.Position.xy);
     const FNodeDesc NodeDesc = DecodeNodeDesc(NodeIndex.Load(uint3(PixelCoord, 0)));
     if (NodeDesc.Count == 0) {
         discard;
