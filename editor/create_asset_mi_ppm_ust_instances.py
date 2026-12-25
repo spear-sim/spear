@@ -8,8 +8,9 @@ import spear
 import unreal
 
 
-material_dir = "/SpContent/Materials"
+material_dir = "/SpCore/Materials"
 source_material_name_prefix = "PPM_"
+visualizer_material_name_suffix = "_Visualizer"
 material_instance_name_prefix = "MI_"
 material_instance_name_suffix = "_UST"
 
@@ -20,10 +21,10 @@ editor_asset_subsystem = unreal.get_editor_subsystem(unreal.EditorAssetSubsystem
 
 if __name__ == "__main__":
 
-    # Explicitly load "/SpContent" into the asset registry, since it won't be loaded by default if we are
+    # Explicitly load "/SpCore" into the asset registry, since it won't be loaded by default if we are
     # running as a commandlet, i.e., when the editor is invoked from the command-line with -run=pythonscript
     # as opposed to -ExecutePythonScript.
-    asset_registry.scan_paths_synchronous(paths=["/SpContent"])
+    asset_registry.scan_paths_synchronous(paths=["/SpCore"])
 
     # For each PPM_* post-process material, create a lightweight material instance that redirects the material's
     # output to a UserSceneTexture, so a single SpSceneCaptureComponent2D can read the buffer back. We use a
@@ -34,6 +35,11 @@ if __name__ == "__main__":
 
         source_material_name = posixpath.split(asset_path)[1].split(".")[0]
         if not source_material_name.startswith(source_material_name_prefix):
+            continue
+
+        # PPM_*_Visualizer materials are only used for visualization in the editor, so they don't need UserSceneTexture
+        # instances, see create_asset_m_ppm_visualizer_materials.py.
+        if source_material_name.endswith(visualizer_material_name_suffix):
             continue
 
         source_material_path = posixpath.join(material_dir, source_material_name)

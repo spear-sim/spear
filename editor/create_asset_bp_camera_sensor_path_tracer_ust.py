@@ -8,7 +8,7 @@ import spear
 import unreal
 
 
-material_dir = "/SpContent/Materials"
+material_dir = "/SpCore/Materials"
 source_material_name_prefix = "PPM_"
 material_instance_name_prefix = "MI_"
 material_instance_name_suffix = "_UST"

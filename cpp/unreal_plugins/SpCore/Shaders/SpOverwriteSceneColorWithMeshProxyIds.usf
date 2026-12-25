@@ -12,11 +12,13 @@
 #include "/Engine/Generated/Material.ush"
 #include "/Engine/Generated/VertexFactory.ush"
 
+#include "/Plugin/SpCore/Shared/SpShaderUtils.h"
+
 struct FSpOverwriteSceneColorWithMeshProxyIdsVSToPS
 {
     FVertexFactoryInterpolantsVSToPS FactoryInterpolants;
     float4 PixelPosition : TEXCOORD6;
-    #if USE_WORLD_POSITION_EXCLUDING_SHADER_OFFSETS
+    #if USE_WORLD_POSITION_EXCLUDING_SHADER_OFFSETS // defined by Unreal's material shader compiler
         float3 PixelPositionExcludingWPO : TEXCOORD7;
     #endif
     nointerpolation uint ProxyId : SP_PROXY_ID;
@@ -39,10 +41,10 @@ void MainVS(FVertexFactoryInput Input, out FSpOverwriteSceneColorWithMeshProxyId
     ResolvedView = ResolveView();
 
     FVertexFactoryIntermediates VFIntermediates = GetVertexFactoryIntermediates(Input);
-    float4 WorldPos = VertexFactoryGetWorldPosition(Input, VFIntermediates);
-    float4 WorldPositionExcludingWPO = WorldPos;
-    half3x3 TangentToLocal = VertexFactoryGetTangentToLocal(Input, VFIntermediates);
-    FMaterialVertexParameters VertexParameters = GetMaterialVertexParameters(Input, VFIntermediates, WorldPos.xyz, TangentToLocal);
+    float4 WorldPos                             = VertexFactoryGetWorldPosition(Input, VFIntermediates);
+    float4 WorldPositionExcludingWPO            = WorldPos;
+    half3x3 TangentToLocal                      = VertexFactoryGetTangentToLocal(Input, VFIntermediates);
+    FMaterialVertexParameters VertexParameters  = GetMaterialVertexParameters(Input, VFIntermediates, WorldPos.xyz, TangentToLocal);
 
     // We test against the depth written by the base pass, so we compute our position exactly like the depth-only and
     // base pass vertex shaders do, including the scopes that isolate the world position offset instructions (see
@@ -56,8 +58,9 @@ void MainVS(FVertexFactoryInput Input, out FSpOverwriteSceneColorWithMeshProxyId
     }
 
     Output.FactoryInterpolants = VertexFactoryGetInterpolantsVSToPS(Input, VFIntermediates, VertexParameters);
-    Output.PixelPosition = WorldPos;
-    #if USE_WORLD_POSITION_EXCLUDING_SHADER_OFFSETS
+    Output.PixelPosition       = WorldPos;
+
+    #if USE_WORLD_POSITION_EXCLUDING_SHADER_OFFSETS // defined by Unreal's material shader compiler
         Output.PixelPositionExcludingWPO = WorldPositionExcludingWPO.xyz;
     #endif
 
@@ -86,7 +89,7 @@ float SpSlopeScaledDepthBias;
 void MainPS(
     FVertexFactoryInterpolantsVSToPS Interpolants,
     float4 PixelPosition : TEXCOORD6,
-    #if USE_WORLD_POSITION_EXCLUDING_SHADER_OFFSETS
+    #if USE_WORLD_POSITION_EXCLUDING_SHADER_OFFSETS // defined by Unreal's material shader compiler
         float3 PixelPositionExcludingWPO : TEXCOORD7,
     #endif
     nointerpolation uint ProxyId : SP_PROXY_ID,
@@ -100,20 +103,20 @@ void MainPS(
     // We compute our depth derivatives before any pixels can be discarded, because derivatives are undefined in
     // non-uniform control flow.
     float DepthSlope = max(abs(ddx(SvPosition.z)), abs(ddy(SvPosition.z)));
-    OutDepth = SvPosition.z;
+    OutDepth         = SvPosition.z;
 
     FMaterialPixelParameters MaterialParameters = GetMaterialPixelParameters(Interpolants, SvPosition);
     FPixelMaterialInputs PixelMaterialInputs;
 
-    #if USE_WORLD_POSITION_EXCLUDING_SHADER_OFFSETS
-        float4 ScreenPosition = SvPositionToResolvedScreenPosition(SvPosition);
+    #if USE_WORLD_POSITION_EXCLUDING_SHADER_OFFSETS // defined by Unreal's material shader compiler
+        float4 ScreenPosition          = SvPositionToResolvedScreenPosition(SvPosition);
         float3 TranslatedWorldPosition = SvPositionToResolvedTranslatedWorld(SvPosition);
         CalcMaterialParametersEx(MaterialParameters, PixelMaterialInputs, SvPosition, ScreenPosition, bIsFrontFace, TranslatedWorldPosition, PixelPositionExcludingWPO);
     #else
         CalcMaterialParameters(MaterialParameters, PixelMaterialInputs, SvPosition, bIsFrontFace);
     #endif
 
-    #if OUTPUT_PIXEL_DEPTH_OFFSET
+    #if OUTPUT_PIXEL_DEPTH_OFFSET // defined by Unreal's material shader compiler
         ApplyPixelDepthOffsetToMaterialParameters(MaterialParameters, PixelMaterialInputs, OutDepth);
     #endif
 
@@ -123,7 +126,7 @@ void MainPS(
     // Translucent materials don't discard any pixels, so we discard pixels whose opacity is at or below our threshold
     // instead, otherwise each translucent show-only mesh or hair card would get its proxy ID wherever it is rasterized,
     // e.g., across a hair card's entire quad.
-    #if MATERIALBLENDING_ANY_TRANSLUCENT
+    #if MATERIALBLENDING_ANY_TRANSLUCENT // defined by Unreal's material shader compiler
         if (GetMaterialOpacity(PixelMaterialInputs) <= SpOpacityThreshold) {
             discard;
         }
@@ -134,13 +137,12 @@ void MainPS(
     // fail the depth test, so we optionally move our depth towards the camera by a constant relative bias, which
     // absorbs rounding errors on surfaces that face the camera, plus a slope-scaled bias, which absorbs the larger
     // rounding errors on surfaces that are nearly edge-on to the camera. We use reversed-Z, so larger depth values are
-    // closer to the camera (see FSpProxyIdRenderSettings::DepthBias and FSpProxyIdRenderSettings::SlopeScaledDepthBias).
+    // closer to the camera (see FSpResolveToOpaqueRenderSettingsBase::DepthBias and FSpResolveToOpaqueRenderSettingsBase::SlopeScaledDepthBias).
     // We write depth explicitly rather than using a conservative depth semantic, because moving depth towards the
     // camera prevents early depth rejection anyway.
     OutDepth = saturate(OutDepth*(1.0f + SpDepthBias) + SpSlopeScaledDepthBias*DepthSlope);
 
-    // Must match ProxyMeshComponentManager::getIdAsLinearColor(...) in SpCore/ProxyMeshComponentManager.h.
-    OutColor = float4(float((ProxyId >> 16) & 0xFF), float((ProxyId >> 8) & 0xFF), float((ProxyId >> 0) & 0xFF), 255.0f) / 255.0f;
+    OutColor = SpGetIdAsColor(ProxyId);
 }
 
 #endif

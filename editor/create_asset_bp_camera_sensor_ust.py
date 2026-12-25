@@ -8,7 +8,7 @@ import spear
 import unreal
 
 
-material_dir = "/SpContent/Materials"
+material_dir = "/SpCore/Materials"
 source_material_name_prefix = "PPM_"
 material_instance_name_prefix = "MI_"
 material_instance_name_suffix = "_UST"
@@ -45,10 +45,13 @@ user_scene_texture_material_names = \
     "WorldNormal"
 ]
 
-# Lighting-only render settings for components that set use_sp_lighting_only. We set
-# FSpLightingOnlyRenderSettings::bKeepMaterialAO, so SpLightingOnlyRenderer keeps material AO.
+# Lighting-only render settings for components that set use_sp_lighting_only_rendering. We set
+# FSpLightingOnlyRenderSettings::bKeepMaterialAO, so SpLightingOnlyRenderer keeps material AO. We also set
+# FSpLightingOnlyRenderSettings::TranslucentOpacityThreshold to 1.0, which discards every translucent pixel, so the
+# surfaces behind them are lit instead, which more closely resembles Unreal's lighting-only rendering.
 sp_lighting_only_render_settings = unreal.SpLightingOnlyRenderSettings()
 sp_lighting_only_render_settings.set_editor_property(name="keep_material_ao", value=True)
+sp_lighting_only_render_settings.set_editor_property(name="translucent_opacity_threshold", value=1.0)
 
 engine_show_flag_settings = {}
 
@@ -155,7 +158,7 @@ engine_show_flag_settings["lighting_only"] = \
 # sp_lighting_only == lighting_only - Materials=False + Translucency=False
 
 #
-# For components that set use_sp_lighting_only, USpSceneCaptureComponent2D renders LightingOnlyOverride with
+# For components that set use_sp_lighting_only_rendering, USpSceneCaptureComponent2D renders LightingOnlyOverride with
 # SpLightingOnlyRenderer instead of Unreal's default lighting-only path. We don't disable Materials, so masked materials
 # keep their opacity masks. LightingOnlyOverride makes Unreal's renderer replace the diffuse color, but not the base
 # color stored in the GBuffer, and the subsurface recombine pass reads the stored base color directly, so materials that
@@ -163,8 +166,8 @@ engine_show_flag_settings["lighting_only"] = \
 # stored base color after the base pass, see SpLightingOnlyRenderer::overwriteGBufferMaterialsWithLightingOnlyMaterial_RenderThread(...).
 # Unreal's renderer lights translucent surfaces in a separate forward pass, with different lighting than opaque
 # surfaces, and blends them with the surfaces behind them, so we disable Translucency. SpLightingOnlyRenderer can draw
-# translucent surfaces into the GBuffer as opaque lit surfaces instead, but FSpLightingOnlyRenderSettings::TranslucentOpacityThreshold
-# defaults to 1.0, which discards every translucent pixel, so the surfaces behind them are lit instead (see SpLightingOnlyRenderer::drawTranslucentSurfacesIntoGBuffer_RenderThread(...)).
+# translucent surfaces into the GBuffer as opaque lit surfaces instead, but we set FSpLightingOnlyRenderSettings::TranslucentOpacityThreshold
+# to 1.0 above, which discards every translucent pixel, so the surfaces behind them are lit instead (see SpLightingOnlyRenderer::drawTranslucentSurfacesIntoGBuffer_RenderThread(...)).
 #
 
 engine_show_flag_settings["sp_lighting_only"] = \
@@ -379,7 +382,7 @@ blueprint_desc = \
             "num_channels_per_pixel": 4,
             "channel_data_type": unreal.SpArrayDataType.U_INT8,
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_TONE_CURVE_HDR,
-            "use_sp_lighting_only": True,
+            "use_sp_lighting_only_rendering": True,
             "lighting_only_render_settings": sp_lighting_only_render_settings,
             "use_scene_post_process_volumes": False,
             "dynamic_global_illumination_method": unreal.DynamicGlobalIlluminationMethod.LUMEN,
@@ -404,13 +407,27 @@ blueprint_desc = \
             "texture_render_target_gamma": 1.0
         },
         {
-            "name": "sp_ust_only",
+            "name": "sp_ust_only_0",
             "width": width,
             "height": height,
             "fov_angle": fov_angle,
             "num_channels_per_pixel": 1,
             "channel_data_type": unreal.SpArrayDataType.U_INT8,
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
+            "use_sp_resolve_to_opaque_rendering": True, # resolves the scene textures that the user scene textures in user_scene_texture_names read
+            "use_scene_post_process_volumes": False,
+            "show_flag_settings": engine_show_flag_settings["sp_ust_only"],
+            "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_R8
+        },
+        {
+            "name": "sp_ust_only_1",
+            "width": width,
+            "height": height,
+            "fov_angle": fov_angle,
+            "num_channels_per_pixel": 1,
+            "channel_data_type": unreal.SpArrayDataType.U_INT8,
+            "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
+            "use_sp_resolve_to_opaque_rendering": True, # resolves the scene textures that the user scene textures in user_scene_texture_names read
             "use_scene_post_process_volumes": False,
             "show_flag_settings": engine_show_flag_settings["sp_ust_only"],
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_R8
@@ -509,11 +526,14 @@ if __name__ == "__main__":
         if "proxy_mesh_component_manager_class" in component_desc:
             sp_scene_capture_component_2d.set_editor_property(name="proxy_mesh_component_manager_class", value=component_desc["proxy_mesh_component_manager_class"])
 
-        if "use_sp_lighting_only" in component_desc:
-            sp_scene_capture_component_2d.set_editor_property(name="use_sp_lighting_only", value=component_desc["use_sp_lighting_only"])
+        if "use_sp_lighting_only_rendering" in component_desc:
+            sp_scene_capture_component_2d.set_editor_property(name="use_sp_lighting_only_rendering", value=component_desc["use_sp_lighting_only_rendering"])
 
         if "lighting_only_render_settings" in component_desc:
             sp_scene_capture_component_2d.set_editor_property(name="lighting_only_render_settings", value=component_desc["lighting_only_render_settings"])
+
+        if "use_sp_resolve_to_opaque_rendering" in component_desc:
+            sp_scene_capture_component_2d.set_editor_property(name="use_sp_resolve_to_opaque_rendering", value=component_desc["use_sp_resolve_to_opaque_rendering"])
 
         if "use_scene_post_process_volumes" in component_desc:
             sp_scene_capture_component_2d.set_editor_property(name="use_scene_post_process_volumes", value=component_desc["use_scene_post_process_volumes"])

@@ -12,12 +12,12 @@ uint SpKeepMaterialAO;
 
 void MainPS(in float4 SvPosition : SV_Position, out float4 OutGBufferC : SV_Target0, out float4 OutGBufferB : SV_Target1)
 {
-    const int3 PixelCoord = int3(SvPosition.xy, 0);
+    const int3 PixelCoord         = int3(SvPosition.xy, 0);
     const float4 OriginalGBufferB = SpOriginalGBufferB.Load(PixelCoord);
     const float4 OriginalGBufferC = SpOriginalGBufferC.Load(PixelCoord);
 
     const uint OriginalShadingModelId = DecodeShadingModelId(OriginalGBufferB.a);
-    const uint SelectiveOutputMask = DecodeSelectiveOutputMask(OriginalGBufferB.a);
+    const uint SelectiveOutputMask    = DecodeSelectiveOutputMask(OriginalGBufferB.a);
 
     OutGBufferB = OriginalGBufferB;
 
@@ -44,7 +44,7 @@ void MainPS(in float4 SvPosition : SV_Position, out float4 OutGBufferC : SV_Targ
     // amount (see HairShading(...) in Engine/Shaders/Private/HairBsdf.ush), so we set it to 0.
     if (ShadingModelId == SHADINGMODELID_HAIR) {
         ShadingModelId = SHADINGMODELID_DEFAULT_LIT;
-        OutGBufferB.r = 0.0f; // metallic
+        OutGBufferB.r = 0.0f; // clear hair scatter, which default lit would read as metallic
     }
 
     OutGBufferB.g = 0.0f; // specular
@@ -72,9 +72,9 @@ void MainPS(in float4 SvPosition : SV_Position, out float4 OutGBufferC : SV_Targ
         return;
     }
 
-    #if GBUFFER_HAS_DIFFUSE_SAMPLE_OCCLUSION
+    #if GBUFFER_HAS_DIFFUSE_SAMPLE_OCCLUSION // defined by Unreal's shader compiler
         OutGBufferC.a = 0.0f; // no occluded samples
-    #elif ALLOW_STATIC_LIGHTING
+    #elif ALLOW_STATIC_LIGHTING // defined by Unreal's shader compiler
         OutGBufferC.a = OriginalGBufferC.a;
     #else
         OutGBufferC.a = 1.0f;

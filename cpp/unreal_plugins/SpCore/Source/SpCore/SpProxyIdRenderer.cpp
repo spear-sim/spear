@@ -55,18 +55,15 @@
 #include <RHIResources.h>                        // FGraphicsPipelineStateInitializer
 #include <RHIStaticStates.h>                     // TStaticBlendState, TStaticDepthStencilState, TStaticRasterizerState
 #include <SceneInterface.h>
-#include <SceneRendererInterface.h>              // GetSceneUniformBufferRef
-#include <SceneUniformBuffer.h>                  // FSceneUniformParameters
 #include <SceneTexturesConfig.h>                 // FSceneTextureUniformParameters
 #include <SceneView.h>                           // FSceneView, FSceneViewFamily, FSceneViewFamilyContext, FSceneViewInitOptions, FViewUniformShaderParameters
 #include <ShaderCore.h>                          // FShaderCompilerEnvironment
 #include <ShaderParameterMacros.h>               // BEGIN_SHADER_PARAMETER_STRUCT, FRenderTargetBinding, FRenderTargetBindingSlots, RDG_BUFFER_ACCESS, RENDER_TARGET_BINDING_SLOTS
 #include <ShaderParameterStruct.h>               // SetShaderParameters, SHADER_USE_PARAMETER_STRUCT
 #include <ShaderPermutation.h>                   // SHADER_PERMUTATION_BOOL, TShaderPermutationDomain
-#include <SimpleMeshDrawCommandPass.h>           // AddSimpleMeshPass, FDynamicPassMeshDrawListContext, FInstanceCullingDrawParams
+#include <SimpleMeshDrawCommandPass.h>           // AddSimpleMeshPass, FDynamicPassMeshDrawListContext
 #include <SkeletalMeshSceneProxy.h>              // FSkeletalMeshSceneProxy
 #include <SkeletalRenderPublic.h>                // FSkeletalMeshObject
-#include <StaticMeshBatch.h>                     // FStaticMeshBatch
 #include <StaticMeshResources.h>                 // FStaticMeshLODResources, FStaticMeshRenderData
 #include <Templates/Casts.h>
 
@@ -78,6 +75,7 @@
 
 #include "SpCore/Assert.h"
 #include "SpCore/ProxyMeshComponentManager.h"
+#include "SpCore/SpResolveToOpaqueRenderer.h"
 #include "SpCore/Std.h"
 #include "SpCore/Unreal.h"
 
@@ -85,17 +83,11 @@
 // Shader compilation helper functions
 //
 
-// Hair cards and hair meshes are both rendered with FHairCardsVertexFactory (see FHairGroupInstance::FCards and FHairGroupInstance::FMeshes
-// in Engine/Plugins/Runtime/HairStrands/Source/HairStrandsCore/Public/GroomInstance.h), so we only need to compile our
-// hair shaders for that vertex factory.
-static bool isHairCardsVertexFactory(const FMeshMaterialShaderPermutationParameters& parameters)
-{
-    return Unreal::toStdString(parameters.VertexFactoryType->GetFName()) == "FHairCardsVertexFactory";
-}
-
+// Hair cards and hair meshes are both rendered with FHairCardsVertexFactory, see SpResolveToOpaqueRenderer::isHairCardsVertexFactoryType(...)
+// in SpCore/SpResolveToOpaqueRenderer.h, so we only need to compile our hair shaders for that vertex factory.
 static bool shouldCompileOverwriteSceneColorWithHairCardAndMeshProxyIdsShader(const FMeshMaterialShaderPermutationParameters& parameters)
 {
-    return IsHairStrandsSupported(EHairStrandsShaderType::Cards, parameters.Platform) && isHairCardsVertexFactory(parameters);
+    return IsHairStrandsSupported(EHairStrandsShaderType::Cards, parameters.Platform) && SpResolveToOpaqueRenderer::isHairCardsVertexFactoryType(parameters.VertexFactoryType);
 }
 
 // Show-only meshes are non-Nanite mesh components, which don't get proxy components, see ProxyMeshComponentManager::createProxyIds(...).
@@ -104,8 +96,8 @@ static bool shouldCompileOverwriteSceneColorWithHairCardAndMeshProxyIdsShader(co
 // opaque material covers exactly the same pixels as the default material, so it falls back to the default material, see
 // FSpOverwriteSceneColorWithMeshProxyIdsMeshProcessor::addMeshBatch(...). Translucent materials can't fall back to the
 // default material, because their pixels depend on their opacity, so we compile our shaders for every translucent
-// surface material, like SpLightingOnlyRenderer does for its translucent GBuffer pass (see shouldCompileDrawTranslucentSurfacesIntoGBufferShader(...)
-// in SpCore/SpLightingOnlyRenderer.cpp). Like FHitProxyVS, we don't support Nanite.
+// surface material, like SpResolveToOpaqueRenderer does for its translucent pass (see shouldCompileResolveTranslucentSurfacesToOpaqueShader(...)
+// in SpCore/SpResolveToOpaqueRenderer.cpp). Like FHitProxyVS, we don't support Nanite.
 static bool shouldCompileOverwriteSceneColorWithShowOnlyMeshProxyIdsShader(const FMeshMaterialShaderPermutationParameters& parameters)
 {
     bool opaque_or_masked =
@@ -121,46 +113,13 @@ static bool shouldCompileOverwriteSceneColorWithShowOnlyMeshProxyIdsShader(const
 
     return
         !parameters.VertexFactoryType->SupportsNaniteRendering() &&
-        !isHairCardsVertexFactory(parameters) &&
+        !SpResolveToOpaqueRenderer::isHairCardsVertexFactoryType(parameters.VertexFactoryType) &&
         (opaque_or_masked || translucent);
 }
 
 //
 // SPEAR proxy ID rendering for hair strands
 //
-
-// Proxy IDs are 24-bit, so this value can't be a proxy ID. Must match SpCore/Shaders/SpOverwriteSceneColorWithHairStrandProxyIds.usf.
-static constexpr uint32_t s_skipped_hair_group_id = 0xffffffff;
-
-// Equivalent to FHairStrandsTilePassVS in Engine/Source/Runtime/Renderer/Private/HairStrands/HairStrandsTile.h, which
-// isn't exported from the Renderer module. This vertex shader expands each hair tile into a quad.
-class FSpHairTilePassVS : public FGlobalShader
-{
-public:
-    DECLARE_GLOBAL_SHADER(FSpHairTilePassVS);
-    SHADER_USE_PARAMETER_STRUCT(FSpHairTilePassVS, FGlobalShader);
-
-    BEGIN_SHADER_PARAMETER_STRUCT(FParameters, )
-        SHADER_PARAMETER(FIntPoint, ViewMin)
-        SHADER_PARAMETER(int32, bRectPrimitive)
-        SHADER_PARAMETER(uint32, TileType)
-        SHADER_PARAMETER(FVector2f, ViewInvSize)
-        SHADER_PARAMETER_RDG_BUFFER_SRV(Buffer, TileDataBuffer)
-        RDG_BUFFER_ACCESS(TileIndirectBuffer, ERHIAccess::IndirectArgs)
-    END_SHADER_PARAMETER_STRUCT()
-
-    static bool ShouldCompilePermutation(const FGlobalShaderPermutationParameters& parameters)
-    {
-        return IsHairStrandsSupported(EHairStrandsShaderType::Strands, parameters.Platform);
-    }
-
-    static void ModifyCompilationEnvironment(const FGlobalShaderPermutationParameters& parameters, FShaderCompilerEnvironment& environment)
-    {
-        FGlobalShader::ModifyCompilationEnvironment(parameters, environment);
-        environment.SetDefine(Unreal::toTCharPtr("SHADER_TILE_VS"), 1);
-    }
-};
-IMPLEMENT_GLOBAL_SHADER(FSpHairTilePassVS, "/Engine/Private/HairStrands/HairStrandsVisibilityTile.usf", "MainVS", SF_Vertex);
 
 // Adapted from FHairStrandsEmitHitProxyIdPS in Engine/Source/Runtime/Renderer/Private/HairStrands/HairStrandsVisibility.cpp.
 class FSpOverwriteSceneColorWithHairStrandProxyIdsPS : public FGlobalShader
@@ -180,7 +139,7 @@ public:
         SHADER_PARAMETER_RDG_BUFFER_SRV(StructuredBuffer<uint>, SpProxyIds)
         SHADER_PARAMETER(float, SpCoverageThreshold)
         SHADER_PARAMETER_RDG_TEXTURE(Texture2D<float>, CoverageTexture)
-        SHADER_PARAMETER_RDG_TEXTURE(Texture2D<float4>, SpPreHairStrandsSceneColor)
+        SHADER_PARAMETER_RDG_TEXTURE(Texture2D<float4>, SpPreHairStrandSceneColor)
         RENDER_TARGET_BINDING_SLOTS()
     END_SHADER_PARAMETER_STRUCT()
 
@@ -347,8 +306,7 @@ public:
         const FScene* scene,
         const FSceneView* view,
         FMeshPassDrawListContext* draw_list_context,
-        bool draw_opaque,
-        bool draw_translucent,
+        SpProxyIdDrawMode draw_mode,
         float opacity_threshold,
         float depth_bias,
         float slope_scaled_depth_bias) : 
@@ -359,10 +317,7 @@ public:
                 view,
                 draw_list_context)
     {
-        SP_ASSERT(draw_opaque != draw_translucent);
-
-        draw_opaque_             = draw_opaque;
-        draw_translucent_        = draw_translucent;
+        draw_mode_               = draw_mode;
         opacity_threshold_       = opacity_threshold;
         depth_bias_              = depth_bias;
         slope_scaled_depth_bias_ = slope_scaled_depth_bias;
@@ -373,10 +328,12 @@ public:
         // geometry doesn't write depth, so we write depth to resolve overlapping translucent geometry in depth order,
         // see SpProxyIdRenderer::overwriteSceneColorWithAllShowOnlyComponentProxyIds_RenderThread(...).
         render_state_.SetBlendState(TStaticBlendState<>::GetRHI());
-        if (draw_translucent_) {
+        if (draw_mode_ == SpProxyIdDrawMode::OpaqueAndMasked) {
+            render_state_.SetDepthStencilState(TStaticDepthStencilState<false, CF_DepthNearOrEqual>::GetRHI());
+        } else if (draw_mode_ == SpProxyIdDrawMode::Translucent) {
             render_state_.SetDepthStencilState(TStaticDepthStencilState<true, CF_DepthNearOrEqual>::GetRHI());
         } else {
-            render_state_.SetDepthStencilState(TStaticDepthStencilState<false, CF_DepthNearOrEqual>::GetRHI());
+            SP_ASSERT(false);
         }
     }
 
@@ -386,8 +343,8 @@ protected:
     // surface material, which covers the same pixels, see shouldCompileOverwriteSceneColorWithShowOnlyMeshProxyIdsShader(...).
     // The chain ends with the default surface material, which is a special engine material, so our shaders are always
     // compiled for it. So if we reach the end of the chain without adding the mesh batch, something has gone wrong. We
-    // only draw opaque and masked materials if draw_opaque_ is true, and translucent materials if draw_translucent_ is
-    // true, see SpProxyIdRenderer::overwriteSceneColorWithAllShowOnlyComponentProxyIds_RenderThread(...). If a material
+    // only draw opaque and masked materials if draw_mode_ is OpaqueAndMasked, and translucent materials if draw_mode_
+    // is Translucent, see SpProxyIdRenderer::overwriteSceneColorWithAllShowOnlyComponentProxyIds_RenderThread(...). If a material
     // falls back to a material with a different blend mode, e.g., the default surface material while its shaders are
     // compiling, then Unreal's renderer draws it with that material too, so we only draw it in the pass that matches
     // the fallback material. The caller fills in the proxy ID fields of shader_element_data.
@@ -399,8 +356,16 @@ protected:
             const FMaterial* material = material_render_proxy->GetMaterialNoFallback(FeatureLevel);
             if (material && material->GetRenderingThreadShaderMap()) {
                 bool translucent = IsTranslucentBlendMode(*material);
-                if ((translucent && !draw_translucent_) || (!translucent && !draw_opaque_)) {
-                    return;
+                if (draw_mode_ == SpProxyIdDrawMode::OpaqueAndMasked) {
+                    if (translucent) {
+                        return;
+                    }
+                } else if (draw_mode_ == SpProxyIdDrawMode::Translucent) {
+                    if (!translucent) {
+                        return;
+                    }
+                } else {
+                    SP_ASSERT(false);
                 }
                 bool added = tryAddMeshBatch<TVertexShader>(mesh_batch, batch_element_mask, primitive_scene_proxy, static_mesh_id, *material_render_proxy, *material, shader_element_data);
                 if (added) {
@@ -458,8 +423,7 @@ private:
         return true;
     }
 
-    bool draw_opaque_              = false;
-    bool draw_translucent_         = false;
+    SpProxyIdDrawMode draw_mode_   = SpProxyIdDrawMode::OpaqueAndMasked;
     float opacity_threshold_       = 0.0f;
     float depth_bias_              = 0.0f;
     float slope_scaled_depth_bias_ = 0.0f;
@@ -474,31 +438,26 @@ public:
         const FScene* scene,
         const FSceneView* view,
         FMeshPassDrawListContext* draw_list_context,
-        const SpProxyIdRenderState& sp_proxy_id_render_state,
-        const FSpProxyIdRenderSettings& sp_proxy_id_render_settings) :
+        const SpProxyIdRenderState& sp_proxy_id_render_state) :
             FSpOverwriteSceneColorWithMeshProxyIdsMeshProcessor(
                 scene,
                 view,
                 draw_list_context,
-                sp_proxy_id_render_settings.draw_opaque_,
-                sp_proxy_id_render_settings.draw_translucent_,
-                sp_proxy_id_render_settings.HairOpacityThreshold,
-                sp_proxy_id_render_settings.DepthBias,
-                sp_proxy_id_render_settings.SlopeScaledDepthBias),
-            sp_proxy_id_render_state_(sp_proxy_id_render_state),
-            sp_proxy_id_render_settings_(sp_proxy_id_render_settings) {}
+                sp_proxy_id_render_state.draw_mode_,
+                sp_proxy_id_render_state.render_settings_.HairOpacityThreshold,
+                sp_proxy_id_render_state.render_settings_.DepthBias,
+                sp_proxy_id_render_state.render_settings_.SlopeScaledDepthBias),
+            sp_proxy_id_render_state_(sp_proxy_id_render_state) {}
 
     void AddMeshBatch(const FMeshBatch& RESTRICT mesh_batch, uint64 batch_element_mask, const FPrimitiveSceneProxy* RESTRICT primitive_scene_proxy, int32 static_mesh_id = -1) override
     {
         SP_ASSERT(primitive_scene_proxy);
 
         const std::map<uint32_t, std::vector<uint32_t>>& prim_id_to_proxy_ids = sp_proxy_id_render_state_.show_only_components_desc_.prim_id_to_hair_group_proxy_ids_;
-        bool skip_unmapped_hair_groups = sp_proxy_id_render_settings_.skip_unmapped_hair_groups_;
 
         // Each hair cards mesh batch stores its hair group's FHairGroupPublicData as user data (see FHairCardsSceneProxy::CreateMeshBatch(...)
         // in Engine/Plugins/Runtime/HairStrands/Source/HairStrandsCore/Private/GroomComponent.cpp). As in SpProxyIdRenderer::overwriteSceneColorWithHairStrandProxyIds_RenderThread(...),
-        // hair groups that we don't have proxy IDs for map to the reserved ID, which we treat as an error downstream,
-        // unless skip_unmapped_hair_groups is true, in which case we don't draw them.
+        // hair groups that we don't have proxy IDs for map to the reserved ID, which we treat as an error downstream.
         SP_ASSERT(mesh_batch.Elements.Num() == 1);
         const FHairGroupPublicData* hair_group_public_data = static_cast<const FHairGroupPublicData*>(mesh_batch.Elements[0].VertexFactoryUserData);
         SP_ASSERT(hair_group_public_data);
@@ -511,8 +470,6 @@ public:
             SP_ASSERT(group_index < proxy_ids.size());
             proxy_id = proxy_ids.at(group_index);
             SP_ASSERT(proxy_id != reserved_id);
-        } else if (skip_unmapped_hair_groups) {
-            return;
         }
 
         FSpOverwriteSceneColorWithMeshProxyIdsShaderElementData shader_element_data;
@@ -522,7 +479,6 @@ public:
 
 private:
     const SpProxyIdRenderState& sp_proxy_id_render_state_;
-    const FSpProxyIdRenderSettings& sp_proxy_id_render_settings_;
 };
 
 class FSpOverwriteSceneColorWithShowOnlyMeshProxyIdsMeshProcessor : public FSpOverwriteSceneColorWithMeshProxyIdsMeshProcessor
@@ -532,17 +488,15 @@ public:
         const FScene* scene,
         const FSceneView* view,
         FMeshPassDrawListContext* draw_list_context,
-        const SpProxyIdRenderState& sp_proxy_id_render_state,
-        const FSpProxyIdRenderSettings& sp_proxy_id_render_settings) :
+        const SpProxyIdRenderState& sp_proxy_id_render_state) :
             FSpOverwriteSceneColorWithMeshProxyIdsMeshProcessor(
                 scene,
                 view,
                 draw_list_context,
-                sp_proxy_id_render_settings.draw_opaque_,
-                sp_proxy_id_render_settings.draw_translucent_,
-                sp_proxy_id_render_settings.TranslucentOpacityThreshold,
-                sp_proxy_id_render_settings.DepthBias,
-                sp_proxy_id_render_settings.SlopeScaledDepthBias),
+                sp_proxy_id_render_state.draw_mode_,
+                sp_proxy_id_render_state.render_settings_.TranslucentOpacityThreshold,
+                sp_proxy_id_render_state.render_settings_.DepthBias,
+                sp_proxy_id_render_state.render_settings_.SlopeScaledDepthBias),
             sp_proxy_id_render_state_(sp_proxy_id_render_state) {}
 
     void AddMeshBatch(const FMeshBatch& RESTRICT mesh_batch, uint64 batch_element_mask, const FPrimitiveSceneProxy* RESTRICT primitive_scene_proxy, int32 static_mesh_id = -1) override
@@ -608,17 +562,6 @@ public:
 private:
     const SpProxyIdRenderState& sp_proxy_id_render_state_;
 };
-
-// AddSimpleMeshPass(...) only fills in InstanceCullingDrawParams.Scene if we pass it an FInstanceCullingManager, which
-// isn't available to us, so we bind the Scene uniform buffer ourselves, otherwise our shaders would read whatever was
-// previously bound in its slot (see FShader_VirtualTextureMaterialDraw in Engine/Source/Runtime/Renderer/Private/VT/RuntimeVirtualTextureRender.cpp
-// for the same pattern).
-BEGIN_SHADER_PARAMETER_STRUCT(FSpOverwriteSceneColorWithMeshProxyIdsPassParameters, )
-    SHADER_PARAMETER_STRUCT_INCLUDE(FViewShaderParameters, View)
-    SHADER_PARAMETER_RDG_UNIFORM_BUFFER(FSceneUniformParameters, Scene)
-    SHADER_PARAMETER_STRUCT_INCLUDE(FInstanceCullingDrawParams, InstanceCullingDrawParams)
-    RENDER_TARGET_BINDING_SLOTS()
-END_SHADER_PARAMETER_STRUCT()
 
 //
 // SpProxyIdRenderer
@@ -722,28 +665,10 @@ void SpProxyIdRenderer::updateSpProxyIdRenderState_RenderThread(
     }
 
     sp_proxy_id_render_state.show_only_components_desc_ = std::move(show_only_components_desc);
-    sp_proxy_id_render_state.sp_proxy_id_render_settings_ = sp_proxy_id_render_settings;
+    sp_proxy_id_render_state.render_settings_ = sp_proxy_id_render_settings;
 }
 
 void SpProxyIdRenderer::postRenderBasePassDeferred_RenderThread(
-    FRDGBuilder& graph_builder,
-    const FSceneView& view,
-    const FRenderTargetBindingSlots& render_targets,
-    SpProxyIdRenderState& sp_proxy_id_render_state)
-{
-    storePreHairStrandsSceneColor_RenderThread(graph_builder, view, render_targets, sp_proxy_id_render_state);
-}
-
-void SpProxyIdRenderer::prePostProcessPass_RenderThread(
-    FRDGBuilder& graph_builder,
-    const FSceneView& view,
-    const FPostProcessingInputs& inputs,
-    const SpProxyIdRenderState& sp_proxy_id_render_state)
-{
-    overwriteSceneColorWithAllShowOnlyComponentProxyIds_RenderThread(graph_builder, view, inputs, sp_proxy_id_render_state);
-}
-
-void SpProxyIdRenderer::storePreHairStrandsSceneColor_RenderThread(
     FRDGBuilder& graph_builder,
     const FSceneView& view,
     const FRenderTargetBindingSlots& render_targets,
@@ -753,45 +678,58 @@ void SpProxyIdRenderer::storePreHairStrandsSceneColor_RenderThread(
     // in Engine/Source/Runtime/Renderer/Private/DeferredShadingRenderer.cpp), so we copy scene color here, and overwriteSceneColorWithHairStrandProxyIds_RenderThread(...)
     // uses our copy for hair pixels whose coverage is below the threshold. We only need our copy if the view contains
     // hair strands.
-    if (sp_proxy_id_render_state.sp_proxy_id_render_settings_.HairCoverageThreshold == 0.0f || !hasHairStrands_RenderThread(view)) {
+    if (sp_proxy_id_render_state.render_settings_.HairCoverageThreshold == 0.0f || !SpResolveToOpaqueRenderer::hasHairStrands_RenderThread(view)) {
         return;
     }
 
-    FRDGTextureRef scene_color = render_targets[0].GetTexture();
-    SP_ASSERT(scene_color);
-    SP_ASSERT(scene_color->Desc.NumSamples == 1);
+    // Store a copy of scene color from before hair strands are composited into it.
+    SpResolveToOpaqueRenderer::storePreHairStrandBuffer_RenderThread(graph_builder, view, sp_proxy_id_render_state.sp_resolve_to_opaque_render_state_, SpResolveToOpaqueBufferId::SceneColor);
 
-    // RDG resources store a raw pointer to their name, so we use TEXT(...) instead of Unreal::toTCharPtr(...), see overwriteSceneColorWithHairStrandProxyIds_RenderThread(...).
-    FRDGTextureRef pre_hair_strands_scene_color = graph_builder.CreateTexture(scene_color->Desc, TEXT("SpPreHairStrandsSceneColor"));
-    AddCopyTexturePass(graph_builder, scene_color, pre_hair_strands_scene_color);
+    // Overwrite our copy with the proxy IDs of opaque and masked show-only meshes, hair cards, and hair meshes.
+    overwritePreHairStrandSceneColorWithOpaqueShowOnlyComponentProxyIds_RenderThread(graph_builder, view, render_targets, sp_proxy_id_render_state);
+}
+
+void SpProxyIdRenderer::prePostProcessPass_RenderThread(
+    FRDGBuilder& graph_builder,
+    const FSceneView& view,
+    const FPostProcessingInputs& inputs,
+    SpProxyIdRenderState& sp_proxy_id_render_state)
+{
+    overwriteSceneColorWithAllShowOnlyComponentProxyIds_RenderThread(graph_builder, view, inputs, sp_proxy_id_render_state);
+}
+
+void SpProxyIdRenderer::overwritePreHairStrandSceneColorWithOpaqueShowOnlyComponentProxyIds_RenderThread(
+    FRDGBuilder& graph_builder,
+    const FSceneView& view,
+    const FRenderTargetBindingSlots& render_targets,
+    SpProxyIdRenderState& sp_proxy_id_render_state)
+{
+    FRDGTextureRef pre_hair_strand_scene_color = SpResolveToOpaqueRenderer::getPreHairStrandBuffer_RenderThread(view, sp_proxy_id_render_state.sp_resolve_to_opaque_render_state_, SpResolveToOpaqueBufferId::SceneColor);
 
     // Opaque and masked show-only meshes and hair cards are lit like any other opaque geometry, so they aren't proxy IDs
     // in our copy yet. We draw them here, so low-coverage hair pixels in front of them get their proxy IDs. Translucent
     // show-only meshes and hair cards are rendered after hair strands, so they don't belong in our copy.
     FRDGTextureRef scene_depth = render_targets.DepthStencil.GetTexture();
 
-    FSpProxyIdRenderSettings sp_proxy_id_render_settings = sp_proxy_id_render_state.sp_proxy_id_render_settings_;
-    sp_proxy_id_render_settings.draw_opaque_ = true;
-    sp_proxy_id_render_settings.draw_translucent_ = false;
+    sp_proxy_id_render_state.draw_mode_   = SpProxyIdDrawMode::OpaqueAndMasked;
+    sp_proxy_id_render_state.scene_color_ = pre_hair_strand_scene_color;
+    sp_proxy_id_render_state.scene_depth_ = scene_depth;
 
-    // Draw opaque and masked show-only meshes into our pre-hair-strands copy of scene color.
-    overwriteSceneColorWithShowOnlyMeshProxyIds_RenderThread(graph_builder, view, sp_proxy_id_render_state, sp_proxy_id_render_settings, pre_hair_strands_scene_color, scene_depth);
+    // Draw opaque and masked show-only meshes into our pre-hair-strand copy of scene color.
+    overwriteSceneColorWithShowOnlyMeshProxyIds_RenderThread(graph_builder, view, sp_proxy_id_render_state);
 
-    // Draw opaque and masked hair cards and hair meshes into our pre-hair-strands copy of scene color.
-    overwriteSceneColorWithHairCardAndMeshProxyIds_RenderThread(graph_builder, view, sp_proxy_id_render_state, sp_proxy_id_render_settings, pre_hair_strands_scene_color, scene_depth);
+    // Draw opaque and masked hair cards and hair meshes into our pre-hair-strand copy of scene color.
+    overwriteSceneColorWithHairCardAndMeshProxyIds_RenderThread(graph_builder, view, sp_proxy_id_render_state);
 
-    // pre_hair_strands_scene_color belongs to graph_builder, so it must not be used after graph_builder executes.
-    Std::insert(sp_proxy_id_render_state.pre_hair_strands_scene_colors_, &view, pre_hair_strands_scene_color);
-    graph_builder.AddPostExecuteCallback([&sp_proxy_id_render_state, &view]() -> void {
-        Std::remove(sp_proxy_id_render_state.pre_hair_strands_scene_colors_, &view);
-    });
+    sp_proxy_id_render_state.scene_color_ = nullptr;
+    sp_proxy_id_render_state.scene_depth_ = nullptr;
 }
 
 void SpProxyIdRenderer::overwriteSceneColorWithAllShowOnlyComponentProxyIds_RenderThread(
     FRDGBuilder& graph_builder,
     const FSceneView& view,
     const FPostProcessingInputs& inputs,
-    const SpProxyIdRenderState& sp_proxy_id_render_state)
+    SpProxyIdRenderState& sp_proxy_id_render_state)
 {
     // We draw in the same order as Unreal's renderer: opaque and masked show-only meshes and hair cards, then hair
     // strands, which overwrite opaque and masked geometry behind them, then translucent show-only meshes and hair
@@ -801,23 +739,25 @@ void SpProxyIdRenderer::overwriteSceneColorWithAllShowOnlyComponentProxyIds_Rend
     FRDGTextureRef scene_color = scene_textures->SceneColorTexture;
     FRDGTextureRef scene_depth = scene_textures->SceneDepthTexture;
 
-    FSpProxyIdRenderSettings sp_proxy_id_render_settings = sp_proxy_id_render_state.sp_proxy_id_render_settings_;
-    sp_proxy_id_render_settings.draw_opaque_ = true;
-    sp_proxy_id_render_settings.draw_translucent_ = false;
+    sp_proxy_id_render_state.draw_mode_   = SpProxyIdDrawMode::OpaqueAndMasked;
+    sp_proxy_id_render_state.scene_color_ = scene_color;
+    sp_proxy_id_render_state.scene_depth_ = scene_depth;
 
     // Draw opaque and masked show-only meshes into the actual scene color.
-    overwriteSceneColorWithShowOnlyMeshProxyIds_RenderThread(graph_builder, view, sp_proxy_id_render_state, sp_proxy_id_render_settings, scene_color, scene_depth);
+    overwriteSceneColorWithShowOnlyMeshProxyIds_RenderThread(graph_builder, view, sp_proxy_id_render_state);
 
     // Draw opaque and masked hair cards and hair meshes into the actual scene color.
-    overwriteSceneColorWithHairCardAndMeshProxyIds_RenderThread(graph_builder, view, sp_proxy_id_render_state, sp_proxy_id_render_settings, scene_color, scene_depth);
+    overwriteSceneColorWithHairCardAndMeshProxyIds_RenderThread(graph_builder, view, sp_proxy_id_render_state);
 
     // Draw hair strands into the actual scene color.
-    overwriteSceneColorWithHairStrandProxyIds_RenderThread(graph_builder, view, sp_proxy_id_render_state, scene_color);
+    overwriteSceneColorWithHairStrandProxyIds_RenderThread(graph_builder, view, sp_proxy_id_render_state);
 
     // We only pay for our translucent passes, including their depth copy, if there is translucent geometry to draw.
     bool has_translucent_show_only_meshes = hasTranslucentShowOnlyMeshes_RenderThread(view, sp_proxy_id_render_state);
     bool has_translucent_hair_cards = hasTranslucentHairCards_RenderThread(view);
     if (!has_translucent_show_only_meshes && !has_translucent_hair_cards) {
+        sp_proxy_id_render_state.scene_color_ = nullptr;
+        sp_proxy_id_render_state.scene_depth_ = nullptr;
         return;
     }
 
@@ -840,38 +780,39 @@ void SpProxyIdRenderer::overwriteSceneColorWithAllShowOnlyComponentProxyIds_Rend
     FRDGTextureRef translucent_scene_depth = graph_builder.CreateTexture(scene_depth->Desc, TEXT("SpTranslucentProxyIdsSceneDepth"));
     AddCopyTexturePass(graph_builder, scene_depth, translucent_scene_depth);
 
-    sp_proxy_id_render_settings.draw_opaque_ = false;
-    sp_proxy_id_render_settings.draw_translucent_ = true;
+    sp_proxy_id_render_state.draw_mode_   = SpProxyIdDrawMode::Translucent;
+    sp_proxy_id_render_state.scene_depth_ = translucent_scene_depth;
 
     // Draw translucent show-only meshes into the actual scene color.
     if (has_translucent_show_only_meshes) {
-        overwriteSceneColorWithShowOnlyMeshProxyIds_RenderThread(graph_builder, view, sp_proxy_id_render_state, sp_proxy_id_render_settings, scene_color, translucent_scene_depth);
+        overwriteSceneColorWithShowOnlyMeshProxyIds_RenderThread(graph_builder, view, sp_proxy_id_render_state);
     }
 
     // Draw translucent hair cards and hair meshes into the actual scene color, using the same depth copy as translucent
     // show-only meshes.
     if (has_translucent_hair_cards) {
-        overwriteSceneColorWithHairCardAndMeshProxyIds_RenderThread(graph_builder, view, sp_proxy_id_render_state, sp_proxy_id_render_settings, scene_color, translucent_scene_depth);
+        overwriteSceneColorWithHairCardAndMeshProxyIds_RenderThread(graph_builder, view, sp_proxy_id_render_state);
     }
+
+    sp_proxy_id_render_state.scene_color_ = nullptr;
+    sp_proxy_id_render_state.scene_depth_ = nullptr;
 }
 
 void SpProxyIdRenderer::overwriteSceneColorWithShowOnlyMeshProxyIds_RenderThread(
     FRDGBuilder& graph_builder,
     const FSceneView& view,
-    const SpProxyIdRenderState& sp_proxy_id_render_state,
-    const FSpProxyIdRenderSettings& sp_proxy_id_render_settings,
-    FRDGTextureRef scene_color,
-    FRDGTextureRef scene_depth)
+    const SpProxyIdRenderState& sp_proxy_id_render_state)
 {
-    bool draw_opaque              = sp_proxy_id_render_settings.draw_opaque_;
-    bool draw_translucent         = sp_proxy_id_render_settings.draw_translucent_;
+    FRDGTextureRef scene_color = sp_proxy_id_render_state.scene_color_;
+    FRDGTextureRef scene_depth = sp_proxy_id_render_state.scene_depth_;
+
+    const FSpProxyIdRenderSettings& sp_proxy_id_render_settings = sp_proxy_id_render_state.render_settings_;
     float opacity_threshold       = sp_proxy_id_render_settings.TranslucentOpacityThreshold;
     float depth_bias              = sp_proxy_id_render_settings.DepthBias;
     float slope_scaled_depth_bias = sp_proxy_id_render_settings.SlopeScaledDepthBias;
 
     SP_ASSERT(scene_color);
     SP_ASSERT(scene_depth);
-    SP_ASSERT(draw_opaque != draw_translucent);
     SP_ASSERT(opacity_threshold >= 0.0f && opacity_threshold <= 1.0f);
     SP_ASSERT(depth_bias >= 0.0f);
     SP_ASSERT(slope_scaled_depth_bias >= 0.0f);
@@ -892,77 +833,47 @@ void SpProxyIdRenderer::overwriteSceneColorWithShowOnlyMeshProxyIds_RenderThread
     const FScene* scene = view_info.Family->Scene->GetRenderScene();
     SP_ASSERT(scene);
 
-    // See overwriteSceneColorWithHairCardAndMeshProxyIds_RenderThread(...). Must match the outputs of MainPS(...) in SpCore/Shaders/SpOverwriteSceneColorWithMeshProxyIds.usf.
-    FSpOverwriteSceneColorWithMeshProxyIdsPassParameters* parameters = graph_builder.AllocParameters<FSpOverwriteSceneColorWithMeshProxyIdsPassParameters>();
-
-    parameters->View.View          = view_info.ViewUniformBuffer;
-    parameters->View.InstancedView = view_info.GetInstancedViewUniformBuffer();
-    parameters->Scene              = GetSceneUniformBufferRef(graph_builder, view_info);
-    parameters->RenderTargets[0]   = FRenderTargetBinding(scene_color, ERenderTargetLoadAction::ELoad);
-    if (draw_translucent) {
+    // Must match the outputs of MainPS(...) in SpCore/Shaders/SpOverwriteSceneColorWithMeshProxyIds.usf.
+    FSpMeshPassParameters* parameters = SpResolveToOpaqueRenderer::createMeshPassParameters_RenderThread(graph_builder, view);
+    parameters->RenderTargets[0] = FRenderTargetBinding(scene_color, ERenderTargetLoadAction::ELoad);
+    if (sp_proxy_id_render_state.draw_mode_ == SpProxyIdDrawMode::OpaqueAndMasked) {
+        parameters->RenderTargets.DepthStencil = FDepthStencilBinding(scene_depth, ERenderTargetLoadAction::ELoad, ERenderTargetLoadAction::ELoad, FExclusiveDepthStencil::DepthRead_StencilNop);
+    } else if (sp_proxy_id_render_state.draw_mode_ == SpProxyIdDrawMode::Translucent) {
         parameters->RenderTargets.DepthStencil = FDepthStencilBinding(scene_depth, ERenderTargetLoadAction::ELoad, ERenderTargetLoadAction::ELoad, FExclusiveDepthStencil::DepthWrite_StencilNop);
     } else {
-        parameters->RenderTargets.DepthStencil = FDepthStencilBinding(scene_depth, ERenderTargetLoadAction::ELoad, ERenderTargetLoadAction::ELoad, FExclusiveDepthStencil::DepthRead_StencilNop);
+        SP_ASSERT(false);
     }
-    SP_ASSERT(parameters->Scene);
 
     // We draw exactly the mesh batches that Unreal's renderer drew in its base pass (or would have drawn in its
-    // translucency pass) for this view, i.e., the static mesh batches whose bits are set in StaticMeshVisibilityMap,
-    // which accounts for LOD selection, and the dynamic mesh elements that are rendered in the main pass, e.g., for
-    // skeletal meshes (see ComputeAndMarkRelevanceForViewParallel(...) in Engine/Source/Runtime/Renderer/Private/SceneVisibility.cpp,
-    // and the shadow depth pass in Engine/Source/Runtime/Renderer/Private/ShadowSetup.cpp for the same pattern).
-    // Disabling the Translucency show flag doesn't affect visibility, so translucent mesh batches are still visible. FSpOverwriteSceneColorWithMeshProxyIdsMeshProcessor
-    // ignores mesh batches that don't match draw_opaque and draw_translucent. AddSimpleMeshPass(...) calls our lambda
-    // immediately, so it's safe to capture by reference.
+    // translucency pass) for this view, see SpResolveToOpaqueRenderer::addMainPassMeshBatches_RenderThread(...) in
+    // SpCore/SpResolveToOpaqueRenderer.h. FSpOverwriteSceneColorWithShowOnlyMeshProxyIdsMeshProcessor::AddMeshBatch(...)
+    // ignores dynamic mesh elements whose primitives aren't show-only meshes, and mesh batches that don't match sp_proxy_id_render_state.draw_mode_. AddSimpleMeshPass(...) calls our lambda immediately, so it's safe to capture by reference.
     AddSimpleMeshPass(
         graph_builder, parameters, scene, view_info, nullptr, RDG_EVENT_NAME("SpOverwriteSceneColorWithShowOnlyMeshProxyIds"), view_info.ViewRect,
-        [&view_info, scene, &sp_proxy_id_render_state, &sp_proxy_id_render_settings](FDynamicPassMeshDrawListContext* draw_list_context) -> void {
-            FSpOverwriteSceneColorWithShowOnlyMeshProxyIdsMeshProcessor mesh_processor(scene, &view_info, draw_list_context, sp_proxy_id_render_state, sp_proxy_id_render_settings);
+        [&view, &view_info, scene, &sp_proxy_id_render_state](FDynamicPassMeshDrawListContext* draw_list_context) -> void {
+            FSpOverwriteSceneColorWithShowOnlyMeshProxyIdsMeshProcessor mesh_processor(scene, &view_info, draw_list_context, sp_proxy_id_render_state);
             const std::map<uint32_t, ShowOnlyMeshDesc>& prim_id_to_show_only_mesh_desc = sp_proxy_id_render_state.show_only_components_desc_.prim_id_to_show_only_mesh_desc_;
-
-            for (FSceneSetBitIterator itr(view_info.PrimitiveVisibilityMap); itr; ++itr) {
-                int32_t primitive_index = itr.GetIndex();
-                uint32_t prim_id = scene->PrimitiveComponentIds[primitive_index].PrimIDValue;
-                if (!Std::containsKey(prim_id_to_show_only_mesh_desc, prim_id)) {
-                    continue;
-                }
-                const FPrimitiveSceneInfo* primitive_scene_info = scene->Primitives[primitive_index];
-                SP_ASSERT(primitive_scene_info);
-                for (const FStaticMeshBatch& static_mesh_batch : primitive_scene_info->StaticMeshes) {
-                    if (static_mesh_batch.bUseForMaterial && view_info.StaticMeshVisibilityMap[static_mesh_batch.Id]) {
-                        mesh_processor.AddMeshBatch(static_mesh_batch, ~0ull, primitive_scene_info->Proxy, static_mesh_batch.Id);
-                    }
-                }
-            }
-
-            // FSpOverwriteSceneColorWithShowOnlyMeshProxyIdsMeshProcessor::AddMeshBatch(...) ignores primitives that
-            // aren't show-only meshes.
-            for (auto& mesh_batch_and_relevance : view_info.DynamicMeshElements) {
-                SP_ASSERT(mesh_batch_and_relevance.Mesh);
-                if (mesh_batch_and_relevance.Mesh->bUseForMaterial && mesh_batch_and_relevance.GetRenderInMainPass()) {
-                    mesh_processor.AddMeshBatch(*mesh_batch_and_relevance.Mesh, ~0ull, mesh_batch_and_relevance.PrimitiveSceneProxy);
-                }
-            }
+            SpResolveToOpaqueRenderer::addMainPassMeshBatches_RenderThread(view, mesh_processor, [scene, &prim_id_to_show_only_mesh_desc](int32_t primitive_index) -> bool {
+                return Std::containsKey(prim_id_to_show_only_mesh_desc, scene->PrimitiveComponentIds[primitive_index].PrimIDValue);
+            });
         });
 }
 
 void SpProxyIdRenderer::overwriteSceneColorWithHairCardAndMeshProxyIds_RenderThread(
     FRDGBuilder& graph_builder,
     const FSceneView& view,
-    const SpProxyIdRenderState& sp_proxy_id_render_state,
-    const FSpProxyIdRenderSettings& sp_proxy_id_render_settings,
-    FRDGTextureRef scene_color,
-    FRDGTextureRef scene_depth)
+    const SpProxyIdRenderState& sp_proxy_id_render_state)
 {
-    bool draw_opaque              = sp_proxy_id_render_settings.draw_opaque_;
-    bool draw_translucent         = sp_proxy_id_render_settings.draw_translucent_;
+    FRDGTextureRef scene_color = sp_proxy_id_render_state.scene_color_;
+    FRDGTextureRef scene_depth = sp_proxy_id_render_state.scene_depth_;
+
+    const FSpProxyIdRenderSettings& sp_proxy_id_render_settings = sp_proxy_id_render_state.render_settings_;
     float opacity_threshold       = sp_proxy_id_render_settings.HairOpacityThreshold;
     float depth_bias              = sp_proxy_id_render_settings.DepthBias;
     float slope_scaled_depth_bias = sp_proxy_id_render_settings.SlopeScaledDepthBias;
 
     SP_ASSERT(scene_color);
     SP_ASSERT(scene_depth);
-    SP_ASSERT(draw_opaque != draw_translucent);
     SP_ASSERT(opacity_threshold >= 0.0f && opacity_threshold <= 1.0f);
     SP_ASSERT(depth_bias >= 0.0f);
     SP_ASSERT(slope_scaled_depth_bias >= 0.0f);
@@ -981,29 +892,24 @@ void SpProxyIdRenderer::overwriteSceneColorWithHairCardAndMeshProxyIds_RenderThr
     const FScene* scene = view_info.Family->Scene->GetRenderScene();
     SP_ASSERT(scene);
 
-    // FViewInfo::GetShaderParameters() isn't exported from the Renderer module, so we fill in FViewShaderParameters
-    // ourselves (see FViewInfo::GetShaderParameters() in Engine/Source/Runtime/Renderer/Private/SceneRendering.cpp).
     // Must match the outputs of MainPS(...) in SpCore/Shaders/SpOverwriteSceneColorWithMeshProxyIds.usf.
-    FSpOverwriteSceneColorWithMeshProxyIdsPassParameters* parameters = graph_builder.AllocParameters<FSpOverwriteSceneColorWithMeshProxyIdsPassParameters>();
-
-    parameters->View.View          = view_info.ViewUniformBuffer;
-    parameters->View.InstancedView = view_info.GetInstancedViewUniformBuffer();
-    parameters->Scene              = GetSceneUniformBufferRef(graph_builder, view_info);
-    parameters->RenderTargets[0]   = FRenderTargetBinding(scene_color, ERenderTargetLoadAction::ELoad);
-    SP_ASSERT(parameters->Scene);
+    FSpMeshPassParameters* parameters = SpResolveToOpaqueRenderer::createMeshPassParameters_RenderThread(graph_builder, view);
+    parameters->RenderTargets[0] = FRenderTargetBinding(scene_color, ERenderTargetLoadAction::ELoad);
 
     // Translucent geometry writes depth, see overwriteSceneColorWithAllShowOnlyComponentProxyIds_RenderThread(...).
-    if (draw_translucent) {
+    if (sp_proxy_id_render_state.draw_mode_ == SpProxyIdDrawMode::OpaqueAndMasked) {
+        parameters->RenderTargets.DepthStencil = FDepthStencilBinding(scene_depth, ERenderTargetLoadAction::ELoad, ERenderTargetLoadAction::ELoad, FExclusiveDepthStencil::DepthRead_StencilNop);
+    } else if (sp_proxy_id_render_state.draw_mode_ == SpProxyIdDrawMode::Translucent) {
         parameters->RenderTargets.DepthStencil = FDepthStencilBinding(scene_depth, ERenderTargetLoadAction::ELoad, ERenderTargetLoadAction::ELoad, FExclusiveDepthStencil::DepthWrite_StencilNop);
     } else {
-        parameters->RenderTargets.DepthStencil = FDepthStencilBinding(scene_depth, ERenderTargetLoadAction::ELoad, ERenderTargetLoadAction::ELoad, FExclusiveDepthStencil::DepthRead_StencilNop);
+        SP_ASSERT(false);
     }
 
     // AddSimpleMeshPass(...) calls our lambda immediately, so it's safe to capture by reference.
     AddSimpleMeshPass(
         graph_builder, parameters, scene, view_info, nullptr, RDG_EVENT_NAME("SpOverwriteSceneColorWithHairCardAndMeshProxyIds"), view_info.ViewRect,
-        [&view_info, scene, &sp_proxy_id_render_state, &sp_proxy_id_render_settings](FDynamicPassMeshDrawListContext* draw_list_context) -> void {
-            FSpOverwriteSceneColorWithHairCardAndMeshProxyIdsMeshProcessor mesh_processor(scene, &view_info, draw_list_context, sp_proxy_id_render_state, sp_proxy_id_render_settings);
+        [&view_info, scene, &sp_proxy_id_render_state](FDynamicPassMeshDrawListContext* draw_list_context) -> void {
+            FSpOverwriteSceneColorWithHairCardAndMeshProxyIdsMeshProcessor mesh_processor(scene, &view_info, draw_list_context, sp_proxy_id_render_state);
             for (auto& mesh_batch_and_relevance : view_info.HairCardsMeshElements) {
                 SP_ASSERT(mesh_batch_and_relevance.Mesh);
                 mesh_processor.AddMeshBatch(*mesh_batch_and_relevance.Mesh, ~0ull, mesh_batch_and_relevance.PrimitiveSceneProxy);
@@ -1014,14 +920,13 @@ void SpProxyIdRenderer::overwriteSceneColorWithHairCardAndMeshProxyIds_RenderThr
 void SpProxyIdRenderer::overwriteSceneColorWithHairStrandProxyIds_RenderThread(
     FRDGBuilder& graph_builder,
     const FSceneView& view,
-    const SpProxyIdRenderState& sp_proxy_id_render_state,
-    FRDGTextureRef scene_color)
+    const SpProxyIdRenderState& sp_proxy_id_render_state)
 {
+    FRDGTextureRef scene_color = sp_proxy_id_render_state.scene_color_;
     SP_ASSERT(scene_color);
 
     const std::map<uint32_t, std::vector<uint32_t>>& prim_id_to_proxy_ids = sp_proxy_id_render_state.show_only_components_desc_.prim_id_to_hair_group_proxy_ids_;
-    float coverage_threshold       = sp_proxy_id_render_state.sp_proxy_id_render_settings_.HairCoverageThreshold;
-    bool skip_unmapped_hair_groups = sp_proxy_id_render_state.sp_proxy_id_render_settings_.skip_unmapped_hair_groups_;
+    float coverage_threshold = sp_proxy_id_render_state.render_settings_.HairCoverageThreshold;
 
     // FHairStrandsViewData is only available on FViewInfo, which is a renderer-private type. Unreal's renderer always
     // passes an FViewInfo to FSceneViewExtensionBase::PrePostProcessPass_RenderThread(...) (see FDeferredShadingSceneRenderer::Render(...)
@@ -1029,7 +934,7 @@ void SpProxyIdRenderer::overwriteSceneColorWithHairStrandProxyIds_RenderThread(
     SP_ASSERT(view.bIsViewInfo);
     const FViewInfo& view_info = static_cast<const FViewInfo&>(view);
 
-    if (!view_info.HairStrandsViewData.bIsValid || !hasHairStrands_RenderThread(view)) {
+    if (!view_info.HairStrandsViewData.bIsValid || !SpResolveToOpaqueRenderer::hasHairStrands_RenderThread(view)) {
         return;
     }
 
@@ -1051,25 +956,19 @@ void SpProxyIdRenderer::overwriteSceneColorWithHairStrandProxyIds_RenderThread(
     // samples should have a proxy ID. Hair groups that we don't have proxy IDs for, e.g., hair groups that are only
     // visible in shadow views, which don't have an FPrimitiveSceneProxy, map to the reserved ID. We don't expect these
     // hair groups to produce visible samples, so if the reserved ID appears in our output, we treat it as an error
-    // downstream. If skip_unmapped_hair_groups is true, these hair groups map to s_skipped_hair_group_id instead, and
-    // our pixel shader doesn't overwrite pixels where they have the highest coverage. Each hair sample only stores the
-    // lower 8 bits of its MaterialId (see PackHairVisControlPointMaterialId(...) in Engine/Shaders/Private/HairStrands/HairStrandsVisibilityCommon.ush),
+    // downstream. Each hair sample only stores the lower 8 bits of its MaterialId (see PackHairVisControlPointMaterialId(...) in Engine/Shaders/Private/HairStrands/HairStrandsVisibilityCommon.ush),
     // so if our view contains more than 256 hair groups, multiple hair groups share the same MaterialId in each hair
     // sample. This is a limitation of the engine's hair rendering, i.e., the engine applies the wrong materials in this
     // case, so we assert that it doesn't happen.
 
     const uint32_t num_material_ids = 256;
     const uint32_t reserved_id = ProxyMeshComponentManager::getReservedId();
-    uint32_t unmapped_id = reserved_id;
-    if (skip_unmapped_hair_groups) {
-        unmapped_id = s_skipped_hair_group_id;
-    }
     std::vector<uint32_t> material_id_to_proxy_id(num_material_ids, reserved_id);
     int32_t num_hair_groups = 0;
     for (auto& macro_group_data : view_info.HairStrandsViewData.MacroGroupDatas) {
         for (auto& primitive_info : macro_group_data.PrimitivesInfos) {
             SP_ASSERT(primitive_info.MaterialId < num_material_ids);
-            uint32_t proxy_id = unmapped_id;
+            uint32_t proxy_id = reserved_id;
             if (primitive_info.PrimitiveSceneProxy) {
                 uint32_t prim_id = primitive_info.PrimitiveSceneProxy->GetPrimitiveComponentId().PrimIDValue;
                 if (Std::containsKey(prim_id_to_proxy_ids, prim_id)) {
@@ -1118,10 +1017,9 @@ void SpProxyIdRenderer::overwriteSceneColorWithHairStrandProxyIds_RenderThread(
     bool use_coverage_threshold = coverage_threshold > 0.0f;
     if (use_coverage_threshold) {
         SP_ASSERT(visibility_data.CoverageTexture);
-        SP_ASSERT(Std::containsKey(sp_proxy_id_render_state.pre_hair_strands_scene_colors_, &view));
         parameters->SpCoverageThreshold        = coverage_threshold;
         parameters->CoverageTexture            = visibility_data.CoverageTexture;
-        parameters->SpPreHairStrandsSceneColor = sp_proxy_id_render_state.pre_hair_strands_scene_colors_.at(&view);
+        parameters->SpPreHairStrandSceneColor = SpResolveToOpaqueRenderer::getPreHairStrandBuffer_RenderThread(view, sp_proxy_id_render_state.sp_resolve_to_opaque_render_state_, SpResolveToOpaqueBufferId::SceneColor);
     }
 
     FSpOverwriteSceneColorWithHairStrandProxyIdsPS::FPermutationDomain permutation_vector;
@@ -1212,18 +1110,6 @@ std::vector<std::vector<int32_t>> SpProxyIdRenderer::getLodSectionMaterialSlots(
         lod_section_material_slots.push_back(std::move(section_material_slots));
     }
     return lod_section_material_slots;
-}
-
-bool SpProxyIdRenderer::hasHairStrands_RenderThread(const FSceneView& view)
-{
-    // HairStrandsMeshElements is only available on FViewInfo, which is a renderer-private type, see SpProxyIdRenderer::overwriteSceneColorWithHairStrandProxyIds_RenderThread(...).
-    // HairStrandsMeshElements contains the hair strands that are visible in view. Unreal's renderer can compute hair
-    // strands visibility even if HairStrandsMeshElements is empty, e.g., for hair strands that are only visible in
-    // shadow views (see FHairStrandsMacroGroupData and CreateHairStrandsMacroGroups(...) in Engine/Source/Runtime/Renderer/Private/HairStrands/HairStrandsMacroGroup.cpp),
-    // but in this case, there are no hair strands pixels in view.
-    SP_ASSERT(view.bIsViewInfo);
-    const FViewInfo& view_info = static_cast<const FViewInfo&>(view);
-    return !view_info.HairStrandsMeshElements.IsEmpty();
 }
 
 bool SpProxyIdRenderer::hasTranslucentShowOnlyMeshes_RenderThread(const FSceneView& view, const SpProxyIdRenderState& sp_proxy_id_render_state)

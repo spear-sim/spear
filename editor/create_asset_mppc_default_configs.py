@@ -35,47 +35,47 @@ post_process_material_descs = \
 [
     {
         "name": "diffuse_color",
-        "path": "/SpContent/Materials/PPM_DiffuseColor",
+        "path": "/SpCore/Materials/PPM_DiffuseColor",
     },
     {
         "name": "material_ao",
-        "path": "/SpContent/Materials/PPM_MaterialAO",
+        "path": "/SpCore/Materials/PPM_MaterialAO",
     },
     {
         "name": "metallic",
-        "path": "/SpContent/Materials/PPM_Metallic",
+        "path": "/SpCore/Materials/PPM_Metallic",
     },
     {
         "name": "post_process_input_2",
-        "path": "/SpContent/Materials/PPM_PostProcessInput2",
+        "path": "/SpCore/Materials/PPM_PostProcessInput2",
     },
     {
         "name": "roughness",
-        "path": "/SpContent/Materials/PPM_Roughness",
+        "path": "/SpCore/Materials/PPM_Roughness",
     },
     {
         "name": "scene_depth",
-        "path": "/SpContent/Materials/PPM_SceneDepth",
+        "path": "/SpCore/Materials/PPM_SceneDepth",
     },
     {
         "name": "sp_view_normal",
-        "path": "/SpContent/Materials/PPM_SpViewNormal",
+        "path": "/SpCore/Materials/PPM_SpViewNormal",
     },
     {
         "name": "sp_depth_meters",
-        "path": "/SpContent/Materials/PPM_SpDepthMeters",
+        "path": "/SpCore/Materials/PPM_SpDepthMeters",
     },
     {
         "name": "sp_world_position",
-        "path": "/SpContent/Materials/PPM_SpWorldPosition",
+        "path": "/SpCore/Materials/PPM_SpWorldPosition",
     },
     {
         "name": "specular_for_lighting",
-        "path": "/SpContent/Materials/PPM_SpecularForLighting",
+        "path": "/SpCore/Materials/PPM_SpecularForLighting",
     },
     {
         "name": "world_normal",
-        "path": "/SpContent/Materials/PPM_WorldNormal",
+        "path": "/SpCore/Materials/PPM_WorldNormal",
     }
 ]
 

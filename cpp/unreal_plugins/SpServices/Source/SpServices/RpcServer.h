@@ -18,7 +18,7 @@
 #if BOOST_OS_MACOS || BOOST_OS_LINUX
     #include <fcntl.h>      // FD_CLOEXEC, F_GETFD, F_SETFD, fcntl
     #include <netinet/in.h> // AF_INET, ntohs, sockaddr_in
-    #include <sys/socket.h> // getsockname, sockaddr, socklen_t
+    #include <sys/socket.h> // getpeername, getsockname, sockaddr, socklen_t
     #include <sys/stat.h>   // S_ISSOCK, fstat, stat
     #include <unistd.h>     // _SC_OPEN_MAX, sysconf
 #endif
@@ -147,11 +147,12 @@ public:
 private:
     static void preventChildProcessFromInheritingPortFileDescriptor(uint16_t port)
     {
-        // rpclib opens its listening socket without FD_CLOEXEC, so if this process later spawns a child
-        // via posix_spawn/fork+exec (e.g., Unreal Editor's "Switch Project" flow spawns a new editor
-        // process while this one is still alive), the child inherits a live duplicate of our socket, and
-        // the OS keeps the port bound even after we shut down cleanly. Find the fd bound to our port and
-        // mark only that one close-on-exec.
+        // rpclib opens its listening socket without FD_CLOEXEC, so if this process later spawns a child via
+        // posix_spawn/fork+exec (e.g., Unreal Editor's "Switch Project" flow spawns a new editor process while this one
+        // is still alive), the child inherits a live duplicate of our socket, and the OS keeps the port bound even
+        // after we shut down cleanly. Find the fd bound to our port and mark only that one close-on-exec. If this
+        // process was itself spawned by such a process, then it might have inherited that process's accepted
+        // connections, whose local port is also our port, so we only match a listening socket.
         #if BOOST_OS_MACOS || BOOST_OS_LINUX
             long max_fd = sysconf(_SC_OPEN_MAX);
             SP_LOG("sysconf reports the maximum file descriptor ID is ", max_fd, ".");
@@ -168,6 +169,14 @@ private:
                 struct sockaddr_in addr;
                 socklen_t addr_len = sizeof(addr);
                 if (getsockname(fd, reinterpret_cast<struct sockaddr*>(&addr), &addr_len) != 0) {
+                    continue;
+                }
+
+                // getpeername(...) only succeeds for connected sockets, so it fails for our listening socket. We
+                // use it instead of SO_ACCEPTCONN, which getsockopt(...) doesn't support on macOS.
+                struct sockaddr_in peer_addr;
+                socklen_t peer_addr_len = sizeof(peer_addr);
+                if (getpeername(fd, reinterpret_cast<struct sockaddr*>(&peer_addr), &peer_addr_len) == 0) {
                     continue;
                 }
 

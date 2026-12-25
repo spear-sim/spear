@@ -613,6 +613,19 @@ public:
         return world;
     }
 
+    // Returns nullptr if actor isn't in a PIE world, if it doesn't have an editor world counterpart (e.g., if it was
+    // spawned during the PIE session), or if we're not in the editor.
+    template <CActor TActor>
+    static TActor* getEditorWorldCounterpartActor(TActor* actor)
+    {
+        SP_ASSERT(actor);
+        #if WITH_EDITOR // defined in an auto-generated header
+            return Cast<TActor>(EditorUtilities::GetEditorWorldCounterpartActor(actor));
+        #else
+            return nullptr;
+        #endif
+    }
+
     //
     // Helper functions for engine show flags
     //

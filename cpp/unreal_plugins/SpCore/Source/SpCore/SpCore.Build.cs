@@ -16,6 +16,13 @@ public class SpCore : SpModuleRules
         PublicDependencyModuleNames.AddRange(new string[] {"HairStrandsCore"});
         PrivateDependencyModuleNames.AddRange(new string[] {});
 
+        // The headers in SpCore/Shaders/Shared are included by both our C++ code and our shaders, like the headers in
+        // Engine/Shaders/Shared. Our C++ code includes them as "SpCore/Shaders/Shared/...", so we add cpp/unreal_plugins
+        // to the include path. They include headers from Engine/Shaders/Shared, which the Shaders module adds to the
+        // include path.
+        PublicIncludePathModuleNames.Add("Shaders");
+        PublicIncludePaths.Add(Path.GetFullPath(Path.Combine(ModuleDirectory, "..", "..", "..")));
+
         // We only add our third-party libraries here, because all of our other modules depend on SpCore and
         // therefore get these include paths and libraries transitively. If multiple modules added the same
         // libraries, they would appear multiple times on the linker command-line.

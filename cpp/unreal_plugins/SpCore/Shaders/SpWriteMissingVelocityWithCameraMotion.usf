@@ -1,0 +1,45 @@
+//
+// Copyright (c) 2025 The SPEAR Development Team. Licensed under the MIT License <http://opensource.org/licenses/MIT>.
+// Copyright (c) 2022 Intel. Licensed under the MIT License <http://opensource.org/licenses/MIT>.
+//
+
+// Writes the velocity due to camera motion into each pixel of the velocity texture that Unreal's renderer didn't write
+// velocity into, see SpResolveToOpaqueRenderer::writeMissingVelocityWithCameraMotion_RenderThread(...) in SpCore/SpResolveToOpaqueRenderer.cpp.
+
+#include "/Engine/Private/Common.ush"
+
+Texture2D<float> SceneDepthTexture;
+RWTexture2D<float4> RWVelocityTexture;
+
+[numthreads(SP_THREAD_GROUP_SIZE, SP_THREAD_GROUP_SIZE, 1)] // SP_THREAD_GROUP_SIZE defined by FSpWriteMissingVelocityWithCameraMotionCS::ModifyCompilationEnvironment(...)
+void MainCS(uint2 DispatchThreadId : SV_DispatchThreadID)
+{
+    if (any(DispatchThreadId >= uint2(View.ViewSizeAndInvSize.xy))) {
+        return;
+    }
+
+    const uint2 PixelCoord = DispatchThreadId + uint2(View.ViewRectMin.xy);
+
+    // Unreal's renderer clears the velocity texture to 0, and encodes every velocity it writes, including a velocity of
+    // 0, with an x component greater than 0, see EncodeVelocityToTexture(...) in Engine/Shaders/Private/Common.ush. So
+    // pixels whose x component is 0 don't contain a velocity, and post-process materials, temporal anti-aliasing, and
+    // motion blur compute the velocity due to camera motion for them instead.
+    const float4 EncodedVelocity = RWVelocityTexture[PixelCoord];
+    if (EncodedVelocity.x > 0.0f) {
+        return;
+    }
+
+    // Adapted from ComputeStaticVelocity(...) in Engine/Shaders/Private/TemporalSuperResolution/TSRDepthVelocityAnalysis.ush,
+    // which computes the screen position of the pixel center like GetCameraMotionVelocity(...) in Engine/Shaders/Private/MotionBlur/MotionBlurVelocityFlatten.usf.
+    // We don't use PostProcessVelocityLookup(...) in Engine/Shaders/Private/MaterialTemplate.ush, because it uses the
+    // pixel's UV coordinates as its screen position, so it returns incorrect velocities when the camera is moving.
+    const float2 ViewportUV = (float2(DispatchThreadId) + 0.5f) * View.ViewSizeAndInvSize.zw;
+    const float2 ScreenPos = float2(2.0f*ViewportUV.x - 1.0f, 1.0f - 2.0f*ViewportUV.y);
+    const float DeviceZ = SceneDepthTexture[PixelCoord];
+
+    const float3 ThisScreen = float3(ScreenPos, DeviceZ);
+    const float4 PrevClip = mul(float4(ThisScreen, 1.0f), View.ClipToPrevClip);
+    const float3 PrevScreen = PrevClip.xyz / PrevClip.w;
+
+    RWVelocityTexture[PixelCoord] = EncodeVelocityToTexture(ThisScreen - PrevScreen);
+}

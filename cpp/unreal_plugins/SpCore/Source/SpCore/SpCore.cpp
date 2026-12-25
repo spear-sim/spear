@@ -20,7 +20,7 @@
 #include <Misc/CoreDelegates.h>          // FCoreDelegates
 #include <Misc/Paths.h>
 #include <Modules/ModuleManager.h>       // IMPLEMENT_MODULE
-#include <ShaderCore.h>                  // AddShaderSourceDirectoryMapping, AllShaderSourceDirectoryMappings
+#include <ShaderCore.h>                  // AddShaderSourceDirectoryMapping, AddShaderSourceSharedVirtualDirectory, AllShaderSourceDirectoryMappings
 #include <Templates/SharedPointer.h>     // TSharedPtr
 
 // Unreal classes to register
@@ -165,13 +165,19 @@ void SpCore::requestInitializeIniConfig(const FString& ini_config_filename, cons
 void SpCore::requestInitializeShaderSourceDirectoryMapping() const
 {
     // If we re-open a SPEAR project in the editor, then StartupModule() will get called again, but the mapping will
-    // already exist, and AddShaderSourceDirectoryMapping(...) asserts that the mapping doesn't already exist.
+    // already exist, and AddShaderSourceDirectoryMapping(...) asserts that the mapping doesn't already exist. Likewise,
+    // AddShaderSourceSharedVirtualDirectory(...) asserts that the shared directory doesn't already exist, and there is
+    // no way to query the shared directories, so we only add our shared directory when we add our mapping.
     FString virtual_shader_dir = Unreal::toFString("/Plugin/SpCore");
     if (!AllShaderSourceDirectoryMappings().Contains(virtual_shader_dir)) {
         TSharedPtr<IPlugin> plugin = IPluginManager::Get().FindPlugin(Unreal::toFString("SpCore"));
         SP_ASSERT(plugin);
         FString shader_dir = FPaths::Combine(plugin->GetBaseDir(), Unreal::toFString("Shaders"));
         AddShaderSourceDirectoryMapping(virtual_shader_dir, shader_dir);
+
+        // Shaders can only include .h files from shared directories, i.e., directories that contain headers that are
+        // included by both C++ code and shaders, see SpCore/Shaders/Shared/SpShaderUtils.h.
+        AddShaderSourceSharedVirtualDirectory(Unreal::toFString("/Plugin/SpCore/Shared/"));
     }
 }
 

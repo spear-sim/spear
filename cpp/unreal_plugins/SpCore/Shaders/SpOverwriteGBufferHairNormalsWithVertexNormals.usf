@@ -3,9 +3,9 @@
 // Copyright (c) 2022 Intel. Licensed under the MIT License <http://opensource.org/licenses/MIT>.
 //
 
-// Adapted from SpCore/Shaders/SpDrawTranslucentSurfacesIntoGBuffer.usf. Overwrites the stored normals of opaque and
-// masked surfaces that use the hair shading model in the GBuffer with their vertex normals, see SpLightingOnlyRenderer::overwriteGBufferHairNormalsWithVertexNormals_RenderThread(...)
-// in SpCore/SpLightingOnlyRenderer.cpp.
+// Adapted from SpCore/Shaders/SpResolveTranslucentSurfacesToOpaque.usf. Overwrites the stored normals of opaque and
+// masked surfaces that use the hair shading model in the GBuffer with their vertex normals, see SpResolveToOpaqueRenderer::overwriteGBufferHairNormalsWithVertexNormals_RenderThread(...)
+// in SpCore/SpResolveToOpaqueRenderer.cpp.
 
 #include "/Engine/Private/Common.ush"
 #include "/Engine/Generated/Material.ush"
@@ -15,7 +15,7 @@ struct FSpOverwriteGBufferHairNormalsWithVertexNormalsVSToPS
 {
     FVertexFactoryInterpolantsVSToPS FactoryInterpolants;
     float4 PixelPosition : TEXCOORD6;
-    #if USE_WORLD_POSITION_EXCLUDING_SHADER_OFFSETS
+    #if USE_WORLD_POSITION_EXCLUDING_SHADER_OFFSETS // defined by Unreal's material shader compiler
         float3 PixelPositionExcludingWPO : TEXCOORD7;
     #endif
     INVARIANT_OUTPUT float4 Position : SV_POSITION;
@@ -28,18 +28,19 @@ void MainVS(FVertexFactoryInput Input, out FSpOverwriteGBufferHairNormalsWithVer
     ResolvedView = ResolveView();
 
     FVertexFactoryIntermediates VFIntermediates = GetVertexFactoryIntermediates(Input);
-    float4 WorldPos = VertexFactoryGetWorldPosition(Input, VFIntermediates);
-    float4 WorldPositionExcludingWPO = WorldPos;
-    half3x3 TangentToLocal = VertexFactoryGetTangentToLocal(Input, VFIntermediates);
-    FMaterialVertexParameters VertexParameters = GetMaterialVertexParameters(Input, VFIntermediates, WorldPos.xyz, TangentToLocal);
+    float4 WorldPos                             = VertexFactoryGetWorldPosition(Input, VFIntermediates);
+    float4 WorldPositionExcludingWPO            = WorldPos;
+    half3x3 TangentToLocal                      = VertexFactoryGetTangentToLocal(Input, VFIntermediates);
+    FMaterialVertexParameters VertexParameters  = GetMaterialVertexParameters(Input, VFIntermediates, WorldPos.xyz, TangentToLocal);
 
     WorldPos.xyz += GetMaterialWorldPositionOffset(VertexParameters);
     float4 RasterizedWorldPosition = VertexFactoryGetRasterizedWorldPosition(Input, VFIntermediates, WorldPos);
     Output.Position = INVARIANT(mul(RasterizedWorldPosition, ResolvedView.TranslatedWorldToClip));
 
     Output.FactoryInterpolants = VertexFactoryGetInterpolantsVSToPS(Input, VFIntermediates, VertexParameters);
-    Output.PixelPosition = WorldPos;
-    #if USE_WORLD_POSITION_EXCLUDING_SHADER_OFFSETS
+    Output.PixelPosition       = WorldPos;
+
+    #if USE_WORLD_POSITION_EXCLUDING_SHADER_OFFSETS // defined by Unreal's material shader compiler
         Output.PixelPositionExcludingWPO = WorldPositionExcludingWPO.xyz;
     #endif
 }
@@ -48,10 +49,13 @@ void MainVS(FVertexFactoryInput Input, out FSpOverwriteGBufferHairNormalsWithVer
 
 #if PIXELSHADER
 
+float SpDepthBias;
+float SpSlopeScaledDepthBias;
+
 void MainPS(
     FVertexFactoryInterpolantsVSToPS Interpolants,
     float4 PixelPosition : TEXCOORD6,
-    #if USE_WORLD_POSITION_EXCLUDING_SHADER_OFFSETS
+    #if USE_WORLD_POSITION_EXCLUDING_SHADER_OFFSETS // defined by Unreal's material shader compiler
         float3 PixelPositionExcludingWPO : TEXCOORD7,
     #endif
     in INPUT_POSITION_QUALIFIERS float4 SvPosition : SV_Position
@@ -61,20 +65,23 @@ void MainPS(
 {
     ResolvedView = ResolveView();
 
-    OutDepth = SvPosition.z;
+    // We compute our depth derivatives before any pixels can be discarded, because derivatives are undefined in
+    // non-uniform control flow.
+    float DepthSlope = max(abs(ddx(SvPosition.z)), abs(ddy(SvPosition.z)));
+    OutDepth         = SvPosition.z;
 
     FMaterialPixelParameters MaterialParameters = GetMaterialPixelParameters(Interpolants, SvPosition);
     FPixelMaterialInputs PixelMaterialInputs;
 
-    #if USE_WORLD_POSITION_EXCLUDING_SHADER_OFFSETS
-        float4 ScreenPosition = SvPositionToResolvedScreenPosition(SvPosition);
+    #if USE_WORLD_POSITION_EXCLUDING_SHADER_OFFSETS // defined by Unreal's material shader compiler
+        float4 ScreenPosition          = SvPositionToResolvedScreenPosition(SvPosition);
         float3 TranslatedWorldPosition = SvPositionToResolvedTranslatedWorld(SvPosition);
         CalcMaterialParametersEx(MaterialParameters, PixelMaterialInputs, SvPosition, ScreenPosition, bIsFrontFace, TranslatedWorldPosition, PixelPositionExcludingWPO);
     #else
         CalcMaterialParameters(MaterialParameters, PixelMaterialInputs, SvPosition, bIsFrontFace);
     #endif
 
-    #if OUTPUT_PIXEL_DEPTH_OFFSET
+    #if OUTPUT_PIXEL_DEPTH_OFFSET // defined by Unreal's material shader compiler
         ApplyPixelDepthOffsetToMaterialParameters(MaterialParameters, PixelMaterialInputs, OutDepth);
     #endif
 
@@ -86,10 +93,15 @@ void MainPS(
         discard;
     }
 
+    // We optionally move our depth towards the camera, so rounding errors don't make isolated pixels fail the depth
+    // test against the base pass depth, see SpCore/Shaders/SpOverwriteSceneColorWithMeshProxyIds.usf. We use reversed-Z,
+    // so larger depth values are closer to the camera (see FSpResolveToOpaqueRenderSettingsBase::DepthBias and FSpResolveToOpaqueRenderSettingsBase::SlopeScaledDepthBias).
+    OutDepth = saturate(OutDepth*(1.0f + SpDepthBias) + SpSlopeScaledDepthBias*DepthSlope);
+
     // Pixels that use the hair shading model store the hair tangent instead of the normal (see HairShading(...) in Engine/Shaders/Private/HairBsdf.ush),
     // so we store the vertex normal instead, i.e., we light each hair card or hair mesh like any other surface. Like
     // the base pass does for the normals of two-sided materials, we flip the vertex normal for back faces. We only
-    // write GBufferA.rgb, see SpLightingOnlyRenderer::overwriteGBufferHairNormalsWithVertexNormals_RenderThread(...).
+    // write GBufferA.rgb, see SpResolveToOpaqueRenderer::overwriteGBufferHairNormalsWithVertexNormals_RenderThread(...).
     const float3 VertexNormal = normalize(MaterialParameters.TangentToWorld[2]) * MaterialParameters.TwoSidedSign;
     OutGBufferA = float4(EncodeNormal(VertexNormal), 0.0f);
 }

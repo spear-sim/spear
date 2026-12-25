@@ -43,7 +43,7 @@ public:
     // typically called by code that wants to call an SpFunc
     std::vector<std::string> getFuncNames() const;
     std::map<std::string, SpArraySharedMemoryView> getSharedMemoryViews() const;
-    SpFuncDataBundle callFunc(const std::string& func_name, SpFuncDataBundle& args) const;
+    SpFuncDataBundle callFunc(const std::string& func_name, SpFuncDataBundle& args);
 
 private:
     UPROPERTY(VisibleAnywhere, Category="SPEAR")

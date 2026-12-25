@@ -159,8 +159,10 @@ private:
 // Grooms and non-Nanite mesh components don't get proxy components, so ASpProxyIdsComponentManagerVisualizer draws each
 // hair group, material slot, and instance with a random color in the viewport, using the same render passes that USpSceneCaptureComponent2D
 // uses to draw proxy IDs, see SpProxyIdRenderer::overwriteSceneColorWithAllShowOnlyComponentProxyIds_RenderThread(...).
-// While the visualizer is initialized, it handles the viewport views of its world, see ViewportViewFilter. The renderer
-// applies exposure and tonemapping after our passes, so the colors in the viewport are approximate.
+// While the visualizer is initialized, it handles the viewport views of its world, see ViewportViewFilter. Like USpSceneCaptureComponent2D,
+// it only renders its proxy components and show-only components, so the viewport contains exactly what a scene capture
+// would contain. The renderer applies exposure and tonemapping after our passes, so the colors in the viewport are
+// approximate.
 //
 
 UCLASS(ClassGroup="SPEAR", HideCategories=(Actor, Collision, Cooking, DataLayers, HLOD, Input, LevelInstance, Navigation, Networking, Physics, Rendering, Replication, WorldPartition))
@@ -187,6 +189,7 @@ public:
     float ProxyComponentColorScale = 0.35f;
 
     // TSpSceneViewExtension handler interface
+    void setupView(FSceneViewFamily& view_family, FSceneView& view);
     void postRenderBasePassDeferred_RenderThread(FRDGBuilder& graph_builder, FSceneView& view, const FRenderTargetBindingSlots& render_targets);
     void prePostProcessPass_RenderThread(FRDGBuilder& graph_builder, const FSceneView& view, const FPostProcessingInputs& inputs);
 
@@ -211,8 +214,10 @@ private:
         SpProxyIdRenderState sp_proxy_id_render_state_;
     };
 
-    void initializeSceneViewExtension();
-    void terminateSceneViewExtension();
+    // Initialize and terminate our render-thread state, our scene view extension, and our registration with SpRendererUtils,
+    // but not our proxy components, so BeginDestroy() can call terminateVisualizer() without calling Terminate().
+    void initializeVisualizer();
+    void terminateVisualizer();
 
     ProxyIdsComponentManagerVisualizer proxy_ids_component_manager_visualizer_ = ProxyIdsComponentManagerVisualizer(this);
 

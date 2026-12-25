@@ -8,6 +8,7 @@
 #include <functional> // std::function
 #include <map>
 #include <string>
+#include <type_traits> // std::is_void_v
 #include <vector>
 
 #include "SpCore/Assert.h"
@@ -60,12 +61,14 @@ public:
     {
         SP_ASSERT(func);
         SP_ASSERT(name != "");
+        SP_ASSERT(num_active_calls_ == 0);
         Std::insert(funcs_, name, func);
     }
 
     void unregisterFunc(const std::string& name)
     { 
         SP_ASSERT(name != "");
+        SP_ASSERT(num_active_calls_ == 0);
         Std::remove(funcs_, name);
     }
 
@@ -74,12 +77,24 @@ public:
         return Std::keys(funcs_);
     }
 
-    TReturn call(const std::string& name, TArgs... args) const
+    // The function is called in place, so it must not register or unregister any functions, because unregistering
+    // itself would destroy it while it is executing. We count active calls instead of setting a flag, so a function
+    // can call other functions in the same registry.
+    TReturn call(const std::string& name, TArgs... args)
     {
         SP_ASSERT(Std::containsKey(funcs_, name));
-        return funcs_.at(name)(args...);
+        num_active_calls_++;
+        if constexpr (std::is_void_v<TReturn>) {
+            funcs_.at(name)(args...);
+            num_active_calls_--;
+        } else {
+            TReturn return_value = funcs_.at(name)(args...);
+            num_active_calls_--;
+            return return_value;
+        }
     }
 
 private:
     std::map<std::string, std::function<TReturn(TArgs...)>> funcs_;
+    int num_active_calls_ = 0;
 };

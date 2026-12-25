@@ -113,20 +113,20 @@ public:
     bool bSetWorldLocation = false;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPEAR")
     bool bSetWorldLocationSweep = false;
-    UPROPERTY(Transient, VisibleAnywhere, BlueprintReadOnly, Category="SPEAR")
-    FHitResult SetWorldLocationHitResult;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPEAR")
     ETeleportType SetWorldLocationTeleport = ETeleportType::None;
+    UPROPERTY(Transient, VisibleAnywhere, BlueprintReadOnly, Category="SPEAR")
+    FHitResult SetWorldLocationHitResult;
 
     // Set the rotation of the destination component using the rotation of the source component.
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPEAR")
     bool bSetWorldRotation = false;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPEAR")
     bool bSetWorldRotationSweep = false;
-    UPROPERTY(Transient, VisibleAnywhere, BlueprintReadOnly, Category="SPEAR")
-    FHitResult SetWorldRotationHitResult;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPEAR")
     ETeleportType SetWorldRotationTeleport = ETeleportType::None;
+    UPROPERTY(Transient, VisibleAnywhere, BlueprintReadOnly, Category="SPEAR")
+    FHitResult SetWorldRotationHitResult;
 
     // Set the scale of the destination component using the scale of the source component.
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPEAR")

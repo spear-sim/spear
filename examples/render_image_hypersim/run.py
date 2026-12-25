@@ -58,6 +58,9 @@ semantic_instance_categories = [
     "Meshes/38_otherstructure",
     "Meshes/40_otherprop"]
 
+hair_coverage_threshold = 0.0
+translucent_opacity_threshold = 1.0
+
 component_descs = \
 [
     {
@@ -84,12 +87,10 @@ component_descs = \
         "name": "diffuse_only",
         "spatial_supersampling_factor": 2,
         "read_primary_pixel_data": False,
-        "user_scene_texture_names": ["BaseColorAsStoredInGBuffer", "Metallic", "PostProcessInput2"],
+        "user_scene_texture_names": ["PostProcessInput2"],
         "visualize_funcs":
         {
-            "BaseColorAsStoredInGBuffer": lambda data : data,
-            "Metallic":                   lambda data : data[:,:,[0,0,0]],
-            "PostProcessInput2":          lambda data : data
+            "PostProcessInput2": lambda data : data
         }
     },
     {
@@ -129,20 +130,23 @@ component_descs = \
         "spatial_supersampling_factor": 1,
         "read_primary_pixel_data": True,
         "user_scene_texture_names": [],
+        "proxy_id_hair_coverage_threshold": hair_coverage_threshold,
+        "proxy_id_translucent_opacity_threshold": translucent_opacity_threshold,
         "visualize_funcs":
         {
             "data": lambda data : data
         }
     },
     {
-        "name": "sp_ust_only",
+        "name": "sp_ust_only_0",
         "spatial_supersampling_factor": 1,
         "read_primary_pixel_data": False,
-        "user_scene_texture_names": ["MaterialAO", "Metallic", "Roughness", "SpecularForLighting", "SpDepthMeters", "SpWorldPosition", "WorldNormal"],
+        "user_scene_texture_names": ["MaterialAO", "Roughness", "SpecularForLighting", "SpDepthMeters", "SpWorldPosition", "WorldNormal"],
+        "resolve_to_opaque_hair_coverage_threshold": hair_coverage_threshold,
+        "resolve_to_opaque_translucent_opacity_threshold": translucent_opacity_threshold,
         "visualize_funcs":
         {
             "MaterialAO":          lambda data : data[:,:,[0,0,0]],
-            "Metallic":            lambda data : data[:,:,[0,0,0]],
             "Roughness":           lambda data : data[:,:,[0,0,0]],
             "SpecularForLighting": lambda data : data[:,:,[0,0,0]],
             "SpDepthMeters":       lambda data : spear.image.normalize(data=data[:,:,0], min=0.0, max=7.5),
@@ -150,6 +154,19 @@ component_descs = \
             "WorldNormal":         lambda data : spear.image.normalize(data=data[:,:,[0,1,2]], min=-1.0, max=1.0)
         }
     },
+    {
+        "name": "sp_ust_only_1",
+        "spatial_supersampling_factor": 2,
+        "read_primary_pixel_data": False,
+        "user_scene_texture_names": ["BaseColorAsStoredInGBuffer", "Metallic"],
+        "resolve_to_opaque_hair_coverage_threshold": hair_coverage_threshold,
+        "resolve_to_opaque_translucent_opacity_threshold": translucent_opacity_threshold,
+        "visualize_funcs":
+        {
+            "BaseColorAsStoredInGBuffer": lambda data : data,
+            "Metallic":                   lambda data : data[:,:,[0,0,0]],
+        }
+    }
 ]
 
 
@@ -233,6 +250,23 @@ if __name__ == "__main__":
         for component_desc in component_descs:
             component_desc["component"].UserSceneTextureNames = component_desc["user_scene_texture_names"]
             component_desc["component"].bReadPrimaryPixelData = component_desc["read_primary_pixel_data"]
+
+            if "resolve_to_opaque_hair_coverage_threshold" in component_desc:
+                assert component_desc["component"].bUseSpResolveToOpaqueRendering.get()
+                component_desc["component"].ResolveToOpaqueRenderSettings.HairCoverageThreshold = component_desc["resolve_to_opaque_hair_coverage_threshold"]
+
+            if "resolve_to_opaque_translucent_opacity_threshold" in component_desc:
+                assert component_desc["component"].bUseSpResolveToOpaqueRendering.get()
+                component_desc["component"].ResolveToOpaqueRenderSettings.TranslucentOpacityThreshold = component_desc["resolve_to_opaque_translucent_opacity_threshold"]
+
+            if "proxy_id_hair_coverage_threshold" in component_desc:
+                assert component_desc["component"].ProxyMeshComponentManagerClass.get()
+                component_desc["component"].ProxyIdRenderSettings.HairCoverageThreshold = component_desc["proxy_id_hair_coverage_threshold"]
+
+            if "proxy_id_translucent_opacity_threshold" in component_desc:
+                assert component_desc["component"].ProxyMeshComponentManagerClass.get()
+                component_desc["component"].ProxyIdRenderSettings.TranslucentOpacityThreshold = component_desc["proxy_id_translucent_opacity_threshold"]
+
             component_desc["component"].Initialize()
             component_desc["component"].initialize_sp_funcs()
 
@@ -377,20 +411,20 @@ if __name__ == "__main__":
     spear.image.save_image(image=material[:,:,[2,1,0]], image_file=image_file) # RGB -> BGR
 
     # camera_normal
-    world_normal = component_desc_map["sp_ust_only"]["arrays"]["WorldNormal"][:,:,[0,1,2]].astype(np.float32)
+    world_normal = component_desc_map["sp_ust_only_0"]["arrays"]["WorldNormal"][:,:,[0,1,2]].astype(np.float32)
     camera_normal = world_normal @ R_camera_from_world.T @ M_hypersim_camera_from_unreal_camera.T # rotate world-space normals into Hypersim camera space
     image_file = spear.path.realpath(images_dir, "_camera_normal.png")
     spear.image.save_image(image=spear.image.normalize(data=camera_normal, min=-1.0, max=1.0), image_file=image_file)
 
     # diffuse_reflectance
     gamma = 1.0/2.2
-    spatial_supersampling_factor = component_desc_map["diffuse_only"]["spatial_supersampling_factor"]
+    spatial_supersampling_factor = component_desc_map["sp_ust_only_1"]["spatial_supersampling_factor"]
     # We compute diffuse reflectance from the stored base color rather than reading the DiffuseColor scene texture,
     # because UE sets the DiffuseColor of materials that use a subsurface profile (e.g., skin) to approximately 1, and
     # applies the base color in a later subsurface pass (see AdjustBaseColorAndSpecularColorForSubsurfaceProfileLighting(...)
     # in Engine/Shaders/Private/DeferredShadingCommon.ush).
-    base_color = component_desc_map["diffuse_only"]["arrays"]["BaseColorAsStoredInGBuffer"][:,:,[0,1,2]].astype(np.float32)
-    metallic = component_desc_map["diffuse_only"]["arrays"]["Metallic"][:,:,[0]].astype(np.float32)
+    base_color = component_desc_map["sp_ust_only_1"]["arrays"]["BaseColorAsStoredInGBuffer"][:,:,[0,1,2]].astype(np.float32)
+    metallic = component_desc_map["sp_ust_only_1"]["arrays"]["Metallic"][:,:,[0]].astype(np.float32)
     diffuse_reflectance = base_color*(1.0 - metallic)
     diffuse_reflectance = np.power(np.maximum(diffuse_reflectance, 0), gamma)
     diffuse_reflectance = np.clip(diffuse_reflectance, 0.0, 1.0)

@@ -1,0 +1,77 @@
+//
+// Copyright (c) 2025 The SPEAR Development Team. Licensed under the MIT License <http://opensource.org/licenses/MIT>.
+// Copyright (c) 2022 Intel. Licensed under the MIT License <http://opensource.org/licenses/MIT>.
+//
+
+// Adapted from SpCore/Shaders/SpOverwriteSceneColorWithHairStrandProxyIds.usf. Restores one scene texture from a copy
+// that was made before Unreal's renderer composited hair strands into it, in hair pixels whose coverage is below the
+// threshold, see SpResolveToOpaqueRenderer::resolveHairStrandsToOpaque_RenderThread(...) in SpCore/SpResolveToOpaqueRenderer.cpp.
+// We restore scene depth if SP_RESOLVE_HAIR_STRANDS_TO_OPAQUE_DEPTH is 1, and a color render target, e.g., a GBuffer
+// texture or the velocity texture, if SP_RESOLVE_HAIR_STRANDS_TO_OPAQUE_COLOR is 1. MainCustomDepthPS(...) draws hair
+// strands into custom depth and custom stencil instead, see SpResolveToOpaqueRenderer::drawHairStrandsIntoCustomDepth_RenderThread(...).
+
+#include "/Engine/Private/Common.ush"
+
+#define SP_RESOLVE_HAIR_STRANDS_TO_OPAQUE_COLOR (!SP_RESOLVE_HAIR_STRANDS_TO_OPAQUE_DEPTH)
+
+float SpCoverageThreshold;
+Texture2D<float> CoverageTexture;
+
+#if SP_RESOLVE_HAIR_STRANDS_TO_OPAQUE_DEPTH
+    Texture2D<float> SpPreHairStrandSceneTexture;
+#elif SP_RESOLVE_HAIR_STRANDS_TO_OPAQUE_COLOR
+    Texture2D<float4> SpPreHairStrandSceneTexture;
+#else
+    #error
+#endif
+
+// The input must match the output of MainVS(...) in Engine/Shaders/Private/HairStrands/HairStrandsVisibilityTile.usf,
+// because D3D12 can't create a pipeline whose pixel shader inputs don't match its vertex shader outputs.
+void MainPS(
+    in FScreenVertexOutput Input,
+    #if SP_RESOLVE_HAIR_STRANDS_TO_OPAQUE_DEPTH
+        out float OutDepth : SV_Depth
+    #elif SP_RESOLVE_HAIR_STRANDS_TO_OPAQUE_COLOR
+        out float4 OutColor : SV_Target0
+    #else
+        #error
+    #endif
+    )
+{
+    const uint2 PixelCoord = uint2(Input.Position.xy);
+
+    // CoverageTexture contains the fraction of the pixel covered by hair, i.e., the opacity with which Unreal's renderer
+    // composited hair over the scene. Pixels without hair have a coverage of 0, and Unreal's renderer didn't write to
+    // them, so we skip them. Pixels whose coverage is at or above the threshold keep the hair that Unreal's renderer
+    // composited into them.
+    const float Coverage = CoverageTexture.Load(uint3(PixelCoord, 0));
+    if (Coverage == 0.0f || Coverage >= SpCoverageThreshold) {
+        discard;
+    }
+
+    #if SP_RESOLVE_HAIR_STRANDS_TO_OPAQUE_DEPTH
+        OutDepth = SpPreHairStrandSceneTexture.Load(uint3(PixelCoord, 0));
+    #elif SP_RESOLVE_HAIR_STRANDS_TO_OPAQUE_COLOR
+        OutColor = SpPreHairStrandSceneTexture.Load(uint3(PixelCoord, 0));
+    #else
+        #error
+    #endif
+}
+
+Texture2D<float> HairOnlyDepthTexture;
+
+// Writes the depth of the closest hair strand in each hair pixel whose coverage is at or above the threshold, i.e., in
+// each hair pixel that keeps the hair after MainPS(...), and the caller's depth-stencil state writes the custom stencil
+// value. Must match the output of MainVS(...) in Engine/Shaders/Private/HairStrands/HairStrandsVisibilityTile.usf, see
+// MainPS(...).
+void MainCustomDepthPS(in FScreenVertexOutput Input, out float OutDepth : SV_Depth)
+{
+    const uint2 PixelCoord = uint2(Input.Position.xy);
+
+    const float Coverage = CoverageTexture.Load(uint3(PixelCoord, 0));
+    if (Coverage == 0.0f || Coverage < SpCoverageThreshold) {
+        discard;
+    }
+
+    OutDepth = HairOnlyDepthTexture.Load(uint3(PixelCoord, 0));
+}

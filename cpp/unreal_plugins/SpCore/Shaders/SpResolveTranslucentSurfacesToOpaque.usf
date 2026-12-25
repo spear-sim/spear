@@ -1,0 +1,284 @@
+//
+// Copyright (c) 2025 The SPEAR Development Team. Licensed under the MIT License <http://opensource.org/licenses/MIT>.
+// Copyright (c) 2022 Intel. Licensed under the MIT License <http://opensource.org/licenses/MIT>.
+//
+
+// Adapted from SpCore/Shaders/SpOverwriteSceneColorWithMeshProxyIds.usf and FPixelShaderInOut_MainPS(...) in
+// Engine/Shaders/Private/BasePassPixelShader.usf. Draws translucent surfaces into scene depth and the GBuffer as if they
+// were opaque, i.e., we write the same GBuffer data that the base pass would write for an opaque surface with the same
+// material, except where our permutations say otherwise, and except that we also store the normal of surfaces that use
+// the unlit shading model, see SpResolveToOpaqueRenderer::resolveTranslucentSurfacesToOpaque_RenderThread(...) in
+// SpCore/SpResolveToOpaqueRenderer.cpp. We always write every GBuffer texture that a scene texture can read from, and
+// the caller disables writes to the GBuffer textures (or the parts of GBuffer textures) that it doesn't need with its
+// blend state. If SP_WRITE_VELOCITY is set, we also write the same velocity that the base pass would write for an
+// opaque surface with the same material. MainCustomDepthPS(...) draws translucent surfaces into custom depth and
+// custom stencil instead, see SpResolveToOpaqueRenderer::drawTranslucentSurfacesIntoCustomDepth_RenderThread(...).
+
+#include "/Engine/Private/Common.ush"
+#include "/Engine/Generated/Material.ush"
+#include "/Engine/Generated/VertexFactory.ush"
+#include "/Engine/Private/DeferredShadingCommon.ush"
+#include "/Engine/Private/ShadingModelsMaterial.ush"
+#include "/Engine/Private/VelocityCommon.ush"
+
+struct FSpResolveTranslucentSurfacesToOpaqueVSToPS
+{
+    FVertexFactoryInterpolantsVSToPS FactoryInterpolants;
+    float4 PixelPosition : TEXCOORD6;
+    #if USE_WORLD_POSITION_EXCLUDING_SHADER_OFFSETS // defined by Unreal's material shader compiler
+        float3 PixelPositionExcludingWPO : TEXCOORD7;
+    #endif
+    #if SP_WRITE_VELOCITY // defined by FSpWriteVelocity
+        INVARIANT_OUTPUT float4 VelocityPrevScreenPosition : VELOCITY_PREV_POS;
+    #endif
+    INVARIANT_OUTPUT float4 Position : SV_POSITION;
+};
+
+#if VERTEXSHADER
+
+void MainVS(FVertexFactoryInput Input, out FSpResolveTranslucentSurfacesToOpaqueVSToPS Output)
+{
+    ResolvedView = ResolveView();
+
+    FVertexFactoryIntermediates VFIntermediates = GetVertexFactoryIntermediates(Input);
+    float4 WorldPos                             = VertexFactoryGetWorldPosition(Input, VFIntermediates);
+    float4 WorldPositionExcludingWPO            = WorldPos;
+    half3x3 TangentToLocal                      = VertexFactoryGetTangentToLocal(Input, VFIntermediates);
+    FMaterialVertexParameters VertexParameters  = GetMaterialVertexParameters(Input, VFIntermediates, WorldPos.xyz, TangentToLocal);
+
+    WorldPos.xyz += GetMaterialWorldPositionOffset(VertexParameters);
+    float4 RasterizedWorldPosition = VertexFactoryGetRasterizedWorldPosition(Input, VFIntermediates, WorldPos);
+    Output.Position = INVARIANT(mul(RasterizedWorldPosition, ResolvedView.TranslatedWorldToClip));
+
+    Output.FactoryInterpolants = VertexFactoryGetInterpolantsVSToPS(Input, VFIntermediates, VertexParameters);
+    Output.PixelPosition       = WorldPos;
+
+    #if USE_WORLD_POSITION_EXCLUDING_SHADER_OFFSETS // defined by Unreal's material shader compiler
+        Output.PixelPositionExcludingWPO = WorldPositionExcludingWPO.xyz;
+    #endif
+
+    // We compute the previous clip-space position exactly like the base pass does, see Main(...) in
+    // Engine/Shaders/Private/BasePassVertexShader.usf.
+    #if SP_WRITE_VELOCITY // defined by FSpWriteVelocity
+        float4 PrevTranslatedWorldPosition = float4(0.0f, 0.0f, 0.0f, 1.0f);
+        FLATTEN
+        if ((GetPrimitiveData(VertexParameters).Flags & PRIMITIVE_SCENE_DATA_FLAG_OUTPUT_VELOCITY) != 0) {
+            PrevTranslatedWorldPosition = VertexFactoryGetPreviousWorldPosition(Input, VFIntermediates);
+            VertexParameters = GetMaterialVertexParameters(Input, VFIntermediates, PrevTranslatedWorldPosition.xyz, TangentToLocal, true);
+            PrevTranslatedWorldPosition.xyz += GetMaterialPreviousWorldPositionOffset(VertexParameters);
+            PrevTranslatedWorldPosition = mul(float4(PrevTranslatedWorldPosition.xyz, 1.0f), ResolvedView.PrevTranslatedWorldToClip);
+        }
+        Output.VelocityPrevScreenPosition = INVARIANT(PrevTranslatedWorldPosition);
+    #endif
+}
+
+#endif
+
+#if PIXELSHADER
+
+float SpOpacityThreshold;
+float4 SpSceneColor; // only used if SP_OVERWRITE_SCENE_COLOR is set
+uint SpShadingModel; // only used if SP_OVERWRITE_SHADING_MODEL is set
+
+void MainPS(
+    FVertexFactoryInterpolantsVSToPS Interpolants,
+    float4 PixelPosition : TEXCOORD6,
+    #if USE_WORLD_POSITION_EXCLUDING_SHADER_OFFSETS // defined by Unreal's material shader compiler
+        float3 PixelPositionExcludingWPO : TEXCOORD7,
+    #endif
+    #if SP_WRITE_VELOCITY // defined by FSpWriteVelocity
+        float4 VelocityPrevScreenPosition : VELOCITY_PREV_POS,
+    #endif
+    in INPUT_POSITION_QUALIFIERS float4 SvPosition : SV_Position
+    OPTIONAL_IsFrontFace,
+    out float4 OutGBufferA : SV_Target0,
+    out float4 OutGBufferB : SV_Target1,
+    out float4 OutGBufferC : SV_Target2,
+    out float4 OutGBufferD : SV_Target3,
+    #if SP_OVERWRITE_SCENE_COLOR && SP_WRITE_VELOCITY // defined by FSpResolveTranslucentSurfacesToOpaquePS::FOverwriteSceneColor and FSpWriteVelocity
+        out float4 OutSceneColor : SV_Target4,
+        out float4 OutVelocity : SV_Target5,
+    #elif SP_OVERWRITE_SCENE_COLOR
+        out float4 OutSceneColor : SV_Target4,
+    #elif SP_WRITE_VELOCITY
+        out float4 OutVelocity : SV_Target4,
+    #endif
+    out float OutDepth : SV_Depth)
+{
+    ResolvedView = ResolveView();
+
+    OutDepth = SvPosition.z;
+
+    FMaterialPixelParameters MaterialParameters = GetMaterialPixelParameters(Interpolants, SvPosition);
+    FPixelMaterialInputs PixelMaterialInputs;
+
+    #if USE_WORLD_POSITION_EXCLUDING_SHADER_OFFSETS // defined by Unreal's material shader compiler
+        float4 ScreenPosition          = SvPositionToResolvedScreenPosition(SvPosition);
+        float3 TranslatedWorldPosition = SvPositionToResolvedTranslatedWorld(SvPosition);
+        CalcMaterialParametersEx(MaterialParameters, PixelMaterialInputs, SvPosition, ScreenPosition, bIsFrontFace, TranslatedWorldPosition, PixelPositionExcludingWPO);
+    #else
+        CalcMaterialParameters(MaterialParameters, PixelMaterialInputs, SvPosition, bIsFrontFace);
+    #endif
+
+    // We apply pixel depth offset to the previous position exactly like the base pass does, see ApplyPixelDepthOffsetForBasePass(...)
+    // in Engine/Shaders/Private/BasePassPixelShader.usf.
+    #if OUTPUT_PIXEL_DEPTH_OFFSET // defined by Unreal's material shader compiler
+        const float PixelDepthOffset = ApplyPixelDepthOffsetToMaterialParameters(MaterialParameters, PixelMaterialInputs, OutDepth);
+        #if SP_WRITE_VELOCITY // defined by FSpWriteVelocity
+            if (IsOrthoProjection(ResolvedView)) {
+                VelocityPrevScreenPosition.z += PixelDepthOffset;
+            } else {
+                VelocityPrevScreenPosition.w += PixelDepthOffset;
+            }
+        #endif
+    #endif
+
+    GetMaterialCoverageAndClipping(MaterialParameters, PixelMaterialInputs);
+
+    const float Opacity = GetMaterialOpacity(PixelMaterialInputs);
+    if (Opacity <= SpOpacityThreshold) {
+        discard;
+    }
+
+    // We compute the material inputs exactly like the base pass does, see FPixelShaderInOut_MainPS(...) in Engine/Shaders/Private/BasePassPixelShader.usf.
+    const half3 BaseColor  = GetMaterialBaseColor(PixelMaterialInputs);
+    const half Metallic    = GetMaterialMetallic(PixelMaterialInputs);
+    const half Specular    = GetMaterialSpecular(PixelMaterialInputs);
+    const float Roughness  = GetMaterialRoughness(PixelMaterialInputs);
+    const float Anisotropy = GetMaterialAnisotropy(PixelMaterialInputs);
+    const float MaterialAO = GetMaterialAmbientOcclusion(PixelMaterialInputs);
+    const float Dither     = InterleavedGradientNoise(MaterialParameters.SvPosition.xy, View.StateFrameIndexMod8);
+
+    // The thin translucent shading model is only used for forward shading translucent surfaces, so the deferred lighting
+    // passes don't support it. We store it as default lit, which uses the same GBuffer data.
+    const uint MaterialShadingModel = GetMaterialShadingModel(PixelMaterialInputs);
+    uint ShadingModel = MaterialShadingModel;
+    if (ShadingModel == SHADINGMODELID_THIN_TRANSLUCENT) {
+        ShadingModel = SHADINGMODELID_DEFAULT_LIT;
+    }
+
+    #if SP_OVERWRITE_SHADING_MODEL // defined by FSpResolveTranslucentSurfacesToOpaquePS::FOverwriteShadingModel
+        ShadingModel = SpShadingModel;
+    #endif
+
+    float3 SubsurfaceColor = 0.0f;
+    float SubsurfaceProfile = 0.0f;
+
+    #if MATERIAL_SHADINGMODEL_SUBSURFACE || MATERIAL_SHADINGMODEL_PREINTEGRATED_SKIN || MATERIAL_SHADINGMODEL_SUBSURFACE_PROFILE || MATERIAL_SHADINGMODEL_TWOSIDED_FOLIAGE || MATERIAL_SHADINGMODEL_CLOTH || MATERIAL_SHADINGMODEL_EYE // defined by Unreal's material shader compiler
+        if (ShadingModel == SHADINGMODELID_SUBSURFACE || ShadingModel == SHADINGMODELID_PREINTEGRATED_SKIN || ShadingModel == SHADINGMODELID_SUBSURFACE_PROFILE || ShadingModel == SHADINGMODELID_TWOSIDED_FOLIAGE || ShadingModel == SHADINGMODELID_CLOTH || ShadingModel == SHADINGMODELID_EYE) {
+            const float4 SubsurfaceData = GetMaterialSubsurfaceData(PixelMaterialInputs);
+            if (ShadingModel == SHADINGMODELID_SUBSURFACE || ShadingModel == SHADINGMODELID_PREINTEGRATED_SKIN || ShadingModel == SHADINGMODELID_TWOSIDED_FOLIAGE) {
+                SubsurfaceColor = SubsurfaceData.rgb * View.DiffuseOverrideParameter.w + View.DiffuseOverrideParameter.xyz;
+            } else if (ShadingModel == SHADINGMODELID_CLOTH) {
+                SubsurfaceColor = SubsurfaceData.rgb;
+            }
+            SubsurfaceProfile = SubsurfaceData.a;
+        }
+    #endif
+
+    // Pixels that use the hair shading model store the hair tangent instead of the normal, so we store the vertex normal
+    // instead, see SpCore/Shaders/SpOverwriteGBufferHairNormalsWithVertexNormals.usf. SetGBufferForShadingModel(...)
+    // stores MaterialParameters.WorldNormal, so we overwrite it before calling SetGBufferForShadingModel(...).
+    #if SP_OVERWRITE_HAIR_NORMALS_WITH_VERTEX_NORMALS // defined by FSpResolveTranslucentSurfacesToOpaquePS::FOverwriteHairNormalsWithVertexNormals
+        if (MaterialShadingModel == SHADINGMODELID_HAIR) {
+            MaterialParameters.WorldNormal = normalize(MaterialParameters.TangentToWorld[2]) * MaterialParameters.TwoSidedSign;
+        }
+    #endif
+
+    FGBufferData GBuffer = (FGBufferData)0;
+
+    GBuffer.GBufferAO            = MaterialAO;
+    GBuffer.PerObjectGBufferData = GetPrimitive_PerObjectGBufferData(MaterialParameters.PrimitiveId);
+    GBuffer.Depth                = MaterialParameters.ScreenPosition.w;
+
+    // Fills in the remaining GBuffer data like the base pass does, including the shading model specific custom data
+    // that is stored in GBufferD.
+    SetGBufferForShadingModel(GBuffer, MaterialParameters, Opacity, BaseColor, Metallic, Specular, Roughness, Anisotropy, SubsurfaceColor, SubsurfaceProfile, Dither, ShadingModel);
+
+    // We don't write precomputed shadow factors or anisotropy, i.e., GBufferE or GBufferF, so we set the selective output
+    // mask bit that prevents readers from reading precomputed shadow factors, and we clear the anisotropy bit that the
+    // base pass would set if the material uses anisotropy (see GetSelectiveOutputMask(...) in Engine/Shaders/Private/BasePassPixelShader.usf).
+    // We only write velocity into the velocity texture (if SP_WRITE_VELOCITY is set), and never as part of the GBuffer,
+    // so we also set the selective output mask bit that prevents GBuffer readers from reading velocity, like the base
+    // pass does when it doesn't write velocity, i.e., when r.VelocityOutputPass isn't 1.
+    // If static lighting is allowed, GBufferC.a stores precomputed indirect irradiance premultiplied by material AO,
+    // but we don't sample precomputed lighting, so we store the value that the base pass stores for surfaces without
+    // precomputed lighting, i.e., EncodeIndirectIrradiance(0.0f).
+    GBuffer.SelectiveOutputMask            = SKIP_PRECSHADOW_MASK | SKIP_VELOCITY_MASK;
+    GBuffer.IndirectIrradiance             = 0.0f;
+    GBuffer.DiffuseIndirectSampleOcclusion = 0;
+
+    float4 OutGBufferE           = 0.0f;
+    float4 OutGBufferVelocity    = 0.0f;
+    const float QuantizationBias = PseudoRandom(MaterialParameters.SvPosition.xy) - 0.5f;
+
+    EncodeGBuffer(GBuffer, OutGBufferA, OutGBufferB, OutGBufferC, OutGBufferD, OutGBufferE, OutGBufferVelocity, QuantizationBias);
+
+    // EncodeGBuffer(...) writes 0 into GBufferA for surfaces that use the unlit shading model, i.e., the base pass
+    // doesn't store a normal for them, so post-process materials would read a world normal of 0. But a translucent
+    // surface that we resolve to opaque should have a well-defined normal, so we store its normal and per-object GBuffer
+    // data like EncodeGBuffer(...) does for every other shading model. Unreal's lighting passes skip pixels that use the
+    // unlit shading model, so they don't read this normal.
+    if (ShadingModel == SHADINGMODELID_UNLIT) {
+        OutGBufferA.rgb = EncodeNormal(GBuffer.WorldNormal);
+        OutGBufferA.a   = GBuffer.PerObjectGBufferData;
+    }
+
+    #if SP_OVERWRITE_SCENE_COLOR // defined by FSpResolveTranslucentSurfacesToOpaquePS::FOverwriteSceneColor
+        OutSceneColor = SpSceneColor;
+    #endif
+
+    // We compute velocity exactly like the base pass does, i.e., primitives that don't output velocity store 0, which
+    // readers interpret as camera motion only, see FPixelShaderInOut_MainPS(...) in Engine/Shaders/Private/BasePassPixelShader.usf.
+    #if SP_WRITE_VELOCITY // defined by FSpWriteVelocity
+        OutVelocity = 0.0f;
+        BRANCH
+        if ((GetPrimitiveData(MaterialParameters).Flags & PRIMITIVE_SCENE_DATA_FLAG_OUTPUT_VELOCITY) != 0) {
+            const float3 Velocity = Calculate3DVelocity(MaterialParameters.ScreenPosition, VelocityPrevScreenPosition);
+            OutVelocity = EncodeVelocityToTexture(Velocity, (GetPrimitiveData(MaterialParameters).Flags & PRIMITIVE_SCENE_DATA_FLAG_HAS_PIXEL_ANIMATION) != 0);
+        }
+    #endif
+}
+
+// Draws translucent surfaces into custom depth and custom stencil, i.e., wherever a translucent surface's opacity is
+// greater than SpOpacityThreshold, we write its depth, and the caller's depth-stencil state writes its custom stencil
+// value. Adapted from Main(...) in Engine/Shaders/Private/DepthOnlyPixelShader.usf, which Unreal's renderer uses to
+// draw custom depth. Must be used with MainVS(...) without SP_WRITE_VELOCITY.
+void MainCustomDepthPS(
+    FVertexFactoryInterpolantsVSToPS Interpolants,
+    float4 PixelPosition : TEXCOORD6,
+    #if USE_WORLD_POSITION_EXCLUDING_SHADER_OFFSETS // defined by Unreal's material shader compiler
+        float3 PixelPositionExcludingWPO : TEXCOORD7,
+    #endif
+    in INPUT_POSITION_QUALIFIERS float4 SvPosition : SV_Position
+    OPTIONAL_IsFrontFace,
+    out float OutDepth : SV_Depth)
+{
+    ResolvedView = ResolveView();
+
+    OutDepth = SvPosition.z;
+
+    FMaterialPixelParameters MaterialParameters = GetMaterialPixelParameters(Interpolants, SvPosition);
+    FPixelMaterialInputs PixelMaterialInputs;
+
+    #if USE_WORLD_POSITION_EXCLUDING_SHADER_OFFSETS // defined by Unreal's material shader compiler
+        float4 ScreenPosition          = SvPositionToResolvedScreenPosition(SvPosition);
+        float3 TranslatedWorldPosition = SvPositionToResolvedTranslatedWorld(SvPosition);
+        CalcMaterialParametersEx(MaterialParameters, PixelMaterialInputs, SvPosition, ScreenPosition, bIsFrontFace, TranslatedWorldPosition, PixelPositionExcludingWPO);
+    #else
+        CalcMaterialParameters(MaterialParameters, PixelMaterialInputs, SvPosition, bIsFrontFace);
+    #endif
+
+    #if OUTPUT_PIXEL_DEPTH_OFFSET // defined by Unreal's material shader compiler
+        ApplyPixelDepthOffsetToMaterialParameters(MaterialParameters, PixelMaterialInputs, OutDepth);
+    #endif
+
+    GetMaterialCoverageAndClipping(MaterialParameters, PixelMaterialInputs);
+
+    const float Opacity = GetMaterialOpacity(PixelMaterialInputs);
+    if (Opacity <= SpOpacityThreshold) {
+        discard;
+    }
+}
+
+#endif

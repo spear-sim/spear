@@ -92,10 +92,10 @@ private:
     TObjectPtr<USpStableNameComponent> SpStableNameComponent = nullptr;
 
     UPROPERTY(VisibleAnywhere, Category="SPEAR")
-    bool bIsInitialized = false;
-
-    UPROPERTY(VisibleAnywhere, Category="SPEAR")
     bool bUpdateProxyIdsEveryTick = true;
+
+    UPROPERTY(Transient, VisibleAnywhere, Category="SPEAR")
+    bool bIsInitialized = false;
 
     bool request_reinitialize_ = false;
     bool initialized_ = false;

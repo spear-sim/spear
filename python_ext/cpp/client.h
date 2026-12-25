@@ -396,7 +396,7 @@ private:
                 }
                 double seconds = std::chrono::duration<double>(now - disconnected_time).count();
                 if (seconds >= watchdog_max_time_seconds_) {
-                    if (!suppress_default_logging_) { SP_LOG("watchdog_thread: ERROR: The server disconnected unexpectedly. Exiting immediately..."); }
+                    if (!suppress_default_logging_) { SP_LOG("watchdog_thread: The server disconnected, exiting immediately..."); }
                     std::_Exit(1);
                 }
             } else {

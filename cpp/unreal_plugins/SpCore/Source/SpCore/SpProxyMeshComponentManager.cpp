@@ -22,12 +22,14 @@
 #include <SceneView.h>                   // FSceneView, FSceneViewFamily
 #include <SceneViewExtension.h>          // FSceneViewExtensions
 #include <ShaderParameterMacros.h>       // FRenderTargetBindingSlots
+#include <Templates/Casts.h>
 
 #include "SpCore/Assert.h"
 #include "SpCore/ProxyMeshComponentManager.h"
 #include "SpCore/SpProxyComponentManager.h"
 #include "SpCore/SpProxyIdDesc.h"
 #include "SpCore/SpProxyIdRenderer.h"
+#include "SpCore/SpRendererUtils.h"
 #include "SpCore/SpSceneViewExtension.h"
 #include "SpCore/Std.h"
 #include "SpCore/Unreal.h"
@@ -212,11 +214,13 @@ ASpProxyIdsComponentManagerVisualizer::ASpProxyIdsComponentManagerVisualizer()
 
 void ASpProxyIdsComponentManagerVisualizer::BeginDestroy()
 {
-    // In the editor, actors that haven't begun play don't get EndPlay(...) when they're deleted, so we might still be
-    // initialized here. Our scene view extension's render-thread callbacks access this actor, so we must terminate it
-    // before this actor is destroyed.
+    // Deleting this actor terminates it in Destroyed(), and ending play terminates it in EndPlay(...), but neither is
+    // called when an editor world is torn down, so we might still be initialized here. Our scene view extension's
+    // render-thread callbacks access this actor, and ASpRendererVisualizer stores a pointer to this actor, so we must
+    // terminate them before this actor is destroyed. We don't call Terminate(), because it unregisters and destroys
+    // components, which might already be partially destroyed by the garbage collector.
     if (scene_view_extension_) {
-        terminateSceneViewExtension();
+        terminateVisualizer();
     }
 
     ASpProxyMeshComponentManager::BeginDestroy();
@@ -238,7 +242,6 @@ void ASpProxyIdsComponentManagerVisualizer::Tick(float delta_time)
     ShowOnlyComponentsDesc show_only_components_desc = SpProxyIdRenderer::getShowOnlyComponentsDesc(getShowOnlyComponents());
 
     FSpProxyIdRenderSettings sp_proxy_id_render_settings = ProxyIdRenderSettings;
-    sp_proxy_id_render_settings.skip_unmapped_hair_groups_ = true;
 
     ENQUEUE_RENDER_COMMAND(SpUpdateProxyIdRenderState)(
         [this, show_only_components_desc = std::move(show_only_components_desc),
@@ -249,6 +252,31 @@ void ASpProxyIdsComponentManagerVisualizer::Tick(float delta_time)
 }
 
 // TSpSceneViewExtension handler interface
+
+void ASpProxyIdsComponentManagerVisualizer::setupView(FSceneViewFamily& view_family, FSceneView& view)
+{
+    // We render the same primitives that USpSceneCaptureComponent2D::UpdateSceneCaptureContents(...) adds to its
+    // show-only lists, i.e., the proxy components that we own and our show-only components, and we set them the same
+    // way that GetShowOnlyAndHiddenComponents(...) in Engine/Source/Runtime/Renderer/Private/SceneCaptureRendering.cpp
+    // does for scene captures. Therefore, the viewport doesn't contain any geometry that doesn't have a proxy ID.
+
+    view.ShowOnlyPrimitives.Emplace();
+
+    for (auto component : GetComponents()) {
+        UPrimitiveComponent* primitive_component = Cast<UPrimitiveComponent>(component);
+        if (primitive_component) {
+            view.ShowOnlyPrimitives->Add(primitive_component->GetPrimitiveSceneId());
+        }
+    }
+
+    // It is possible for a non-proxy component to be destroyed after we have ticked, but before this function is
+    // called.
+    for (auto& [non_proxy_component_id, proxy_mesh_component_data] : getShowOnlyComponents()) {
+        if (Unreal::isValid(proxy_mesh_component_data.non_proxy_component_)) {
+            view.ShowOnlyPrimitives->Add(Unreal::toPtr(proxy_mesh_component_data.non_proxy_component_)->GetPrimitiveSceneId());
+        }
+    }
+}
 
 void ASpProxyIdsComponentManagerVisualizer::postRenderBasePassDeferred_RenderThread(FRDGBuilder& graph_builder, FSceneView& view, const FRenderTargetBindingSlots& render_targets)
 {
@@ -264,18 +292,23 @@ void ASpProxyIdsComponentManagerVisualizer::prePostProcessPass_RenderThread(FRDG
 
 void ASpProxyIdsComponentManagerVisualizer::initializeImpl()
 {
+    // Only one visualizer can be initialized in each world at a time, see ASpRendererVisualizer.
+    UWorld* world = GetWorld();
+    SP_ASSERT(world);
+    SpRendererUtils::terminateVisualizers(world);
+
     proxy_ids_component_manager_visualizer_.setDiffuseColorScale(ProxyComponentColorScale);
     ASpProxyMeshComponentManager::initializeImpl();
-    initializeSceneViewExtension();
+    initializeVisualizer();
 }
 
 void ASpProxyIdsComponentManagerVisualizer::terminateImpl()
 {
-    terminateSceneViewExtension();
+    terminateVisualizer();
     ASpProxyMeshComponentManager::terminateImpl();
 }
 
-void ASpProxyIdsComponentManagerVisualizer::initializeSceneViewExtension()
+void ASpProxyIdsComponentManagerVisualizer::initializeVisualizer()
 {
     SP_ASSERT(!scene_view_extension_);
 
@@ -293,11 +326,15 @@ void ASpProxyIdsComponentManagerVisualizer::initializeSceneViewExtension()
 
     scene_view_extension_ = FSceneViewExtensions::NewExtension<TSpSceneViewExtension<ViewportViewFilter, ASpProxyIdsComponentManagerVisualizer>>();
     scene_view_extension_->initialize(this, world->Scene); // handler, scene
+
+    SpRendererUtils::registerVisualizer(this, [this]() -> void { Terminate(); });
 }
 
-void ASpProxyIdsComponentManagerVisualizer::terminateSceneViewExtension()
+void ASpProxyIdsComponentManagerVisualizer::terminateVisualizer()
 {
     SP_ASSERT(scene_view_extension_);
+
+    SpRendererUtils::unregisterVisualizer(this);
 
     // Our scene view extension's render-thread callbacks access our render-thread state, so we need to flush before we
     // terminate it. We also reset our render-thread state before we flush, so it is guaranteed to be reset before we

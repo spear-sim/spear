@@ -80,7 +80,7 @@ std::map<std::string, SpArraySharedMemoryView> USpFuncComponent::getSharedMemory
     return shared_memory_views_;
 }
 
-SpFuncDataBundle USpFuncComponent::callFunc(const std::string& func_name, SpFuncDataBundle& args) const
+SpFuncDataBundle USpFuncComponent::callFunc(const std::string& func_name, SpFuncDataBundle& args)
 {
     return funcs_.call(func_name, args);
 }

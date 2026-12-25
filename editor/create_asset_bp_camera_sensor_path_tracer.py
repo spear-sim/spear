@@ -160,7 +160,8 @@ blueprint_desc = \
             "num_channels_per_pixel": 4,
             "channel_data_type": unreal.SpArrayDataType.FLOAT32,
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
-            "material_path": "/SpContent/Materials/PPM_DiffuseColor",
+            "scene_texture": unreal.SpSceneTexture.DIFFUSE_COLOR,
+            "use_sp_resolve_to_opaque_rendering": True,
             "show_flag_settings": engine_show_flag_settings["diffuse_color"],
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA32F
         },
@@ -172,7 +173,7 @@ blueprint_desc = \
             "num_channels_per_pixel": 4,
             "channel_data_type": unreal.SpArrayDataType.FLOAT32,
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
-            "material_path": "/SpContent/Materials/PPM_PathTracingRadiance",
+            "scene_texture": unreal.SpSceneTexture.PATH_TRACING_RADIANCE,
             "show_flag_settings": engine_show_flag_settings["enable_path_tracing"],
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA32F,
             "post_process_settings":
@@ -192,7 +193,7 @@ blueprint_desc = \
             "num_channels_per_pixel": 4,
             "channel_data_type": unreal.SpArrayDataType.FLOAT32,
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
-            "material_path": "/SpContent/Materials/PPM_PathTracingRadiance",
+            "scene_texture": unreal.SpSceneTexture.PATH_TRACING_RADIANCE,
             "show_flag_settings": engine_show_flag_settings["enable_path_tracing"],
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA32F
         },
@@ -204,7 +205,7 @@ blueprint_desc = \
             "num_channels_per_pixel": 4,
             "channel_data_type": unreal.SpArrayDataType.FLOAT32,
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
-            "material_path": "/SpContent/Materials/PPM_DiffuseColor",
+            "scene_texture": unreal.SpSceneTexture.DIFFUSE_COLOR,
             "show_flag_settings": engine_show_flag_settings["lighting_only_diffuse_color"],
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA32F
         },
@@ -216,7 +217,7 @@ blueprint_desc = \
             "num_channels_per_pixel": 4,
             "channel_data_type": unreal.SpArrayDataType.FLOAT32,
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
-            "material_path": "/SpContent/Materials/PPM_PathTracingRadiance",
+            "scene_texture": unreal.SpSceneTexture.PATH_TRACING_RADIANCE,
             "show_flag_settings": engine_show_flag_settings["lighting_only_path_tracing_radiance"],
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA32F
         },
@@ -228,7 +229,7 @@ blueprint_desc = \
             "num_channels_per_pixel": 4,
             "channel_data_type": unreal.SpArrayDataType.FLOAT32,
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
-            "material_path": "/SpContent/Materials/PPM_PathTracingRadiance",
+            "scene_texture": unreal.SpSceneTexture.PATH_TRACING_RADIANCE,
             "show_flag_settings": engine_show_flag_settings["enable_path_tracing"],
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA32F,
             "post_process_settings":
@@ -303,9 +304,11 @@ if __name__ == "__main__":
 
         # SpSceneCaptureComponent2D properties (optional)
 
-        if "material_path" in component_desc:
-            material = unreal.load_asset(name=component_desc["material_path"])
-            sp_scene_capture_component_2d.set_editor_property(name="material", value=material)
+        if "scene_texture" in component_desc:
+            sp_scene_capture_component_2d.set_editor_property(name="scene_texture", value=component_desc["scene_texture"])
+
+        if "use_sp_resolve_to_opaque_rendering" in component_desc:
+            sp_scene_capture_component_2d.set_editor_property(name="use_sp_resolve_to_opaque_rendering", value=component_desc["use_sp_resolve_to_opaque_rendering"])
 
         # SpSceneCaptureComponent2D properties for texture render target (optional)
 

@@ -7,6 +7,7 @@
 
 #include <map>
 #include <memory>  // std::unique_ptr
+#include <ranges>  // std::views::transform
 #include <string>
 #include <utility> // std::move
 #include <vector>
@@ -21,6 +22,7 @@
 #include "SpCore/Config.h"
 #include "SpCore/Log.h"
 #include "SpCore/ScopedConsoleVariable.h"
+#include "SpCore/SpInitializeWorldManager.h"
 #include "SpCore/SpStableNameManager.h"
 #include "SpCore/Std.h"
 #include "SpCore/Unreal.h"
@@ -200,17 +202,30 @@ private:
         SpWorldDesc& desc = world_descs_.at(name);
 
         //
-        // Override game paused
+        // Override game paused. Unreal calls BeginPlay() on all actors in the world before broadcasting
+        // OnWorldBeginPlay (see UWorld::BeginPlay() in Engine/Source/Runtime/Engine/Private/World.cpp), so any
+        // ASpInitializeWorldManager has already applied its own override, and we don't override it.
         //
 
         if (Config::get<bool>("SP_SERVICES.WORLD_REGISTRY_SERVICE.OVERRIDE_GAME_PAUSED")) {
-            bool game_paused = Config::get<bool>("SP_SERVICES.WORLD_REGISTRY_SERVICE.GAME_PAUSED");
+            std::vector<ASpInitializeWorldManager*> sp_initialize_world_managers = UnrealUtils::findActorsByType<ASpInitializeWorldManager>(world);
+            bool initialize_world_manager_overrides_game_paused = Std::any(
+                sp_initialize_world_managers |
+                std::views::transform([](ASpInitializeWorldManager* sp_initialize_world_manager) -> bool { return sp_initialize_world_manager->bOverrideGamePaused; }));
 
-            SP_LOG("    Overriding game paused for world: ", name);
-            SP_LOG("    Old game paused: ", UGameplayStatics::IsGamePaused(world));
-            SP_LOG("    New game paused: ", game_paused);
+            if (initialize_world_manager_overrides_game_paused) {
+                SP_LOG("    Not overriding game paused for world because an ASpInitializeWorldManager has already overridden it: ", name);
+                SP_LOG("    Current game paused: ", UGameplayStatics::IsGamePaused(world));
 
-            UGameplayStatics::SetGamePaused(world, game_paused);
+            } else {
+                bool game_paused = Config::get<bool>("SP_SERVICES.WORLD_REGISTRY_SERVICE.GAME_PAUSED");
+
+                SP_LOG("    Overriding game paused for world: ", name);
+                SP_LOG("    Old game paused: ", UGameplayStatics::IsGamePaused(world));
+                SP_LOG("    New game paused: ", game_paused);
+
+                UGameplayStatics::SetGamePaused(world, game_paused);
+            }
         }
 
         //

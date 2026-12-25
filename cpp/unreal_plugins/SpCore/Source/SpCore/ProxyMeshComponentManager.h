@@ -51,6 +51,8 @@
 #include "SpCore/Unreal.h"
 #include "SpCore/UnrealUtils.h"
 
+#include "SpCore/Shaders/Shared/SpShaderUtils.h"
+
 class UPrimitiveComponent;
 struct FActorComponentTickFunction;
 
@@ -735,11 +737,7 @@ protected:
     static FLinearColor getIdAsLinearColor(uint32_t id)
     {
         SP_ASSERT(id > 0 && id <= 0xffffff);
-        float r = static_cast<float>((id >> 16) & 0xff) / 255.0f;
-        float g = static_cast<float>((id >>  8) & 0xff) / 255.0f;
-        float b = static_cast<float>((id >>  0) & 0xff) / 255.0f;
-        float a = 1.0f;
-        return FLinearColor(r, g, b, a);
+        return FLinearColor(SP::HLSL::SpGetIdAsColor(id));
     }
 
 private:

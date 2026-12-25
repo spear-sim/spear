@@ -12,6 +12,7 @@
 #include <chrono>
 #include <map>
 #include <memory>  // std::unique_ptr
+#include <set>
 #include <string>
 #include <utility> // std::pair
 #include <vector>
@@ -26,6 +27,7 @@
 #include <Engine/EngineTypes.h>             // EEndPlayReason
 #include <Engine/TextureRenderTarget2D.h>   // ETextureRenderTargetFormat
 #include <HAL/Platform.h>                   // int32, SPCORE_API, uint32
+#include <MaterialSceneTextureId.h>         // ESceneTextureId
 #include <RHIGPUReadback.h>                 // FRHIGPUTextureReadback
 #include <RendererInterface.h>              // IPooledRenderTarget
 #include <SceneTexturesConfig.h>            // FSceneTextureUniformParameters
@@ -50,6 +52,8 @@
 #include "SpCore/SpFuncComponent.h"
 #include "SpCore/SpProxyIdRenderer.h"
 #include "SpCore/SpProxyMeshComponentManager.h"
+#include "SpCore/SpRendererUtils.h"
+#include "SpCore/SpResolveToOpaqueRenderer.h"
 #include "SpCore/SpSceneViewExtension.h"
 #include "SpCore/Std.h"
 
@@ -301,16 +305,21 @@ private:
     // Policy for which rendering paths this component needs, based on our UPROPERTYs. Only called from Initialize(),
     // which snapshots the results into constant_render_state_.
     bool needSceneViewExtension() const;
-    bool needSpProxyIdRendering() const;
-    bool needSpLightingOnlyRendering() const;
     bool needHitProxyIdRendering() const;
+    bool needSpResolveToOpaqueRendering() const;
+    bool needSpLightingOnlyRendering() const;
+    bool needSpProxyIdRendering() const;
 
     bool showFlagsNeedSceneViewExtension() const;
-    bool showFlagsNeedSpLightingOnlyRendering() const;
     bool showFlagsNeedHitProxyRendering() const;
+    bool showFlagsNeedSpLightingOnlyRendering() const;
 
 public:
     // BlueprintReadWrite is incompatible with uint32 so we use int32
+
+    //
+    // Low-level size and pixel format options
+    //
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPEAR")
     int32 Width = 512;
@@ -349,17 +358,9 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPEAR")
     float TextureRenderTargetGamma = 0.0;
 
-    // If true (the default), the post-process volumes in the scene are blended into this component's view as usual, and
-    // this component's PostProcessSettings are applied on top of them. If false, the post-process volumes in the scene
-    // are ignored, so this component's PostProcessSettings are applied on top of the engine's defaults instead. Setting
-    // this to false is useful when reading clean scene radiance (e.g., from PostProcessInput2), because post-process
-    // volumes can modify it in ways that can't be undone by this component's PostProcessSettings, e.g., by adding
-    // post-process materials, or by modifying exposure, which scales PostProcessInput2 through pre-exposure.
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPEAR")
-    bool bUseScenePostProcessVolumes = true;
-
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPEAR")
-    TObjectPtr<UMaterialInterface> Material = nullptr;
+    //
+    // Readback behavior options
+    //
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPEAR")
     ESpBufferingMode BufferingMode = ESpBufferingMode::SingleBuffered;
@@ -379,6 +380,51 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPEAR")
     bool bReadPrimaryPixelData = true;
 
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPEAR")
+    bool bUseSharedMemory = true; // can be disabled for debugging or if the server and client are on different machines
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPEAR")
+    bool bReadPixelData = true; // can be disabled for debugging
+
+    //
+    // Options that control high-level rendering behavior
+    //
+
+    // If true (the default), the post-process volumes in the scene are blended into this component's view as usual, and
+    // this component's PostProcessSettings are applied on top of them. If false, the post-process volumes in the scene
+    // are ignored, so this component's PostProcessSettings are applied on top of the engine's defaults instead. Setting
+    // this to false is useful when reading clean scene radiance (e.g., from PostProcessInput2), because post-process
+    // volumes can modify it in ways that can't be undone by this component's PostProcessSettings, e.g., by adding
+    // post-process materials, or by modifying exposure, which scales PostProcessInput2 through pre-exposure.
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPEAR")
+    bool bUseScenePostProcessVolumes = true;
+
+    // Material and SceneTexture both select the post-process material that writes the primary texture, so at most one
+    // of them can be set. SceneTexture identifies one of our /SpCore/Materials/PPM_* materials, along with the scene
+    // textures that it reads, see SpRendererUtils::getSceneTextures(...). Material can be any post-process material, so
+    // the user must list the scene textures that it reads in MaterialSceneTextures, which must be empty if Material
+    // isn't set. The scene textures that the material reads are resolved if bUseSpResolveToOpaqueRendering is set.
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPEAR")
+    TObjectPtr<UMaterialInterface> Material = nullptr;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPEAR")
+    TArray<TEnumAsByte<ESceneTextureId>> MaterialSceneTextures;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPEAR")
+    ESpSceneTexture SceneTexture = ESpSceneTexture::None;
+
+    // If this is set, we resolve translucent surfaces and hair strands to opaque, so post-process materials read the
+    // scene textures of a single surface per pixel, see SpResolveToOpaqueRenderer. We resolve the scene textures that
+    // MaterialSceneTextures, SceneTexture, and UserSceneTextureNames identify, so every element of UserSceneTextureNames
+    // must be a name that SpRendererUtils::getSceneTextures(...) recognizes.
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPEAR")
+    bool bUseSpResolveToOpaqueRendering = false;
+
+    // If this is set and the LightingOnlyOverride show flag is enabled, we modify Unreal's lighting-only rendering, see
+    // SpLightingOnlyRenderer. Otherwise, we use Unreal's default lighting-only rendering path.
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPEAR")
+    bool bUseSpLightingOnlyRendering = false;
+
     // If this is set, we render the proxy components of the proxy mesh component manager of this class, e.g., to render
     // proxy IDs. In this case, PrimitiveRenderMode, ShowOnlyActors, and ShowOnlyComponents are reserved for internal
     // use, so they must have their default values when Initialize() is called, i.e., to only render specific actors,
@@ -387,28 +433,21 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPEAR")
     TSubclassOf<ASpProxyMeshComponentManager> ProxyMeshComponentManagerClass;
 
-    // If this is set and the LightingOnlyOverride show flag is enabled, we modify Unreal's lighting-only rendering, see
-    // SpLightingOnlyRenderer. Otherwise, we use Unreal's default lighting-only rendering path.
+    // Describes how to resolve to opaque if bUseSpResolveToOpaqueRendering is set, see FSpResolveToOpaqueRenderSettings.
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPEAR")
-    bool bUseSpLightingOnly = false;
+    FSpResolveToOpaqueRenderSettings ResolveToOpaqueRenderSettings;
+
+    // Describes how to render if bUseSpLightingOnlyRendering is set and the LightingOnlyOverride show flag is enabled, see FSpLightingOnlyRenderSettings.
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPEAR")
+    FSpLightingOnlyRenderSettings LightingOnlyRenderSettings;
 
     // Describes how to resolve the proxy IDs of show-only components, see FSpProxyIdRenderSettings.
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPEAR")
     FSpProxyIdRenderSettings ProxyIdRenderSettings;
 
-    // Describes how to render if bUseSpLightingOnly is set and the LightingOnlyOverride show flag is enabled, see FSpLightingOnlyRenderSettings.
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPEAR")
-    FSpLightingOnlyRenderSettings LightingOnlyRenderSettings;
-    
-    // Can be disabled for debugging
-
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPEAR")
-    bool bUseSharedMemory = true;
-
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPEAR")
-    bool bReadPixelData = true;
-
-    // Can be enabled for debugging
+    //
+    // Debugging options
+    //
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPEAR")
     bool bPrintFrameTimeEveryFrame = false;
@@ -522,16 +561,21 @@ private:
 
         std::map<std::string, UserSceneTextureDesc> user_scene_texture_descs_; // keyed by public name
 
-        bool read_primary_pixel_data_         = false;
-        bool use_shared_memory_               = false;
-        bool read_pixel_data_                 = false;
-        bool capture_every_frame_             = false;
-        bool print_frame_time_every_frame_    = false;
-        bool read_pixels_every_frame_         = false;
-        bool need_scene_view_extension_       = false;
-        bool need_sp_proxy_id_rendering_      = false;
-        bool need_sp_lighting_only_rendering_ = false;
-        bool need_hit_proxy_id_rendering_     = false;
+        bool read_primary_pixel_data_             = false;
+        bool use_shared_memory_                   = false;
+        bool read_pixel_data_                     = false;
+        bool capture_every_frame_                 = false;
+        bool print_frame_time_every_frame_        = false;
+        bool read_pixels_every_frame_             = false;
+        bool need_scene_view_extension_           = false;
+        bool need_hit_proxy_id_rendering_         = false;
+        bool need_sp_resolve_to_opaque_rendering_ = false;
+        bool need_sp_lighting_only_rendering_     = false;
+        bool need_sp_proxy_id_rendering_          = false;
+
+        // The scene textures that we resolve if need_sp_resolve_to_opaque_rendering_ is set. Only accessed on the game
+        // thread, see SpResolveToOpaqueRenderer::getOutputBuffers(...).
+        std::set<ESceneTextureId> sp_resolve_to_opaque_scene_textures_;
 
         // Console variables that Initialize() sets. Only accessed on the game thread. Resetting constant_render_state_
         // at the end of Terminate() destroys these objects, which restores the console variables when the last
@@ -551,8 +595,9 @@ private:
     struct DynamicRenderState_RenderThread
     {
         bool initialized_ = false;
-        SpProxyIdRenderState sp_proxy_id_render_state_;
+        SpResolveToOpaqueRenderState sp_resolve_to_opaque_render_state_;
         SpLightingOnlyRenderState sp_lighting_only_render_state_;
+        SpProxyIdRenderState sp_proxy_id_render_state_;
     };
 
     // callbacks

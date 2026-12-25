@@ -13,10 +13,13 @@ height = 512
 fov_angle = 90.0
 spatial_supersampling_factor = 2
 
-# Lighting-only render settings for components that set use_sp_lighting_only. We set
-# FSpLightingOnlyRenderSettings::bKeepMaterialAO, so SpLightingOnlyRenderer keeps material AO.
+# Lighting-only render settings for components that set use_sp_lighting_only_rendering. We set
+# FSpLightingOnlyRenderSettings::bKeepMaterialAO, so SpLightingOnlyRenderer keeps material AO. We also set
+# FSpLightingOnlyRenderSettings::TranslucentOpacityThreshold to 1.0, which discards every translucent pixel, so the
+# surfaces behind them are lit instead, which more closely resembles Unreal's lighting-only rendering.
 sp_lighting_only_render_settings = unreal.SpLightingOnlyRenderSettings()
 sp_lighting_only_render_settings.set_editor_property(name="keep_material_ao", value=True)
+sp_lighting_only_render_settings.set_editor_property(name="translucent_opacity_threshold", value=1.0)
 
 engine_show_flag_settings = {}
 
@@ -169,7 +172,7 @@ engine_show_flag_settings["lighting_only_diffuse_color"] = \
 # sp_lighting_only == lighting_only - Materials=False + Translucency=False
 
 #
-# For components that set use_sp_lighting_only, USpSceneCaptureComponent2D renders LightingOnlyOverride with
+# For components that set use_sp_lighting_only_rendering, USpSceneCaptureComponent2D renders LightingOnlyOverride with
 # SpLightingOnlyRenderer instead of Unreal's default lighting-only path. We don't disable Materials, so masked materials
 # keep their opacity masks. LightingOnlyOverride makes Unreal's renderer replace the diffuse color, but not the base
 # color stored in the GBuffer, and the subsurface recombine pass reads the stored base color directly, so materials that
@@ -177,8 +180,8 @@ engine_show_flag_settings["lighting_only_diffuse_color"] = \
 # stored base color after the base pass, see SpLightingOnlyRenderer::overwriteGBufferMaterialsWithLightingOnlyMaterial_RenderThread(...).
 # Unreal's renderer lights translucent surfaces in a separate forward pass, with different lighting than opaque
 # surfaces, and blends them with the surfaces behind them, so we disable Translucency. SpLightingOnlyRenderer can draw
-# translucent surfaces into the GBuffer as opaque lit surfaces instead, but FSpLightingOnlyRenderSettings::TranslucentOpacityThreshold
-# defaults to 1.0, which discards every translucent pixel, so the surfaces behind them are lit instead (see SpLightingOnlyRenderer::drawTranslucentSurfacesIntoGBuffer_RenderThread(...)).
+# translucent surfaces into the GBuffer as opaque lit surfaces instead, but we set FSpLightingOnlyRenderSettings::TranslucentOpacityThreshold
+# to 1.0 above, which discards every translucent pixel, so the surfaces behind them are lit instead (see SpLightingOnlyRenderer::drawTranslucentSurfacesIntoGBuffer_RenderThread(...)).
 #
 
 engine_show_flag_settings["sp_lighting_only"] = \
@@ -423,6 +426,17 @@ engine_show_flag_settings["disable_all_except_post_processing_material"] = \
 # scheme, and we use Float32 to preserve the decoded values exactly.
 #
 
+#
+# Resolve to opaque
+#
+# For components that set use_sp_resolve_to_opaque_rendering, USpSceneCaptureComponent2D resolves translucent surfaces
+# and hair strands to opaque before post-process materials read the scene textures that scene_texture identifies, so
+# each pixel describes a single surface, see SpResolveToOpaqueRenderer. We set use_sp_resolve_to_opaque_rendering for
+# every component that reads scene depth, the GBuffer, or custom stencil, but not for components that read
+# PostProcessInput2 (i.e., scene color), which isn't resolved, or for lighting-only and proxy ID components, which can't
+# be combined with it.
+#
+
 blueprint_desc = \
 {
     "blueprint_name": "BP_CameraSensor",
@@ -444,6 +458,22 @@ blueprint_desc = \
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA8_SRGB
         },
         {
+            "name": "base_color_as_stored_in_gbuffer",
+            "width": width*spatial_supersampling_factor,
+            "height": height*spatial_supersampling_factor,
+            "fov_angle": fov_angle,
+            "num_channels_per_pixel": 4,
+            "channel_data_type": unreal.SpArrayDataType.U_INT8, # lossless because the GBuffer stores this value as an 8-bit linear value
+            "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
+            "scene_texture": unreal.SpSceneTexture.BASE_COLOR_AS_STORED_IN_G_BUFFER,
+            "use_sp_resolve_to_opaque_rendering": True,
+            "show_flag_settings": engine_show_flag_settings["disable_all_except_post_processing_material"],
+            "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA8,
+            "texture_render_target_srgb": False,
+            "texture_render_target_force_linear_gamma": True,
+            "texture_render_target_gamma": 1.0
+        },
+        {
             "name": "custom_stencil",
             "width": width,
             "height": height,
@@ -451,7 +481,8 @@ blueprint_desc = \
             "num_channels_per_pixel": 1,
             "channel_data_type": unreal.SpArrayDataType.U_INT8,
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
-            "material_path": "/SpContent/Materials/PPM_CustomStencil",
+            "scene_texture": unreal.SpSceneTexture.CUSTOM_STENCIL,
+            "use_sp_resolve_to_opaque_rendering": True,
             "show_flag_settings": engine_show_flag_settings["disable_all_except_post_processing_material"],
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_R8
         },
@@ -463,7 +494,7 @@ blueprint_desc = \
             "num_channels_per_pixel": 4,
             "channel_data_type": unreal.SpArrayDataType.FLOAT16,
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
-            "material_path": "/SpContent/Materials/PPM_PostProcessInput2",
+            "scene_texture": unreal.SpSceneTexture.POST_PROCESS_INPUT2,
             "use_scene_post_process_volumes": False,
             "dynamic_global_illumination_method": unreal.DynamicGlobalIlluminationMethod.LUMEN,
             "reflection_method": unreal.ReflectionMethod.LUMEN,
@@ -473,13 +504,14 @@ blueprint_desc = \
         },
         {
             "name": "diffuse_color",
-            "width": width*spatial_supersampling_factor,
-            "height": height*spatial_supersampling_factor,
+            "width": width,
+            "height": height,
             "fov_angle": fov_angle,
             "num_channels_per_pixel": 4,
             "channel_data_type": unreal.SpArrayDataType.FLOAT32,
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
-            "material_path": "/SpContent/Materials/PPM_DiffuseColor",
+            "scene_texture": unreal.SpSceneTexture.DIFFUSE_COLOR,
+            "use_sp_resolve_to_opaque_rendering": True,
             "show_flag_settings": engine_show_flag_settings["disable_all_except_post_processing_material"],
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA32F
         },
@@ -491,7 +523,7 @@ blueprint_desc = \
             "num_channels_per_pixel": 4,
             "channel_data_type": unreal.SpArrayDataType.FLOAT16,
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
-            "material_path": "/SpContent/Materials/PPM_PostProcessInput2",
+            "scene_texture": unreal.SpSceneTexture.POST_PROCESS_INPUT2,
             "use_scene_post_process_volumes": False,
             "dynamic_global_illumination_method": unreal.DynamicGlobalIlluminationMethod.LUMEN,
             "reflection_method": unreal.ReflectionMethod.LUMEN,
@@ -521,7 +553,7 @@ blueprint_desc = \
             "num_channels_per_pixel": 4,
             "channel_data_type": unreal.SpArrayDataType.FLOAT32,
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
-            "material_path": "/SpContent/Materials/PPM_DiffuseColor",
+            "scene_texture": unreal.SpSceneTexture.DIFFUSE_COLOR,
             "show_flag_settings": engine_show_flag_settings["lighting_only_diffuse_color"],
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA32F
         },
@@ -533,7 +565,7 @@ blueprint_desc = \
             "num_channels_per_pixel": 4,
             "channel_data_type": unreal.SpArrayDataType.FLOAT16,
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
-            "material_path": "/SpContent/Materials/PPM_PostProcessInput2",
+            "scene_texture": unreal.SpSceneTexture.POST_PROCESS_INPUT2,
             "use_scene_post_process_volumes": False,
             "dynamic_global_illumination_method": unreal.DynamicGlobalIlluminationMethod.LUMEN,
             "reflection_method": unreal.ReflectionMethod.LUMEN,
@@ -549,19 +581,21 @@ blueprint_desc = \
             "num_channels_per_pixel": 1,
             "channel_data_type": unreal.SpArrayDataType.U_INT8, # lossless because the GBuffer stores this value as an 8-bit linear value
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
-            "material_path": "/SpContent/Materials/PPM_MaterialAO",
+            "scene_texture": unreal.SpSceneTexture.MATERIAL_AO,
+            "use_sp_resolve_to_opaque_rendering": True,
             "show_flag_settings": engine_show_flag_settings["disable_all_except_post_processing_material"],
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_R8
         },
         {
             "name": "metallic",
-            "width": width,
-            "height": height,
+            "width": width*spatial_supersampling_factor,
+            "height": height*spatial_supersampling_factor,
             "fov_angle": fov_angle,
             "num_channels_per_pixel": 1,
             "channel_data_type": unreal.SpArrayDataType.U_INT8, # lossless because the GBuffer stores this value as an 8-bit linear value
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
-            "material_path": "/SpContent/Materials/PPM_Metallic",
+            "scene_texture": unreal.SpSceneTexture.METALLIC,
+            "use_sp_resolve_to_opaque_rendering": True,
             "show_flag_settings": engine_show_flag_settings["disable_all_except_post_processing_material"],
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_R8
         },
@@ -573,7 +607,8 @@ blueprint_desc = \
             "num_channels_per_pixel": 1,
             "channel_data_type": unreal.SpArrayDataType.U_INT8, # lossless because the GBuffer stores this value as an 8-bit linear value
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
-            "material_path": "/SpContent/Materials/PPM_Roughness",
+            "scene_texture": unreal.SpSceneTexture.ROUGHNESS,
+            "use_sp_resolve_to_opaque_rendering": True,
             "show_flag_settings": engine_show_flag_settings["disable_all_except_post_processing_material"],
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_R8
         },
@@ -585,7 +620,8 @@ blueprint_desc = \
             "num_channels_per_pixel": 1,
             "channel_data_type": unreal.SpArrayDataType.FLOAT32,
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
-            "material_path": "/SpContent/Materials/PPM_SceneDepth",
+            "scene_texture": unreal.SpSceneTexture.SCENE_DEPTH,
+            "use_sp_resolve_to_opaque_rendering": True,
             "show_flag_settings": engine_show_flag_settings["disable_all_except_post_processing_material"],
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_R32F
         },
@@ -597,7 +633,8 @@ blueprint_desc = \
             "num_channels_per_pixel": 1,
             "channel_data_type": unreal.SpArrayDataType.FLOAT32,
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
-            "material_path": "/SpContent/Materials/PPM_SpDepthMeters",
+            "scene_texture": unreal.SpSceneTexture.SP_DEPTH_METERS,
+            "use_sp_resolve_to_opaque_rendering": True,
             "show_flag_settings": engine_show_flag_settings["disable_all_except_post_processing_material"],
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_R32F
         },
@@ -609,8 +646,8 @@ blueprint_desc = \
             "num_channels_per_pixel": 4,
             "channel_data_type": unreal.SpArrayDataType.FLOAT32,
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
-            "material_path": "/SpContent/Materials/PPM_DiffuseColor",
-            "use_sp_lighting_only": True,
+            "scene_texture": unreal.SpSceneTexture.DIFFUSE_COLOR,
+            "use_sp_lighting_only_rendering": True,
             "lighting_only_render_settings": sp_lighting_only_render_settings,
             "show_flag_settings": engine_show_flag_settings["sp_lighting_only_diffuse_color"],
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA32F
@@ -623,8 +660,8 @@ blueprint_desc = \
             "num_channels_per_pixel": 4,
             "channel_data_type": unreal.SpArrayDataType.FLOAT16,
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
-            "material_path": "/SpContent/Materials/PPM_PostProcessInput2",
-            "use_sp_lighting_only": True,
+            "scene_texture": unreal.SpSceneTexture.POST_PROCESS_INPUT2,
+            "use_sp_lighting_only_rendering": True,
             "lighting_only_render_settings": sp_lighting_only_render_settings,
             "use_scene_post_process_volumes": False,
             "dynamic_global_illumination_method": unreal.DynamicGlobalIlluminationMethod.LUMEN,
@@ -693,7 +730,8 @@ blueprint_desc = \
             "num_channels_per_pixel": 4,
             "channel_data_type": unreal.SpArrayDataType.FLOAT32,
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
-            "material_path": "/SpContent/Materials/PPM_SpViewNormal",
+            "scene_texture": unreal.SpSceneTexture.SP_VIEW_NORMAL,
+            "use_sp_resolve_to_opaque_rendering": True,
             "show_flag_settings": engine_show_flag_settings["disable_all_except_post_processing_material"],
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA32F
         },
@@ -705,7 +743,8 @@ blueprint_desc = \
             "num_channels_per_pixel": 4,
             "channel_data_type": unreal.SpArrayDataType.FLOAT32,
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
-            "material_path": "/SpContent/Materials/PPM_SpWorldPosition",
+            "scene_texture": unreal.SpSceneTexture.SP_WORLD_POSITION,
+            "use_sp_resolve_to_opaque_rendering": True,
             "show_flag_settings": engine_show_flag_settings["disable_all_except_post_processing_material"],
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA32F
         },
@@ -717,7 +756,8 @@ blueprint_desc = \
             "num_channels_per_pixel": 1,
             "channel_data_type": unreal.SpArrayDataType.U_INT8, # lossless because the GBuffer stores this value as an 8-bit linear value
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
-            "material_path": "/SpContent/Materials/PPM_SpecularForLighting",
+            "scene_texture": unreal.SpSceneTexture.SPECULAR_FOR_LIGHTING,
+            "use_sp_resolve_to_opaque_rendering": True,
             "show_flag_settings": engine_show_flag_settings["disable_all_except_post_processing_material"],
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_R8
         },
@@ -729,7 +769,8 @@ blueprint_desc = \
             "num_channels_per_pixel": 4,
             "channel_data_type": unreal.SpArrayDataType.FLOAT16,
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
-            "material_path": "/SpContent/Materials/PPM_WorldNormal",
+            "scene_texture": unreal.SpSceneTexture.WORLD_NORMAL,
+            "use_sp_resolve_to_opaque_rendering": True,
             "show_flag_settings": engine_show_flag_settings["disable_all_except_post_processing_material"],
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA16F
         }
@@ -799,18 +840,20 @@ if __name__ == "__main__":
 
         # SpSceneCaptureComponent2D properties (optional)
 
-        if "material_path" in component_desc:
-            material = unreal.load_asset(name=component_desc["material_path"])
-            sp_scene_capture_component_2d.set_editor_property(name="material", value=material)
+        if "scene_texture" in component_desc:
+            sp_scene_capture_component_2d.set_editor_property(name="scene_texture", value=component_desc["scene_texture"])
 
         if "proxy_mesh_component_manager_class" in component_desc:
             sp_scene_capture_component_2d.set_editor_property(name="proxy_mesh_component_manager_class", value=component_desc["proxy_mesh_component_manager_class"])
 
-        if "use_sp_lighting_only" in component_desc:
-            sp_scene_capture_component_2d.set_editor_property(name="use_sp_lighting_only", value=component_desc["use_sp_lighting_only"])
+        if "use_sp_lighting_only_rendering" in component_desc:
+            sp_scene_capture_component_2d.set_editor_property(name="use_sp_lighting_only_rendering", value=component_desc["use_sp_lighting_only_rendering"])
 
         if "lighting_only_render_settings" in component_desc:
             sp_scene_capture_component_2d.set_editor_property(name="lighting_only_render_settings", value=component_desc["lighting_only_render_settings"])
+
+        if "use_sp_resolve_to_opaque_rendering" in component_desc:
+            sp_scene_capture_component_2d.set_editor_property(name="use_sp_resolve_to_opaque_rendering", value=component_desc["use_sp_resolve_to_opaque_rendering"])
 
         if "use_scene_post_process_volumes" in component_desc:
             sp_scene_capture_component_2d.set_editor_property(name="use_scene_post_process_volumes", value=component_desc["use_scene_post_process_volumes"])

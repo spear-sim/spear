@@ -13,6 +13,8 @@
 #include <memory>  // std::construct_at, std::destroy_at, std::make_unique
 #include <numeric> // std::accumulate
 #include <ranges>  // std::views::filter, std::views::transform
+#include <set>
+#include <string>
 #include <utility> // std::move, std::pair, std::swap
 #include <vector>
 
@@ -31,6 +33,8 @@
 #include <HAL/IConsoleManager.h>           // ECVF_SetByCode
 #include <Interfaces/Interface_PostProcessVolume.h>
 #include <Math/Color.h>                    // FLinearColor
+#include <Materials/MaterialInterface.h>    // UMaterialInterface
+#include <MaterialSceneTextureId.h>         // ESceneTextureId
 #include <Math/UnrealMathUtility.h>        // FMath
 #include <PostProcess/PostProcessInputs.h> // FPostProcessingInputs
 #include <RenderGraphBuilder.h>            // FRDGBuilder
@@ -46,7 +50,7 @@
 #include <Templates/RefCounting.h>         // TRefCountPtr
 #include <Templates/SharedPointer.h>       // TSharedPtr
 #include <TextureResource.h>               // FTextureRenderTargetResource
-#include <UObject/UObjectGlobals.h>        // NewObject
+#include <UObject/UObjectGlobals.h>        // LoadObject, NewObject
 
 // private headers need custom include paths in SpModuleRules.Build.cs
 #include <SceneRendering.h> // FViewFamilyInfo
@@ -62,12 +66,12 @@
 #include "SpCore/SpFuncComponent.h"
 #include "SpCore/SpProxyIdRenderer.h"
 #include "SpCore/SpProxyMeshComponentManager.h"
+#include "SpCore/SpRendererUtils.h"
+#include "SpCore/SpResolveToOpaqueRenderer.h"
 #include "SpCore/SpSceneViewExtension.h"
 #include "SpCore/Std.h"
 #include "SpCore/Unreal.h"
 #include "SpCore/UnrealUtils.h"
-
-class UMaterialInterface;
 
 USpSceneCaptureComponent2D::USpSceneCaptureComponent2D()
 {
@@ -113,6 +117,32 @@ void USpSceneCaptureComponent2D::UpdateSceneCaptureContents(FSceneInterface* sce
     // and our worldTickEndHandler(...), so we dispatch to our hit proxy pass here (see HitProxyIdRenderer::renderHitProxies(...)
     // in HitProxyIdRenderer.cpp).
 
+    if (IsInitialized() && constant_render_state_.need_sp_resolve_to_opaque_rendering_) {
+
+        // getOutputBuffers(...) reads console variables, so we call it here on the game thread.
+        FSpResolveToOpaqueRenderSettings sp_resolve_to_opaque_render_settings = ResolveToOpaqueRenderSettings;
+        std::set<SpResolveToOpaqueBufferId> sp_resolve_to_opaque_output_buffers = SpResolveToOpaqueRenderer::getOutputBuffers(
+            constant_render_state_.sp_resolve_to_opaque_scene_textures_, sp_resolve_to_opaque_render_settings);
+
+        ENQUEUE_RENDER_COMMAND(SpUpdateResolveToOpaqueRenderState)([this, sp_resolve_to_opaque_render_settings, sp_resolve_to_opaque_output_buffers]
+            (FRHICommandListImmediate& rhi_command_list_immediate) -> void {
+                SP_ASSERT(dynamic_render_state_rt_.initialized_);
+                SpResolveToOpaqueRenderer::updateSpResolveToOpaqueRenderState_RenderThread(
+                    rhi_command_list_immediate, dynamic_render_state_rt_.sp_resolve_to_opaque_render_state_, sp_resolve_to_opaque_render_settings, sp_resolve_to_opaque_output_buffers);
+            });
+    }
+
+    if (IsInitialized() && constant_render_state_.need_sp_lighting_only_rendering_) {
+
+        FSpLightingOnlyRenderSettings sp_lighting_only_render_settings = LightingOnlyRenderSettings;
+
+        ENQUEUE_RENDER_COMMAND(SpUpdateLightingOnlyRenderState)([this, sp_lighting_only_render_settings]
+            (FRHICommandListImmediate& rhi_command_list_immediate) -> void {
+                SP_ASSERT(dynamic_render_state_rt_.initialized_);
+                SpLightingOnlyRenderer::updateSpLightingOnlyRenderState_RenderThread(rhi_command_list_immediate, dynamic_render_state_rt_.sp_lighting_only_render_state_, sp_lighting_only_render_settings);
+            });
+    }
+
     // Our proxy mesh component manager adds and removes the components that we need to render as it ticks, e.g., when a
     // groom component is spawned or becomes allowed, so we rebuild our show-only lists from the manager's current lists
     // before every capture. The render thread can't access these components, so we also key each component's proxy IDs
@@ -149,23 +179,11 @@ void USpSceneCaptureComponent2D::UpdateSceneCaptureContents(FSceneInterface* sce
         }
 
         FSpProxyIdRenderSettings sp_proxy_id_render_settings = ProxyIdRenderSettings;
-        sp_proxy_id_render_settings.skip_unmapped_hair_groups_ = false;
 
         ENQUEUE_RENDER_COMMAND(SpUpdateProxyIdRenderState)(
             [this, show_only_components_desc = std::move(show_only_components_desc), sp_proxy_id_render_settings] (FRHICommandListImmediate& rhi_command_list_immediate) mutable -> void {
                 SP_ASSERT(dynamic_render_state_rt_.initialized_);
                 SpProxyIdRenderer::updateSpProxyIdRenderState_RenderThread(rhi_command_list_immediate, dynamic_render_state_rt_.sp_proxy_id_render_state_, std::move(show_only_components_desc), sp_proxy_id_render_settings);
-            });
-    }
-
-    if (IsInitialized() && constant_render_state_.need_sp_lighting_only_rendering_) {
-
-        FSpLightingOnlyRenderSettings sp_lighting_only_render_settings = LightingOnlyRenderSettings;
-
-        ENQUEUE_RENDER_COMMAND(SpUpdateLightingOnlyRenderState)([this, sp_lighting_only_render_settings]
-            (FRHICommandListImmediate& rhi_command_list_immediate) -> void {
-                SP_ASSERT(dynamic_render_state_rt_.initialized_);
-                SpLightingOnlyRenderer::updateSpLightingOnlyRenderState_RenderThread(rhi_command_list_immediate, dynamic_render_state_rt_.sp_lighting_only_render_state_, sp_lighting_only_render_settings);
             });
     }
 
@@ -214,19 +232,20 @@ void USpSceneCaptureComponent2D::Initialize()
     // for the rest of this function, so our resources are guaranteed to be consistent with it.
     //
 
-    constant_render_state_.width_                           = Width;
-    constant_render_state_.height_                          = Height;
-    constant_render_state_.buffering_mode_                  = BufferingMode;
-    constant_render_state_.read_primary_pixel_data_         = bReadPrimaryPixelData;
-    constant_render_state_.use_shared_memory_               = bUseSharedMemory;
-    constant_render_state_.read_pixel_data_                 = bReadPixelData;
-    constant_render_state_.capture_every_frame_             = bCaptureEveryFrame;
-    constant_render_state_.print_frame_time_every_frame_    = bPrintFrameTimeEveryFrame;
-    constant_render_state_.read_pixels_every_frame_         = bReadPixelsEveryFrame;
-    constant_render_state_.need_scene_view_extension_       = needSceneViewExtension();
-    constant_render_state_.need_sp_proxy_id_rendering_      = needSpProxyIdRendering();
-    constant_render_state_.need_sp_lighting_only_rendering_ = needSpLightingOnlyRendering();
-    constant_render_state_.need_hit_proxy_id_rendering_     = needHitProxyIdRendering();
+    constant_render_state_.width_                               = Width;
+    constant_render_state_.height_                              = Height;
+    constant_render_state_.buffering_mode_                      = BufferingMode;
+    constant_render_state_.read_primary_pixel_data_             = bReadPrimaryPixelData;
+    constant_render_state_.use_shared_memory_                   = bUseSharedMemory;
+    constant_render_state_.read_pixel_data_                     = bReadPixelData;
+    constant_render_state_.capture_every_frame_                 = bCaptureEveryFrame;
+    constant_render_state_.print_frame_time_every_frame_        = bPrintFrameTimeEveryFrame;
+    constant_render_state_.read_pixels_every_frame_             = bReadPixelsEveryFrame;
+    constant_render_state_.need_scene_view_extension_           = needSceneViewExtension();
+    constant_render_state_.need_hit_proxy_id_rendering_         = needHitProxyIdRendering();
+    constant_render_state_.need_sp_resolve_to_opaque_rendering_ = needSpResolveToOpaqueRendering();
+    constant_render_state_.need_sp_lighting_only_rendering_     = needSpLightingOnlyRendering();
+    constant_render_state_.need_sp_proxy_id_rendering_          = needSpProxyIdRendering();
 
     for (auto& name : UserSceneTextureNames) {
         SP_ASSERT(UserSceneTextureMaterialDescs.Contains(name));
@@ -239,6 +258,22 @@ void USpSceneCaptureComponent2D::Initialize()
         user_scene_texture_desc.resolution_divisor_width_  = user_scene_texture_material_desc.ResolutionDivisorWidth;
         user_scene_texture_desc.resolution_divisor_height_ = user_scene_texture_material_desc.ResolutionDivisorHeight;
         Std::insert(constant_render_state_.user_scene_texture_descs_, Unreal::toStdString(name), std::move(user_scene_texture_desc));
+    }
+
+    // We resolve the scene textures that our post-process materials read, see the comments above Material and
+    // bUseSpResolveToOpaqueRendering in SpSceneCaptureComponent2D.h.
+    if (constant_render_state_.need_sp_resolve_to_opaque_rendering_) {
+        for (auto scene_texture : MaterialSceneTextures) {
+            constant_render_state_.sp_resolve_to_opaque_scene_textures_.insert(scene_texture.GetValue());
+        }
+        std::vector<std::string> names = Std::keys(constant_render_state_.user_scene_texture_descs_);
+        if (SceneTexture != ESpSceneTexture::None) {
+            names.push_back(Unreal::getStringFromEnumValue(SceneTexture));
+        }
+        for (auto& name : names) {
+            std::set<ESceneTextureId> scene_textures = SpRendererUtils::getSceneTextures(name);
+            constant_render_state_.sp_resolve_to_opaque_scene_textures_.insert(scene_textures.begin(), scene_textures.end());
+        }
     }
 
     // By default (r.HairStrands.WriteGBufferData=1), hair strands only write a dummy normal and shading model into the GBuffer,
@@ -270,6 +305,19 @@ void USpSceneCaptureComponent2D::Initialize()
     // Now that constant_render_state_ is filled in, perform as much early state validation as possible.
     //
 
+    // See the comment above Material in SpSceneCaptureComponent2D.h. We use this local variable instead of Material
+    // for the rest of this function, so we never modify Material.
+    UMaterialInterface* material = Material;
+    if (!Material) {
+        SP_ASSERT(MaterialSceneTextures.IsEmpty());
+    }
+    if (SceneTexture != ESpSceneTexture::None) {
+        SP_ASSERT(!Material);
+        std::string path = SpRendererUtils::getMaterialPath(Unreal::getStringFromEnumValue(SceneTexture));
+        material = LoadObject<UMaterialInterface>(nullptr, Unreal::toTCharPtr(path));
+        SP_ASSERT(material);
+    }
+
     // Orthographic tiling renders one tile per frame, and advancing to the next tile is implemented in USceneCaptureComponent2D::TickComponent(...),
     // which we skip (see TickComponent(...) above).
     if (ProjectionType == ECameraProjectionMode::Orthographic) {
@@ -279,7 +327,7 @@ void USpSceneCaptureComponent2D::Initialize()
     // Our camera sensor blueprints read some GBuffer values (e.g., Metallic, Roughness) using UInt8, which is only
     // lossless if the GBuffer stores these values as 8-bit unorm values. This is the case for the default r.GBufferFormat=1,
     // but not for r.GBufferFormat=5, which stores these values as 16-bit floats (see FetchLegacyGBufferInfo(...) in Engine/Source/Runtime/RenderCore/Private/GBufferInfo.cpp).
-    if (Material && ChannelDataType == ESpArrayDataType::UInt8) {
+    if (material && ChannelDataType == ESpArrayDataType::UInt8) {
         int gbuffer_format = Unreal::getConsoleVariableValueAsInt("r.GBufferFormat");
         if (gbuffer_format != 1) {
             SP_LOG("WARNING: r.GBufferFormat is ", gbuffer_format, " (expected 1), so reading GBuffer values using UInt8 may lose precision.");
@@ -295,7 +343,8 @@ void USpSceneCaptureComponent2D::Initialize()
         SP_ASSERT(GIsEditor); // hit proxies are only allocated in the editor, see FScene::RequiresHitProxies() in Engine/Source/Runtime/Renderer/Private/RendererScene.cpp
         SP_ASSERT(constant_render_state_.buffering_mode_ != ESpBufferingMode::DoubleBuffered);
         SP_ASSERT(constant_render_state_.user_scene_texture_descs_.empty());
-        SP_ASSERT(!Material);
+        SP_ASSERT(!material);
+        SP_ASSERT(!constant_render_state_.need_sp_resolve_to_opaque_rendering_);
         SP_ASSERT(!constant_render_state_.need_sp_proxy_id_rendering_);
 
         // Translucent primitives are included in the hit proxy pass if the user has enabled the global "Allow Select
@@ -314,9 +363,14 @@ void USpSceneCaptureComponent2D::Initialize()
         }
     }
 
+    // SpResolveToOpaqueRenderer modifies scene depth and the GBuffer after the base pass, so it would interfere with
+    // SpLightingOnlyRenderer and with rendering proxy IDs.
+    SP_ASSERT(!(constant_render_state_.need_sp_resolve_to_opaque_rendering_ && constant_render_state_.need_sp_lighting_only_rendering_));
+    SP_ASSERT(!(constant_render_state_.need_sp_resolve_to_opaque_rendering_ && constant_render_state_.need_sp_proxy_id_rendering_));
+
     // When the LightingOnlyOverride show flag is enabled, we modify scene color, scene depth, and the GBuffer after
-    // the base pass (see SpLightingOnlyRenderer), which would interfere with rendering proxy IDs.
-    SP_ASSERT(!(constant_render_state_.need_sp_proxy_id_rendering_ && constant_render_state_.need_sp_lighting_only_rendering_));
+    // the base pass (see SpLightingOnlyRenderer), which would also interfere with rendering proxy IDs.
+    SP_ASSERT(!(constant_render_state_.need_sp_lighting_only_rendering_ && constant_render_state_.need_sp_proxy_id_rendering_));
 
     //
     // TextureTarget
@@ -371,8 +425,8 @@ void USpSceneCaptureComponent2D::Initialize()
 
     SavedState.WeightedBlendables = PostProcessSettings.WeightedBlendables; // save the user's state that we modify below, so Terminate() can restore it exactly
 
-    if (Material) {
-        PostProcessSettings.AddBlendable(Material, 1.0f); // updates WeightedBlendables
+    if (material) {
+        PostProcessSettings.AddBlendable(material, 1.0f); // updates WeightedBlendables
     }
 
     //
@@ -842,18 +896,27 @@ void USpSceneCaptureComponent2D::postRenderBasePassDeferred_RenderThread(FRDGBui
     SP_ASSERT(dynamic_render_state_rt_.initialized_);
     SP_ASSERT(view.Family);
 
-    if (constant_render_state_.need_sp_proxy_id_rendering_) {
-        SpProxyIdRenderer::postRenderBasePassDeferred_RenderThread(graph_builder, view, render_targets, dynamic_render_state_rt_.sp_proxy_id_render_state_);
+    if (constant_render_state_.need_sp_resolve_to_opaque_rendering_) {
+        SpResolveToOpaqueRenderer::postRenderBasePassDeferred_RenderThread(graph_builder, view, dynamic_render_state_rt_.sp_resolve_to_opaque_render_state_);
     }
 
     if (constant_render_state_.need_sp_lighting_only_rendering_) {
         SpLightingOnlyRenderer::postRenderBasePassDeferred_RenderThread(graph_builder, view, dynamic_render_state_rt_.sp_lighting_only_render_state_);
+    }
+
+    if (constant_render_state_.need_sp_proxy_id_rendering_) {
+        SpProxyIdRenderer::postRenderBasePassDeferred_RenderThread(graph_builder, view, render_targets, dynamic_render_state_rt_.sp_proxy_id_render_state_);
     }
 }
 
 void USpSceneCaptureComponent2D::prePostProcessPass_RenderThread(FRDGBuilder& graph_builder, const FSceneView& view, const FPostProcessingInputs& inputs)
 {
     SP_ASSERT(dynamic_render_state_rt_.initialized_);
+
+    if (constant_render_state_.need_sp_resolve_to_opaque_rendering_) {
+        SpResolveToOpaqueRenderer::prePostProcessPass_RenderThread(graph_builder, view, inputs, dynamic_render_state_rt_.sp_resolve_to_opaque_render_state_);
+    }
+
     if (constant_render_state_.need_sp_proxy_id_rendering_) {
         SpProxyIdRenderer::prePostProcessPass_RenderThread(graph_builder, view, inputs, dynamic_render_state_rt_.sp_proxy_id_render_state_);
     }
@@ -962,22 +1025,27 @@ void USpSceneCaptureComponent2D::postRenderViewFamily_RenderThread(FRDGBuilder& 
 
 bool USpSceneCaptureComponent2D::needSceneViewExtension() const
 {
-    return BufferingMode == ESpBufferingMode::DoubleBuffered || !UserSceneTextureNames.IsEmpty() || showFlagsNeedSceneViewExtension() || needSpProxyIdRendering();
-}
-
-bool USpSceneCaptureComponent2D::needSpProxyIdRendering() const
-{
-    return ProxyMeshComponentManagerClass.Get() != nullptr;
-}
-
-bool USpSceneCaptureComponent2D::needSpLightingOnlyRendering() const
-{
-    return bUseSpLightingOnly && showFlagsNeedSpLightingOnlyRendering();
+    return BufferingMode == ESpBufferingMode::DoubleBuffered || !UserSceneTextureNames.IsEmpty() || showFlagsNeedSceneViewExtension() || needSpResolveToOpaqueRendering() || needSpProxyIdRendering();
 }
 
 bool USpSceneCaptureComponent2D::needHitProxyIdRendering() const
 {
     return showFlagsNeedHitProxyRendering();
+}
+
+bool USpSceneCaptureComponent2D::needSpResolveToOpaqueRendering() const
+{
+    return bUseSpResolveToOpaqueRendering;
+}
+
+bool USpSceneCaptureComponent2D::needSpLightingOnlyRendering() const
+{
+    return bUseSpLightingOnlyRendering && showFlagsNeedSpLightingOnlyRendering();
+}
+
+bool USpSceneCaptureComponent2D::needSpProxyIdRendering() const
+{
+    return ProxyMeshComponentManagerClass.Get() != nullptr;
 }
 
 bool USpSceneCaptureComponent2D::showFlagsNeedSceneViewExtension() const
@@ -1000,6 +1068,17 @@ bool USpSceneCaptureComponent2D::showFlagsNeedSceneViewExtension() const
             std::views::transform([&setting_names_that_need_sve_when_disabled](const auto& name) { return Std::contains(setting_names_that_need_sve_when_disabled, name); }));
 }
 
+bool USpSceneCaptureComponent2D::showFlagsNeedHitProxyRendering() const
+{
+    std::vector<FEngineShowFlagsSetting> show_flag_settings = Unreal::toStdVector(GetShowFlagSettings());
+
+    return
+        Std::any(
+            show_flag_settings |
+            std::views::filter([](const auto& setting) { return setting.Enabled; }) |
+            std::views::transform([](const auto& setting) { return Unreal::toStdString(setting.ShowFlagName) == "HitProxies"; }));
+}
+
 bool USpSceneCaptureComponent2D::showFlagsNeedSpLightingOnlyRendering() const
 {
     std::vector<FEngineShowFlagsSetting> show_flag_settings = Unreal::toStdVector(GetShowFlagSettings());
@@ -1015,17 +1094,6 @@ bool USpSceneCaptureComponent2D::showFlagsNeedSpLightingOnlyRendering() const
             show_flag_settings |
             std::views::filter([](const auto& setting) { return setting.Enabled; }) |
             std::views::transform([](const auto& setting) { return Unreal::toStdString(setting.ShowFlagName) == "PathTracing"; }));
-}
-
-bool USpSceneCaptureComponent2D::showFlagsNeedHitProxyRendering() const
-{
-    std::vector<FEngineShowFlagsSetting> show_flag_settings = Unreal::toStdVector(GetShowFlagSettings());
-
-    return
-        Std::any(
-            show_flag_settings |
-            std::views::filter([](const auto& setting) { return setting.Enabled; }) |
-            std::views::transform([](const auto& setting) { return Unreal::toStdString(setting.ShowFlagName) == "HitProxies"; }));
 }
 
 //

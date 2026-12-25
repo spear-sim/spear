@@ -12,6 +12,7 @@
 #include "SpCore/Assert.h"
 #include "SpCore/Log.h"
 #include "SpCore/SpStableNameManager.h"
+#include "SpCore/Unreal.h"
 #include "SpCore/UnrealUtils.h"
 
 ASpProxyComponentManager::ASpProxyComponentManager()
@@ -37,15 +38,15 @@ void ASpProxyComponentManager::BeginPlay()
 
     AActor::BeginPlay();
 
-    // If bIsInitialized is true here, it means we're in the editor, the user called Initialize(), then the
-    // user pressed play to initiate a PIE session. In this case, we need to defer initialization to Tick(...)
-    // because some actors in the PIE session might not be initialized yet.
-    if (bIsInitialized) {
+    // If we're in a PIE world and our editor world counterpart is initialized, it means the user called Initialize() in
+    // the editor, then pressed play to initiate a PIE session. In this case, we need to defer initialization to
+    // Tick(...) because some actors in the PIE session might not be initialized yet. bIsInitialized is transient, so it
+    // isn't saved with the level, but this means it isn't duplicated into the PIE world either, so we check our
+    // counterpart instead.
+    ASpProxyComponentManager* editor_world_counterpart = Unreal::getEditorWorldCounterpartActor(this);
+    if (editor_world_counterpart && editor_world_counterpart->IsInitialized()) {
         request_reinitialize_ = true;
     }
-
-    // From now on, assume we're not initialized until we have a chance to initialize in Tick(...)
-    bIsInitialized = false;
 }
 
 void ASpProxyComponentManager::EndPlay(const EEndPlayReason::Type end_play_reason)
@@ -73,11 +74,11 @@ void ASpProxyComponentManager::Tick(float delta_time)
 
     //
     // We must take care to handle the case where an ASpProxyComponentManager actor in the editor world has
-    // already been initialized, and we press play in the editor. In this case, bIsInitialized is duplicated
-    // into the PIE world, but the internal state of the ASpProxyComponentManager is not. Proxy components are
-    // marked as transient, so they are not duplicated into the PIE world either. So we re-initialize here and
-    // create new proxy components in the PIE world. We can't do this re-initialization step in BeginPlay()
-    // because there might be some actors and components that haven't been created yet.
+    // already been initialized, and we press play in the editor. In this case, BeginPlay() requests
+    // re-initialization, because the internal state of the ASpProxyComponentManager isn't duplicated into the PIE
+    // world. Proxy components are marked as transient, so they are not duplicated into the PIE world either. So we
+    // re-initialize here and create new proxy components in the PIE world. We can't do this re-initialization step in
+    // BeginPlay() because there might be some actors and components that haven't been created yet.
     //
 
     if (request_reinitialize_) {
