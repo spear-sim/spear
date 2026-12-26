@@ -70,10 +70,10 @@
 #include <VertexFactory.h>                     // FVertexFactoryType
 
 // private headers need custom include paths in SpModuleRules.Build.cs
-#include <HairStrands/HairStrandsData.h>       // FHairStrandsTiles, FHairStrandsVisibilityData
-#include <ScenePrivate.h>                      // FScene
-#include <ScenePrivateBase.h>                  // FSceneSetBitIterator
-#include <SceneRendering.h>                    // FViewFamilyInfo, FViewInfo
+#include <HairStrands/HairStrandsData.h> // FHairStrandsTiles, FHairStrandsVisibilityData
+#include <ScenePrivate.h>                // FScene
+#include <ScenePrivateBase.h>            // FSceneSetBitIterator
+#include <SceneRendering.h>              // FViewFamilyInfo, FViewInfo
 
 #include "SpCore/Assert.h"
 #include "SpCore/Log.h"
