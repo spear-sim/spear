@@ -45,7 +45,7 @@ bool CaptureViewFilter::shouldHandleView(const FSceneViewFamily* view_family, co
     // We access the protected USceneCaptureComponent::ViewStates member directly instead of calling the public
     // USceneCaptureComponent::GetViewState(...) function, because GetViewState(...) can add, allocate, or destroy view
     // states, and we don't want to modify the component when checking if it owns a view.
-    TIndirectArray<FSceneViewStateReference>& component_view_states = SP_PROTECTED_MEMBER_VARIABLE(USceneCaptureComponent, ViewStates)(scene_capture_component_);
+    TIndirectArray<FSceneViewStateReference>& component_view_states = SP_ACCESS_PROTECTED_MEMBER(USceneCaptureComponent, ViewStates)(scene_capture_component_);
     for (int32 i = 0; i < component_view_states.Num(); i++) {
         FSceneViewStateInterface* component_view_state = component_view_states[i].GetReference();
         if (component_view_state) {

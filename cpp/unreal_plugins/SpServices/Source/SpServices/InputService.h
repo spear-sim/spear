@@ -43,7 +43,7 @@ public:
                 SP_ASSERT(input_component_ptr);
 
                 // APawn::SetupPlayerInputComponent(...) is protected.
-                SP_PROTECTED_MEMBER_FUNCTION(APawn, SetupPlayerInputComponent)(pawn_ptr, input_component_ptr);
+                SP_ACCESS_PROTECTED_MEMBER(APawn, SetupPlayerInputComponent)(pawn_ptr, input_component_ptr);
             });
 
         unreal_entry_point_binder->bindFuncToExecuteOnGameThread("input_service", "inject_key_for_actor",

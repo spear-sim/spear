@@ -488,7 +488,7 @@ private:
         // FStaticMeshSceneProxyDesc::ShouldCreateNaniteProxy(...) instead, because constructing an FStaticMeshSceneProxyDesc
         // dereferences the component's FSceneInterface, which is null if the component isn't registered.
         Nanite::FMaterialAudit* nanite_materials = nullptr;
-        return SP_PROTECTED_MEMBER_FUNCTION(UStaticMeshComponent, ShouldCreateNaniteProxy)(non_proxy_component, nanite_materials);
+        return SP_ACCESS_PROTECTED_MEMBER(UStaticMeshComponent, ShouldCreateNaniteProxy)(non_proxy_component, nanite_materials);
     }
 
     static bool hasShouldCreateProxyGeometryTag(const UActorComponent* non_proxy_component)
