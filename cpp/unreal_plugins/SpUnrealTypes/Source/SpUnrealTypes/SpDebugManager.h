@@ -69,29 +69,29 @@ public:
     // CALLED for an existing PIE-world object, when pressing play (SpFuncComponent is set to nullptr initially, and then is set to a new USpFuncComponent* not owned by any other actor)
     ASpDebugManager()
     {
-        // SP_LOG_CURRENT_FUNCTION();
+        SP_LOG_CURRENT_FUNCTION();
 
         SpFuncComponent = UnrealUtils::createSceneComponentInsideOwnerConstructor<USpFuncComponent>(this, "sp_func_component");
         SP_ASSERT(SpFuncComponent);
     }
 
     // CALLED for the CDO
-    // CALLED for a newly removed editor-world object, when removing the object from the map (but only called when the map is unloaded)
-    // CALLED for an existing editor-world object, when unloading the map
+    // CALLED for a newly removed editor-world object, when removing the object from the map (but only called when the map is unloaded, and at this point, SpFuncComponent is nullptr)
+    // CALLED for an existing editor-world object, when unloading the map (at this point, SpFuncComponent points to the USpFuncComponent* from the constructor)
     // CALLED for an existing PIE-world object, when pressing stop
     ~ASpDebugManager() override
     {
-        // SP_LOG_CURRENT_FUNCTION();
+        SP_LOG_CURRENT_FUNCTION();
     }
 
     // AActor interface
     // CALLED for the CDO
     // CALLED for a newly added editor-world object, when adding the object to a map
     // CALLED for an existing editor-world object, when loading the map
-    // CALLED for an existing PIE-world object, when pressing play (at this point, SpFuncComponent points to the USpFuncComponent* owned by the CDO)
+    // CALLED for an existing PIE-world object, when pressing play (at this point, SpFuncComponent points to the new USpFuncComponent* from the constructor)
     void PostInitProperties() override
     {
-        // SP_LOG_CURRENT_FUNCTION();
+        SP_LOG_CURRENT_FUNCTION();
 
         AActor::PostInitProperties();
     }
@@ -102,7 +102,7 @@ public:
     // NOT CALLED for an existing PIE-world object, when pressing play
     void PostActorCreated() override
     {
-        // SP_LOG_CURRENT_FUNCTION();
+        SP_LOG_CURRENT_FUNCTION();
 
         AActor::PostActorCreated();
     }
@@ -113,7 +113,7 @@ public:
     // CALLED for an existing PIE-world object, when pressing play (at this point, SpFuncComponent points to the new USpFuncComponent* from the constructor)
     void PostLoad() override
     {
-        // SP_LOG_CURRENT_FUNCTION();
+        SP_LOG_CURRENT_FUNCTION();
 
         AActor::PostLoad();
     }
@@ -124,7 +124,7 @@ public:
     // CALLED for an existing PIE-world object, when pressing play (at this point, SpFuncComponent points to the new USpFuncComponent* from the constructor)
     void BeginPlay() override
     {
-        // SP_LOG_CURRENT_FUNCTION();
+        SP_LOG_CURRENT_FUNCTION();
 
         AActor::BeginPlay();
     }
@@ -135,18 +135,18 @@ public:
     // CALLED for an existing PIE-world object, when pressing stop (at this point, SpFuncComponent points to the new USpFuncComponent* from the constructor)
     void EndPlay(const EEndPlayReason::Type end_play_reason) override
     {
-        // SP_LOG_CURRENT_FUNCTION();
+        SP_LOG_CURRENT_FUNCTION();
 
         AActor::EndPlay(end_play_reason);
     }
 
     // CALLED for the CDO
-    // CALLED for a newly removed editor-world object, when removing the object from the map (but only called when the map is unloaded)
-    // CALLED for an existing editor-world object, when unloading the map
+    // CALLED for a newly removed editor-world object, when removing the object from the map (but only called when the map is unloaded, and at this point, SpFuncComponent is nullptr)
+    // CALLED for an existing editor-world object, when unloading the map (at this point, SpFuncComponent points to the USpFuncComponent* from the constructor)
     // CALLED for an existing PIE-world object, when pressing stop (at this point, SpFuncComponent points to the new USpFuncComponent* from the constructor)
     void BeginDestroy() override
     {
-        // SP_LOG_CURRENT_FUNCTION();
+        SP_LOG_CURRENT_FUNCTION();
 
         AActor::BeginDestroy();
     }
@@ -1235,7 +1235,7 @@ private:
         InArrayOfVectors.Add(FVector(4.0, 5.0, 6.0));
     }
 
-    UPROPERTY(VisibleAnywhere, Category="SPEAR")
+    UPROPERTY(Transient, VisibleAnywhere, Category="SPEAR")
     TObjectPtr<USpFuncComponent> SpFuncComponent = nullptr;
 
     // not intended to be Blueprint-accessible

@@ -66,6 +66,8 @@ public:
     EnhancedInputService() = delete;
     EnhancedInputService(CUnrealEntryPointBinder auto* unreal_entry_point_binder)
     {
+        SP_LOG_CURRENT_FUNCTION();
+
         SP_ASSERT(unreal_entry_point_binder);
 
         unreal_entry_point_binder->bindFuncToExecuteOnGameThread("enhanced_input_service", "inject_input",
@@ -185,6 +187,11 @@ public:
                     }
                 }
             });
+    }
+
+    ~EnhancedInputService() override
+    {
+        SP_LOG_CURRENT_FUNCTION();
     }
 
     template <CUnrealEntryPointBinder TEntryPointBinder>

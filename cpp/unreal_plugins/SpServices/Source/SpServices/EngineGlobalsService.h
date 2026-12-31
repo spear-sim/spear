@@ -14,6 +14,7 @@
 #include <Misc/CoreMisc.h> // IsRunningGame
 
 #include "SpCore/Assert.h"
+#include "SpCore/Log.h"
 #include "SpCore/UnrealUtils.h"
 
 #include "SpServices/EntryPointBinder.h"
@@ -25,6 +26,8 @@ public:
     EngineGlobalsService() = delete;
     EngineGlobalsService(CUnrealEntryPointBinder auto* unreal_entry_point_binder)
     {
+        SP_LOG_CURRENT_FUNCTION();
+
         SP_ASSERT(unreal_entry_point_binder);
 
         //
@@ -87,6 +90,11 @@ public:
         unreal_entry_point_binder->bindFuncToExecuteOnGameThread("engine_globals_service", "is_async_loading", []() -> bool {
             return IsAsyncLoading();
         });
+    }
+
+    ~EngineGlobalsService() override
+    {
+        SP_LOG_CURRENT_FUNCTION();
     }
 
     template <CUnrealEntryPointBinder TEntryPointBinder>

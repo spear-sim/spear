@@ -24,7 +24,7 @@ class ASpSpectatorPawn : public ASpectatorPawn
     GENERATED_BODY()
 public:
     ASpSpectatorPawn();
-    ~ASpSpectatorPawn() = default;
+    ~ASpSpectatorPawn() override;
 
     // ASpectatorPawn interface
     void BeginPlay() override;

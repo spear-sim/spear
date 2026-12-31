@@ -851,15 +851,14 @@ class UnrealService(spear.Service):
     # Create new object
     #
 
-    def new_object(self, uclass, outer=0, name="", object_flags=None, template=0, copy_transients_from_class_defaults=False, in_instance_graph=0, external_package=0, as_handle=None, as_unreal_object=None, with_sp_funcs=None):
+    def new_object(self, uclass, outer=0, name="", object_flags=None, template=0, copy_transients_from_class_defaults=False, external_package=0, as_handle=None, as_unreal_object=None, with_sp_funcs=None):
         object_flags = object_flags if object_flags is not None else ["RF_NoFlags"]
         uclass = self.to_uclass(uclass=uclass)
         outer = spear.to_handle(obj=outer)
         template = spear.to_handle(obj=template)
-        in_instance_graph = spear.to_handle(obj=in_instance_graph)
         external_package = spear.to_handle(obj=external_package)
         convert_func = lambda result: self.to_unreal_object(obj=result, as_handle=as_handle, as_unreal_object=as_unreal_object, with_sp_funcs=with_sp_funcs)
-        return self.entry_point_caller.call_on_game_thread("new_object", convert_func, outer, uclass, name, object_flags, template, copy_transients_from_class_defaults, in_instance_graph, external_package)
+        return self.entry_point_caller.call_on_game_thread("new_object", convert_func, outer, uclass, name, object_flags, template, copy_transients_from_class_defaults, external_package)
 
     #
     # Load object and class
@@ -1632,34 +1631,42 @@ class UnrealService(spear.Service):
     # Create component
     #
 
-    def create_component(self, owner, component_name, uclass, object_flags=None, as_handle=None, as_unreal_object=None, with_sp_funcs=None):
+    def create_component(self, owner, component_name, uclass, object_flags=None, template=0, copy_transients_from_class_defaults=False, external_package=0, as_handle=None, as_unreal_object=None, with_sp_funcs=None):
         owner = spear.to_handle(obj=owner)
         uclass = self.to_uclass(uclass=uclass)
         object_flags = object_flags if object_flags is not None else ["RF_NoFlags"]
+        template = spear.to_handle(obj=template)
+        external_package = spear.to_handle(obj=external_package)
         convert_func = lambda result: self.to_unreal_object(obj=result, as_handle=as_handle, as_unreal_object=as_unreal_object, with_sp_funcs=with_sp_funcs)
-        return self.entry_point_caller.call_on_game_thread("create_component_outside_owner_constructor_by_class", convert_func, uclass, owner, component_name, object_flags)
+        return self.entry_point_caller.call_on_game_thread("create_component_outside_owner_constructor_by_class", convert_func, uclass, owner, component_name, object_flags, template, copy_transients_from_class_defaults, external_package)
 
-    def create_scene_component_for_actor(self, owner, scene_component_name, uclass, object_flags=None, as_handle=None, as_unreal_object=None, with_sp_funcs=None):
+    def create_scene_component_for_actor(self, owner, scene_component_name, uclass, object_flags=None, template=0, copy_transients_from_class_defaults=False, external_package=0, as_handle=None, as_unreal_object=None, with_sp_funcs=None):
         owner = spear.to_handle(obj=owner)
         uclass = self.to_uclass(uclass=uclass)
         object_flags = object_flags if object_flags is not None else ["RF_NoFlags"]
+        template = spear.to_handle(obj=template)
+        external_package = spear.to_handle(obj=external_package)
         convert_func = lambda result: self.to_unreal_object(obj=result, as_handle=as_handle, as_unreal_object=as_unreal_object, with_sp_funcs=with_sp_funcs)
-        return self.entry_point_caller.call_on_game_thread("create_scene_component_outside_owner_constructor_for_actor_by_class", convert_func, uclass, owner, scene_component_name, object_flags)
+        return self.entry_point_caller.call_on_game_thread("create_scene_component_outside_owner_constructor_for_actor_by_class", convert_func, uclass, owner, scene_component_name, object_flags, template, copy_transients_from_class_defaults, external_package)
 
-    def create_scene_component_for_object(self, owner, parent, scene_component_name, uclass, object_flags=None, as_handle=None, as_unreal_object=None, with_sp_funcs=None):
+    def create_scene_component_for_object(self, owner, parent, scene_component_name, uclass, object_flags=None, template=0, copy_transients_from_class_defaults=False, external_package=0, socket_name="", as_handle=None, as_unreal_object=None, with_sp_funcs=None):
         owner = spear.to_handle(obj=owner)
         parent = spear.to_handle(obj=parent)
         uclass = self.to_uclass(uclass=uclass)
         object_flags = object_flags if object_flags is not None else ["RF_NoFlags"]
+        template = spear.to_handle(obj=template)
+        external_package = spear.to_handle(obj=external_package)
         convert_func = lambda result: self.to_unreal_object(obj=result, as_handle=as_handle, as_unreal_object=as_unreal_object, with_sp_funcs=with_sp_funcs)
-        return self.entry_point_caller.call_on_game_thread("create_scene_component_outside_owner_constructor_for_object_by_class", convert_func, uclass, owner, parent, scene_component_name, object_flags)
+        return self.entry_point_caller.call_on_game_thread("create_scene_component_outside_owner_constructor_for_object_by_class", convert_func, uclass, owner, parent, scene_component_name, object_flags, template, copy_transients_from_class_defaults, external_package, socket_name)
 
-    def create_scene_component_for_scene_component(self, owner, scene_component_name, uclass, object_flags=None, as_handle=None, as_unreal_object=None, with_sp_funcs=None):
+    def create_scene_component_for_scene_component(self, owner, scene_component_name, uclass, object_flags=None, template=0, copy_transients_from_class_defaults=False, external_package=0, socket_name="", as_handle=None, as_unreal_object=None, with_sp_funcs=None):
         owner = spear.to_handle(obj=owner)
         uclass = self.to_uclass(uclass=uclass)
         object_flags = object_flags if object_flags is not None else ["RF_NoFlags"]
+        template = spear.to_handle(obj=template)
+        external_package = spear.to_handle(obj=external_package)
         convert_func = lambda result: self.to_unreal_object(obj=result, as_handle=as_handle, as_unreal_object=as_unreal_object, with_sp_funcs=with_sp_funcs)
-        return self.entry_point_caller.call_on_game_thread("create_scene_component_outside_owner_constructor_for_scene_component_by_class", convert_func, uclass, owner, scene_component_name, object_flags)
+        return self.entry_point_caller.call_on_game_thread("create_scene_component_outside_owner_constructor_for_scene_component_by_class", convert_func, uclass, owner, scene_component_name, object_flags, template, copy_transients_from_class_defaults, external_package, socket_name)
 
     #
     # Destroy component

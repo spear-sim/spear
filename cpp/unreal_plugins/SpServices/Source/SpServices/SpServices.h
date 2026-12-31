@@ -22,6 +22,7 @@ template <CEntryPointBinder TEntryPointBinder>
 class EngineService;
 
 // Services that don't require a reference to EngineService
+class EditorSceneOutlinerService;
 class InitializeEngineService;
 
 // Services that require a reference to EngineService
@@ -66,6 +67,7 @@ public:
     std::unique_ptr<EngineService<RpcServer>> engine_service_;
 
     // Services that don't require a reference to EngineService
+    std::unique_ptr<EditorSceneOutlinerService> editor_scene_outliner_service_;
     std::unique_ptr<InitializeEngineService> initialize_engine_service_;
 
     // Services that require a reference to EngineService

@@ -38,6 +38,8 @@ public:
     WorldRegistryService() = delete;
     WorldRegistryService(CUnrealEntryPointBinder auto* unreal_entry_point_binder)
     {
+        SP_LOG_CURRENT_FUNCTION();
+
         SP_ASSERT(unreal_entry_point_binder);
 
         post_world_initialization_handle_ = FWorldDelegates::OnPostWorldInitialization.AddRaw(this, &WorldRegistryService::postWorldInitializationHandler);
@@ -90,6 +92,8 @@ public:
 
     ~WorldRegistryService() override
     {
+        SP_LOG_CURRENT_FUNCTION();
+
         FWorldDelegates::OnPostWorldInitialization.Remove(post_world_initialization_handle_);
         FWorldDelegates::OnWorldInitializedActors.Remove(world_initialized_actors_handle_);
         FWorldDelegates::OnWorldCleanup.Remove(world_cleanup_handle_);

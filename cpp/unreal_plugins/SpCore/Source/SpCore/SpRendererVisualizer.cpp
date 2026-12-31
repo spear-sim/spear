@@ -16,7 +16,6 @@
 #include <ShaderParameterMacros.h>  // FRenderTargetBindingSlots
 
 #include "SpCore/Assert.h"
-#include "SpCore/Log.h"
 #include "SpCore/SpRendererUtils.h"
 #include "SpCore/SpSceneViewExtension.h"
 #include "SpCore/Unreal.h"
@@ -26,11 +25,6 @@ ASpRendererVisualizer::ASpRendererVisualizer()
     PrimaryActorTick.bCanEverTick = true;
     PrimaryActorTick.bTickEvenWhenPaused = true;
     PrimaryActorTick.TickGroup = ETickingGroup::TG_PrePhysics;
-}
-
-ASpRendererVisualizer::~ASpRendererVisualizer()
-{
-    SP_LOG_CURRENT_FUNCTION();
 }
 
 void ASpRendererVisualizer::BeginDestroy()
@@ -45,8 +39,6 @@ void ASpRendererVisualizer::BeginDestroy()
 
 void ASpRendererVisualizer::BeginPlay()
 {
-    SP_LOG_CURRENT_FUNCTION();
-
     AActor::BeginPlay();
 
     // If we're in a PIE world and our editor world counterpart is initialized, it means the user called Initialize() in
@@ -62,16 +54,12 @@ void ASpRendererVisualizer::BeginPlay()
 
 void ASpRendererVisualizer::EndPlay(const EEndPlayReason::Type end_play_reason)
 {
-    SP_LOG_CURRENT_FUNCTION();
-
     Terminate();
     AActor::EndPlay(end_play_reason);
 }
 
 void ASpRendererVisualizer::Destroyed()
 {
-    SP_LOG_CURRENT_FUNCTION();
-
     // In the editor, deleting an actor that hasn't begun play calls Destroyed(), but not EndPlay(...), and BeginDestroy()
     // isn't called until the next garbage collection, so we would keep rendering the viewport until then. So we
     // terminate here, while our components are still registered.

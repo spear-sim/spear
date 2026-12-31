@@ -65,11 +65,16 @@ public:
 
         SpUserInputComponent->subscribeToUserInputs({"One"});
         SpUserInputComponent->setHandleUserInputFunc([this](const std::string& key, float axis_value) -> void {
-            SP_LOG(key, axis_value);
+            SP_LOG_CURRENT_FUNCTION();
+            SP_LOG("key:        " key);
+            SP_LOG("axis_value: " axis_value);
         });
 
         SpFuncComponent->registerFunc("hello_world", [this](SpFuncDataBundle& args) -> SpFuncDataBundle {
             SP_LOG_CURRENT_FUNCTION();
+            SP_LOG("args.packed_arrays_:      [", Std::join(Std::keys(args.packed_arrays_), ", "), "]");
+            SP_LOG("args.unreal_obj_strings_: [", Std::join(Std::keys(args.unreal_obj_strings_), ", "), "]");
+            SP_LOG(args.info_);
             SpFuncDataBundle return_values;
             return return_values;
         });
@@ -99,10 +104,10 @@ public:
     }
 
     // Required for custom debug keyboard commands
-    UPROPERTY(VisibleAnywhere, Category="SPEAR")
+    UPROPERTY(Transient, VisibleAnywhere, Category="SPEAR")
     TObjectPtr<USpUserInputComponent> SpUserInputComponent = nullptr;
 
     // Required for custom SpFuncs
-    UPROPERTY(VisibleAnywhere, Category="SPEAR")
+    UPROPERTY(Transient, VisibleAnywhere, Category="SPEAR")
     TObjectPtr<USpFuncComponent> SpFuncComponent = nullptr;
 };

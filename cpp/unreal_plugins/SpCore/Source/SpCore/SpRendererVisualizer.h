@@ -41,7 +41,6 @@ class SPCORE_API ASpRendererVisualizer : public AActor
 
 public:
     ASpRendererVisualizer();
-    ~ASpRendererVisualizer() override;
 
     // UObject interface
     void BeginDestroy() override;

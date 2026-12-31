@@ -192,6 +192,8 @@ public:
     EngineService() = delete;
     EngineService(TEntryPointBinder* entry_point_binder)
     {
+        SP_LOG_CURRENT_FUNCTION();
+
         SP_ASSERT(entry_point_binder);
 
         entry_point_binder_ = entry_point_binder;
@@ -580,6 +582,11 @@ public:
         });
 
         bindFuncToExecuteOnGameThread("engine_service", "flush", []() -> void {});
+    }
+
+    ~EngineService() override
+    {
+        SP_LOG_CURRENT_FUNCTION();
     }
 
     static std::unique_ptr<EngineService<TEntryPointBinder>> create(TEntryPointBinder* entry_point_binder);

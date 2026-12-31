@@ -176,6 +176,35 @@ ASpLightingOnlyRendererVisualizer::ASpLightingOnlyRendererVisualizer()
     LightingOnlyRenderSettings.bKeepMaterialAO = true;
 }
 
+ASpLightingOnlyRendererVisualizer::~ASpLightingOnlyRendererVisualizer()
+{
+    SP_LOG_CURRENT_FUNCTION();
+}
+
+void ASpLightingOnlyRendererVisualizer::BeginDestroy()
+{
+    SP_LOG_CURRENT_FUNCTION();
+    ASpRendererVisualizer::BeginDestroy();
+}
+
+void ASpLightingOnlyRendererVisualizer::BeginPlay()
+{
+    SP_LOG_CURRENT_FUNCTION();
+    ASpRendererVisualizer::BeginPlay();
+}
+
+void ASpLightingOnlyRendererVisualizer::EndPlay(const EEndPlayReason::Type end_play_reason)
+{
+    SP_LOG_CURRENT_FUNCTION();
+    ASpRendererVisualizer::EndPlay(end_play_reason);
+}
+
+void ASpLightingOnlyRendererVisualizer::Destroyed()
+{
+    SP_LOG_CURRENT_FUNCTION();
+    ASpRendererVisualizer::Destroyed();
+}
+
 void ASpLightingOnlyRendererVisualizer::terminateImpl()
 {
     scoped_console_variable_ = ScopedConsoleVariable(); // restores the console variable if we're the last ScopedConsoleVariable object for it

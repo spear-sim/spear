@@ -18,16 +18,10 @@
 #include "SpCore/Std.h"
 #include "SpCore/Unreal.h"
 
-void USpFuncComponent::OnComponentCreated()
+void USpFuncComponent::PostInitProperties()
 {
-    UActorComponent::OnComponentCreated();
-    SpFuncComponentPtr = Unreal::toFString(Std::toStringFromPtr(this)); // for consistency with PostLoad()
-}
-
-void USpFuncComponent::PostLoad()
-{
-    UActorComponent::PostLoad();
-    SpFuncComponentPtr = Unreal::toFString(Std::toStringFromPtr(this)); // PostLoad() can be called off the game thread, so we can't call UnrealUtils::toStringFromPtr(...)
+    USceneComponent::PostInitProperties();
+    SpFuncComponentPtr = Unreal::toFString(Std::toStringFromPtr(this)); // PostInitProperties() can be called off the game thread, so we can't call UnrealUtils::toStringFromPtr(...)
 }
 
 void USpFuncComponent::BeginPlay()

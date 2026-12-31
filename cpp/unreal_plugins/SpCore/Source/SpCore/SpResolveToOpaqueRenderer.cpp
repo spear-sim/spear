@@ -1561,6 +1561,35 @@ ASpResolveToOpaqueRendererVisualizer::ASpResolveToOpaqueRendererVisualizer()
     updateCanEditCustomDepthSettings();
 }
 
+ASpResolveToOpaqueRendererVisualizer::~ASpResolveToOpaqueRendererVisualizer()
+{
+    SP_LOG_CURRENT_FUNCTION();
+}
+
+void ASpResolveToOpaqueRendererVisualizer::BeginDestroy()
+{
+    SP_LOG_CURRENT_FUNCTION();
+    ASpRendererVisualizer::BeginDestroy();
+}
+
+void ASpResolveToOpaqueRendererVisualizer::BeginPlay()
+{
+    SP_LOG_CURRENT_FUNCTION();
+    ASpRendererVisualizer::BeginPlay();
+}
+
+void ASpResolveToOpaqueRendererVisualizer::EndPlay(const EEndPlayReason::Type end_play_reason)
+{
+    SP_LOG_CURRENT_FUNCTION();
+    ASpRendererVisualizer::EndPlay(end_play_reason);
+}
+
+void ASpResolveToOpaqueRendererVisualizer::Destroyed()
+{
+    SP_LOG_CURRENT_FUNCTION();
+    ASpRendererVisualizer::Destroyed();
+}
+
 #if WITH_EDITOR // defined in an auto-generated header
     void ASpResolveToOpaqueRendererVisualizer::PostEditChangeProperty(FPropertyChangedEvent& property_changed_event)
     {

@@ -22,15 +22,18 @@
 
 #include "SpFuncComponent.generated.h"
 
-// We need meta=(BlueprintSpawnableComponent) for the component to show up when using the "+Add" button in the editor.
-UCLASS(ClassGroup="SPEAR", HideCategories=(Activation, AssetUserData, Collision, Cooking, LOD, Navigation, Physics, Rendering, Tags), meta=(BlueprintSpawnableComponent))
+// USpFuncComponent is always created in its parent's constructor, so it is Transient and isn't saved, and it doesn't
+// have meta=(BlueprintSpawnableComponent), so it can't be added with the "+Add" button in the editor. Its properties
+// are still displayed when its parent is selected, because UPROPERTYs that point to components are instanced.
+UCLASS(Transient, ClassGroup="SPEAR", HideCategories=(Activation, AssetUserData, Collision, Cooking, LOD, Navigation, Physics, Rendering, Tags))
 class SPCORE_API USpFuncComponent : public USceneComponent
 {
     GENERATED_BODY()
 public:
+    // UObject interface
+    void PostInitProperties() override;
+
     // UActorComponent interface
-    void OnComponentCreated() override;
-    void PostLoad() override;
     void BeginPlay() override;
     void EndPlay(const EEndPlayReason::Type end_play_reason) override;
 
@@ -46,13 +49,13 @@ public:
     SpFuncDataBundle callFunc(const std::string& func_name, SpFuncDataBundle& args);
 
 private:
-    UPROPERTY(VisibleAnywhere, Category="SPEAR")
+    UPROPERTY(Transient, VisibleAnywhere, Category="SPEAR")
     FString SpFuncComponentPtr;
 
-    UPROPERTY(VisibleAnywhere, Category="SPEAR")
+    UPROPERTY(Transient, VisibleAnywhere, Category="SPEAR")
     TArray<FString> FuncNames;
 
-    UPROPERTY(VisibleAnywhere, Category="SPEAR")
+    UPROPERTY(Transient, VisibleAnywhere, Category="SPEAR")
     TArray<FString> SharedMemoryViewNames;
 
     FuncRegistry<SpFuncDataBundle, SpFuncDataBundle&> funcs_;

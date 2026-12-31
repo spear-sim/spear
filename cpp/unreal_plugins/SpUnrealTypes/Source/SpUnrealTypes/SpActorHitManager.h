@@ -19,6 +19,7 @@
 #include <UObject/WeakObjectPtrTemplates.h> // TWeakObjectPtr
 
 #include "SpCore/Assert.h"
+#include "SpCore/Log.h"
 #include "SpCore/Std.h"
 #include "SpCore/Unreal.h"
 #include "SpCore/UnrealUtils.h"
@@ -55,12 +56,17 @@ class ASpActorHitManager : public AActor
 public:
     ASpActorHitManager()
     {
+        SP_LOG_CURRENT_FUNCTION();
+
         PrimaryActorTick.bCanEverTick = true;
         PrimaryActorTick.bTickEvenWhenPaused = false;
         PrimaryActorTick.TickGroup = ETickingGroup::TG_PrePhysics;
     }
 
-    ~ASpActorHitManager() = default;
+    ~ASpActorHitManager() override
+    {
+        SP_LOG_CURRENT_FUNCTION();
+    }
 
     // AActor interface
     void Tick(float delta_time) override

@@ -18,7 +18,7 @@
 #include <Math/Rotator.h>
 #include <Math/Vector.h>
 #include <StructUtils/UserDefinedStruct.h>
-#include <UObject/Class.h>                   // FObjectInstancingGraph, UClass, UFunction, UScriptStruct, UStruct
+#include <UObject/Class.h>                   // UClass, UFunction, UScriptStruct, UStruct
 #include <UObject/CoreNet.h>                 // UPackageMap
 #include <UObject/LinkerInstancingContext.h> // FLinkerInstancingContext
 #include <UObject/NameTypes.h>               // FName
@@ -30,6 +30,7 @@
 #include <UObject/UObjectGlobals.h>          // GetTransientPackage, NewObject, StaticLoadClass, StaticLoadObject
 
 #include "SpCore/Assert.h"
+#include "SpCore/Log.h"
 #include "SpCore/Std.h"
 #include "SpCore/Unreal.h"
 #include "SpCore/UnrealClassRegistry.h"
@@ -46,6 +47,8 @@ public:
     UnrealService_0() = delete;
     UnrealService_0(CUnrealEntryPointBinder auto* unreal_entry_point_binder)
     {
+        SP_LOG_CURRENT_FUNCTION();
+
         SP_ASSERT(unreal_entry_point_binder);
 
         //
@@ -739,7 +742,6 @@ public:
                 std::vector<std::string>& object_flag_strings,
                 SpHandle& uobject_template,
                 bool& copy_transients_from_class_defaults,
-                SpHandle& in_instance_graph,
                 SpHandle& external_package) -> SpHandle {
 
                 UObject* outer_ptr = UnrealUtils::toPtr<UObject>(outer);
@@ -755,7 +757,7 @@ public:
                         Unreal::getCombinedEnumFlagValueFromStringsAs<EObjectFlags, ESpObjectFlags>(object_flag_strings),
                         UnrealUtils::toPtr<UObject>(uobject_template),
                         copy_transients_from_class_defaults,
-                        UnrealUtils::toPtr<FObjectInstancingGraph>(in_instance_graph),
+                        nullptr, // FObjectInstancingGraph* InInstanceGraph
                         UnrealUtils::toPtr<UPackage>(external_package)));
             });
 
@@ -822,6 +824,11 @@ public:
                 SP_ASSERT(uobject_ptr);
                 uobject_ptr->RemoveFromRoot();
             });
+    }
+
+    ~UnrealService_0() override
+    {
+        SP_LOG_CURRENT_FUNCTION();
     }
 
     template <CUnrealEntryPointBinder TEntryPointBinder>

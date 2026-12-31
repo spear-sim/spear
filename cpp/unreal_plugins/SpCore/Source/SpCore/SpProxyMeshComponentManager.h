@@ -10,6 +10,7 @@
 #include <map>
 
 #include <Containers/Array.h>
+#include <Engine/EngineTypes.h>         // EEndPlayReason
 #include <HAL/Platform.h>               // int32, int64, SPCORE_API
 #include <Math/Color.h>                 // FLinearColor
 #include <SceneView.h>                  // FSceneView, FSceneViewFamily
@@ -147,6 +148,15 @@ class SPCORE_API ASpProxyIdsComponentManager : public ASpProxyMeshComponentManag
 {
     GENERATED_BODY()
 
+public:
+    ASpProxyIdsComponentManager();
+    ~ASpProxyIdsComponentManager() override;
+
+    // AActor interface
+    void BeginPlay() override;
+    void EndPlay(const EEndPlayReason::Type end_play_reason) override;
+    void Destroyed() override;
+
 protected:
     ProxyIdsComponentManager* getProxyComponentManager() override { return &proxy_ids_component_manager_; }
     const ProxyIdsComponentManager* getProxyComponentManager() const override { return &proxy_ids_component_manager_; }
@@ -172,11 +182,15 @@ class SPCORE_API ASpProxyIdsComponentManagerVisualizer : public ASpProxyMeshComp
 
 public:
     ASpProxyIdsComponentManagerVisualizer();
+    ~ASpProxyIdsComponentManagerVisualizer() override;
 
     // UObject interface
     void BeginDestroy() override;
 
     // AActor interface
+    void BeginPlay() override;
+    void EndPlay(const EEndPlayReason::Type end_play_reason) override;
+    void Destroyed() override;
     void Tick(float delta_time) override;
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPEAR")

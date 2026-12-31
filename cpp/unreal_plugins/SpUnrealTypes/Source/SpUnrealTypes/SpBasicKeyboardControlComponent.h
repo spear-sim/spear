@@ -143,7 +143,7 @@ public:
     FString AddForceRotationComponent;
 
     // Required for custom debug keyboard commands.
-    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="SPEAR")
+    UPROPERTY(Transient, VisibleAnywhere, BlueprintReadOnly, Category="SPEAR")
     TObjectPtr<USpUserInputComponent> SpUserInputComponent = nullptr;
 
 private:

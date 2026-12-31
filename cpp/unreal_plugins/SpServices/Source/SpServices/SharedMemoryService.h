@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "SpCore/Assert.h"
+#include "SpCore/Log.h"
 #include "SpCore/SharedMemory.h"
 #include "SpCore/SpArray.h"
 #include "SpCore/Std.h"
@@ -27,6 +28,8 @@ public:
     SharedMemoryService() = delete;
     SharedMemoryService(CUnrealEntryPointBinder auto* unreal_entry_point_binder)
     {
+        SP_LOG_CURRENT_FUNCTION();
+
         SP_ASSERT(unreal_entry_point_binder);
 
         unreal_entry_point_binder->bindFuncToExecuteOnWorkerThread("shared_memory_service", "create_shared_memory_region",
@@ -65,6 +68,11 @@ public:
         unreal_entry_point_binder->bindFuncToExecuteOnWorkerThread("shared_memory_service", "get_fence_key", []() -> std::string {
             return SharedMemory::getFenceKey();
         });
+    }
+
+    ~SharedMemoryService() override
+    {
+        SP_LOG_CURRENT_FUNCTION();
     }
 
     template <CUnrealEntryPointBinder TEntryPointBinder>

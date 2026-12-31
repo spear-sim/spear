@@ -59,7 +59,7 @@ public class SpModuleRules : ModuleRules
 
         // Editor modules are only available in editor builds.
         if (readOnlyTargetRules.bBuildEditor) {
-            PublicDependencyModuleNames.AddRange(new string[] {"BlueprintGraph", "EditorSubsystem", "UnrealEd"});
+            PublicDependencyModuleNames.AddRange(new string[] {"BlueprintGraph", "EditorSubsystem", "LevelEditor", "SceneOutliner", "UnrealEd"});
         }
     }
 

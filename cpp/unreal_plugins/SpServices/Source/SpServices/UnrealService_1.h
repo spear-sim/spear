@@ -92,6 +92,8 @@ public:
     UnrealService_1() = delete;
     UnrealService_1(CUnrealEntryPointBinder auto* unreal_entry_point_binder)
     {
+        SP_LOG_CURRENT_FUNCTION();
+
         SP_ASSERT(unreal_entry_point_binder);
 
         //
@@ -794,27 +796,27 @@ public:
         //
 
         unreal_entry_point_binder->bindFuncToExecuteOnGameThread("unreal_service", "create_component_outside_owner_constructor_by_class",
-            [this](SpHandle& uclass, SpHandle& owner, std::string& component_name, std::vector<std::string>& object_flag_strings) -> SpHandle {
+            [this](SpHandle& uclass, SpHandle& owner, std::string& component_name, std::vector<std::string>& object_flag_strings, SpHandle& uobject_template, bool& copy_transients_from_class_defaults, SpHandle& external_package) -> SpHandle {
                 EObjectFlags object_flags = Unreal::getCombinedEnumFlagValueFromStringsAs<EObjectFlags, ESpObjectFlags>(object_flag_strings);
-                return UnrealUtils::toHandle(UnrealUtils::createComponentOutsideOwnerConstructorByClass(UnrealUtils::toPtr<UClass>(uclass), UnrealUtils::toPtr<AActor>(owner), component_name, object_flags));
+                return UnrealUtils::toHandle(UnrealUtils::createComponentOutsideOwnerConstructorByClass(UnrealUtils::toPtr<UClass>(uclass), UnrealUtils::toPtr<AActor>(owner), component_name, object_flags, UnrealUtils::toPtr<UObject>(uobject_template), copy_transients_from_class_defaults, nullptr, UnrealUtils::toPtr<UPackage>(external_package)));
             });
 
         unreal_entry_point_binder->bindFuncToExecuteOnGameThread("unreal_service", "create_scene_component_outside_owner_constructor_for_actor_by_class",
-            [this](SpHandle& uclass, SpHandle& owner, std::string& scene_component_name, std::vector<std::string>& object_flag_strings) -> SpHandle {
+            [this](SpHandle& uclass, SpHandle& owner, std::string& scene_component_name, std::vector<std::string>& object_flag_strings, SpHandle& uobject_template, bool& copy_transients_from_class_defaults, SpHandle& external_package) -> SpHandle {
                 EObjectFlags object_flags = Unreal::getCombinedEnumFlagValueFromStringsAs<EObjectFlags, ESpObjectFlags>(object_flag_strings);
-                return UnrealUtils::toHandle(UnrealUtils::createSceneComponentOutsideOwnerConstructorByClass(UnrealUtils::toPtr<UClass>(uclass), UnrealUtils::toPtr<AActor>(owner), scene_component_name, object_flags));
+                return UnrealUtils::toHandle(UnrealUtils::createSceneComponentOutsideOwnerConstructorByClass(UnrealUtils::toPtr<UClass>(uclass), UnrealUtils::toPtr<AActor>(owner), scene_component_name, object_flags, UnrealUtils::toPtr<UObject>(uobject_template), copy_transients_from_class_defaults, nullptr, UnrealUtils::toPtr<UPackage>(external_package)));
             });
 
         unreal_entry_point_binder->bindFuncToExecuteOnGameThread("unreal_service", "create_scene_component_outside_owner_constructor_for_object_by_class",
-            [this](SpHandle& uclass, SpHandle& owner, SpHandle& parent, std::string& scene_component_name, std::vector<std::string>& object_flag_strings) -> SpHandle {
+            [this](SpHandle& uclass, SpHandle& owner, SpHandle& parent, std::string& scene_component_name, std::vector<std::string>& object_flag_strings, SpHandle& uobject_template, bool& copy_transients_from_class_defaults, SpHandle& external_package, std::string& socket_name) -> SpHandle {
                 EObjectFlags object_flags = Unreal::getCombinedEnumFlagValueFromStringsAs<EObjectFlags, ESpObjectFlags>(object_flag_strings);
-                return UnrealUtils::toHandle(UnrealUtils::createSceneComponentOutsideOwnerConstructorByClass(UnrealUtils::toPtr<UClass>(uclass), UnrealUtils::toPtr<UObject>(owner), UnrealUtils::toPtr<USceneComponent>(parent), scene_component_name, object_flags));
+                return UnrealUtils::toHandle(UnrealUtils::createSceneComponentOutsideOwnerConstructorByClass(UnrealUtils::toPtr<UClass>(uclass), UnrealUtils::toPtr<UObject>(owner), UnrealUtils::toPtr<USceneComponent>(parent), scene_component_name, object_flags, UnrealUtils::toPtr<UObject>(uobject_template), copy_transients_from_class_defaults, nullptr, UnrealUtils::toPtr<UPackage>(external_package), socket_name));
             });
 
         unreal_entry_point_binder->bindFuncToExecuteOnGameThread("unreal_service", "create_scene_component_outside_owner_constructor_for_scene_component_by_class",
-            [this](SpHandle& uclass, SpHandle& owner, std::string& scene_component_name, std::vector<std::string>& object_flag_strings) -> SpHandle {
+            [this](SpHandle& uclass, SpHandle& owner, std::string& scene_component_name, std::vector<std::string>& object_flag_strings, SpHandle& uobject_template, bool& copy_transients_from_class_defaults, SpHandle& external_package, std::string& socket_name) -> SpHandle {
                 EObjectFlags object_flags = Unreal::getCombinedEnumFlagValueFromStringsAs<EObjectFlags, ESpObjectFlags>(object_flag_strings);
-                return UnrealUtils::toHandle(UnrealUtils::createSceneComponentOutsideOwnerConstructorByClass(UnrealUtils::toPtr<UClass>(uclass), UnrealUtils::toPtr<USceneComponent>(owner), scene_component_name, object_flags));
+                return UnrealUtils::toHandle(UnrealUtils::createSceneComponentOutsideOwnerConstructorByClass(UnrealUtils::toPtr<UClass>(uclass), UnrealUtils::toPtr<USceneComponent>(owner), scene_component_name, object_flags, UnrealUtils::toPtr<UObject>(uobject_template), copy_transients_from_class_defaults, nullptr, UnrealUtils::toPtr<UPackage>(external_package), socket_name));
             });
 
         //
@@ -826,6 +828,11 @@ public:
                 SP_ASSERT(component.ptr_);
                 UnrealUtils::destroyComponentOutsideOwnerConstructor(UnrealUtils::toPtr<UActorComponent>(component), promote_children);
             });
+    }
+
+    ~UnrealService_1() override
+    {
+        SP_LOG_CURRENT_FUNCTION();
     }
 
     template <CUnrealEntryPointBinder TEntryPointBinder>

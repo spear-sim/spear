@@ -13,7 +13,7 @@
 #include <string>
 
 #include <Containers/EnumAsByte.h>     // TEnumAsByte
-#include <Engine/EngineTypes.h>        // EMaterialShadingModel, MSM_DefaultLit
+#include <Engine/EngineTypes.h>        // EEndPlayReason, EMaterialShadingModel, MSM_DefaultLit
 #include <GlobalShader.h>              // DECLARE_GLOBAL_SHADER, FGlobalShader, FGlobalShaderPermutationParameters
 #include <HAL/Platform.h>              // int32, SPCORE_API, uint32
 #include <MaterialSceneTextureId.h>    // ESceneTextureId
@@ -546,11 +546,18 @@ class SPCORE_API ASpResolveToOpaqueRendererVisualizer : public ASpRendererVisual
 
 public:
     ASpResolveToOpaqueRendererVisualizer();
+    ~ASpResolveToOpaqueRendererVisualizer() override;
 
     // UObject interface
+    void BeginDestroy() override;
     #if WITH_EDITOR // defined in an auto-generated header
         void PostEditChangeProperty(FPropertyChangedEvent& property_changed_event) override;
     #endif
+
+    // AActor interface
+    void BeginPlay() override;
+    void EndPlay(const EEndPlayReason::Type end_play_reason) override;
+    void Destroyed() override;
 
     // The scene texture to resolve and display. Scene depth is always resolved, so translucent surfaces are resolved in
     // depth order. Only scene depth, scene textures that are stored in GBufferA, GBufferB, GBufferC, and GBufferD,

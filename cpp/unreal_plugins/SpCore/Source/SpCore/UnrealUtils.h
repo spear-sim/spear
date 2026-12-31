@@ -31,6 +31,7 @@
 #include <UObject/Object.h>          // UObject
 #include <UObject/ObjectMacros.h>    // EObjectFlags, EPropertyFlags
 #include <UObject/Script.h>          // EFunctionFlags
+#include <UObject/UnrealNames.h>     // NAME_None
 #include <UObject/UnrealType.h>      // EFieldIterationFlags, FProperty, TFieldIterator
 #include <UObject/UObjectArray.h>    // FUObjectItem, GUObjectArray
 #include <UObject/UObjectGlobals.h>  // NewObject
@@ -45,9 +46,11 @@
 
 class UClass;
 class UFunction;
+class UPackage;
 class UStruct;
 class UScriptStruct;
 class UWorld;
+struct FObjectInstancingGraph;
 
 //
 // General-purpose utility functions for working with Unreal objects. The functions here are higher-level
@@ -1472,125 +1475,125 @@ public:
 
     template <CNonSceneComponent TNonSceneComponent, CNonSceneComponent TReturnAsNonSceneComponent = TNonSceneComponent> requires
         std::derived_from<TNonSceneComponent, TReturnAsNonSceneComponent>
-    static TReturnAsNonSceneComponent* createComponentInsideOwnerConstructor(AActor* owner, const std::string& component_name)
+    static TReturnAsNonSceneComponent* createComponentInsideOwnerConstructor(AActor* owner, const std::string& component_name, bool is_required = true, bool is_transient = false)
     {
-        return Cast<TReturnAsNonSceneComponent>(createComponentInsideOwnerConstructorByClass(TNonSceneComponent::StaticClass(), owner, component_name)); // no RTTI available
+        return Cast<TReturnAsNonSceneComponent>(createComponentInsideOwnerConstructorByClass(TNonSceneComponent::StaticClass(), owner, component_name, is_required, is_transient)); // no RTTI available
     }
 
     template <CSceneComponent TSceneComponent, CSceneComponent TReturnAsSceneComponent = TSceneComponent> requires
         std::derived_from<TSceneComponent, TReturnAsSceneComponent>
-    static TReturnAsSceneComponent* createSceneComponentInsideOwnerConstructor(AActor* owner, const std::string& scene_component_name)
+    static TReturnAsSceneComponent* createSceneComponentInsideOwnerConstructor(AActor* owner, const std::string& scene_component_name, bool is_required = true, bool is_transient = false)
     {
-        return Cast<TReturnAsSceneComponent>(createSceneComponentInsideOwnerConstructorByClass(TSceneComponent::StaticClass(), owner, scene_component_name)); // no RTTI available
+        return Cast<TReturnAsSceneComponent>(createSceneComponentInsideOwnerConstructorByClass(TSceneComponent::StaticClass(), owner, scene_component_name, is_required, is_transient)); // no RTTI available
     }
 
     template <CSceneComponent TSceneComponent, CSceneComponent TReturnAsSceneComponent = TSceneComponent> requires
         std::derived_from<TSceneComponent, TReturnAsSceneComponent>
-    static TReturnAsSceneComponent* createSceneComponentInsideOwnerConstructor(UObject* owner, USceneComponent* parent, const std::string& scene_component_name)
+    static TReturnAsSceneComponent* createSceneComponentInsideOwnerConstructor(UObject* owner, USceneComponent* parent, const std::string& scene_component_name, bool is_required = true, bool is_transient = false, const std::string& socket_name = "")
     {
-        return Cast<TReturnAsSceneComponent>(createSceneComponentInsideOwnerConstructorByClass(TSceneComponent::StaticClass(), owner, parent, scene_component_name)); // no RTTI available
+        return Cast<TReturnAsSceneComponent>(createSceneComponentInsideOwnerConstructorByClass(TSceneComponent::StaticClass(), owner, parent, scene_component_name, is_required, is_transient, socket_name)); // no RTTI available
     }
 
     template <CSceneComponent TSceneComponent, CSceneComponent TReturnAsSceneComponent = TSceneComponent> requires
         std::derived_from<TSceneComponent, TReturnAsSceneComponent>
-    static TReturnAsSceneComponent* createSceneComponentInsideOwnerConstructor(USceneComponent* owner, const std::string& scene_component_name)
+    static TReturnAsSceneComponent* createSceneComponentInsideOwnerConstructor(USceneComponent* owner, const std::string& scene_component_name, bool is_required = true, bool is_transient = false, const std::string& socket_name = "")
     {
-        return createSceneComponentInsideOwnerConstructor<TSceneComponent, TReturnAsSceneComponent>(owner, owner, scene_component_name);
+        return createSceneComponentInsideOwnerConstructor<TSceneComponent, TReturnAsSceneComponent>(owner, owner, scene_component_name, is_required, is_transient, socket_name);
     }
 
-    static UActorComponent* createComponentInsideOwnerConstructorByClass(UClass* component_class, AActor* owner, const std::string& component_name)
+    static UActorComponent* createComponentInsideOwnerConstructorByClass(UClass* component_class, AActor* owner, const std::string& component_name, bool is_required = true, bool is_transient = false)
     {
         SP_ASSERT(owner);
-        UActorComponent* component = Cast<UActorComponent>(owner->CreateDefaultSubobject(Unreal::createFName(component_name), component_class, component_class, true, false)); // no RTTI available
+        UActorComponent* component = Cast<UActorComponent>(owner->CreateDefaultSubobject(Unreal::createFName(component_name), component_class, component_class, is_required, is_transient)); // no RTTI available
         SP_ASSERT(component);
         return component;
     }
 
-    static USceneComponent* createSceneComponentInsideOwnerConstructorByClass(UClass* scene_component_class, AActor* owner, const std::string& scene_component_name)
+    static USceneComponent* createSceneComponentInsideOwnerConstructorByClass(UClass* scene_component_class, AActor* owner, const std::string& scene_component_name, bool is_required = true, bool is_transient = false)
     {
         SP_ASSERT(owner);
-        USceneComponent* scene_component = Cast<USceneComponent>(owner->CreateDefaultSubobject(Unreal::createFName(scene_component_name), scene_component_class, scene_component_class, true, false)); // no RTTI available
+        USceneComponent* scene_component = Cast<USceneComponent>(owner->CreateDefaultSubobject(Unreal::createFName(scene_component_name), scene_component_class, scene_component_class, is_required, is_transient)); // no RTTI available
         SP_ASSERT(scene_component);
         owner->SetRootComponent(scene_component);
         return scene_component;
     }
 
-    static USceneComponent* createSceneComponentInsideOwnerConstructorByClass(UClass* scene_component_class, UObject* owner, USceneComponent* parent, const std::string& scene_component_name)
+    static USceneComponent* createSceneComponentInsideOwnerConstructorByClass(UClass* scene_component_class, UObject* owner, USceneComponent* parent, const std::string& scene_component_name, bool is_required = true, bool is_transient = false, const std::string& socket_name = "")
     {
         SP_ASSERT(owner);
         SP_ASSERT(parent);
-        USceneComponent* scene_component = Cast<USceneComponent>(owner->CreateDefaultSubobject(Unreal::createFName(scene_component_name), scene_component_class, scene_component_class, true, false)); // no RTTI available
+        USceneComponent* scene_component = Cast<USceneComponent>(owner->CreateDefaultSubobject(Unreal::createFName(scene_component_name), scene_component_class, scene_component_class, is_required, is_transient)); // no RTTI available
         SP_ASSERT(scene_component);
-        scene_component->SetupAttachment(parent);
+        scene_component->SetupAttachment(parent, socket_name.empty() ? NAME_None : Unreal::getFName(socket_name));
         return scene_component;
     }
 
-    static USceneComponent* createSceneComponentInsideOwnerConstructorByClass(UClass* scene_component_class, USceneComponent* owner, const std::string& scene_component_name)
+    static USceneComponent* createSceneComponentInsideOwnerConstructorByClass(UClass* scene_component_class, USceneComponent* owner, const std::string& scene_component_name, bool is_required = true, bool is_transient = false, const std::string& socket_name = "")
     {
-        return createSceneComponentInsideOwnerConstructorByClass(scene_component_class, owner, owner, scene_component_name);
+        return createSceneComponentInsideOwnerConstructorByClass(scene_component_class, owner, owner, scene_component_name, is_required, is_transient, socket_name);
     }
 
     template <CNonSceneComponent TNonSceneComponent, CNonSceneComponent TReturnAsNonSceneComponent = TNonSceneComponent> requires
         std::derived_from<TNonSceneComponent, TReturnAsNonSceneComponent>
-    static TReturnAsNonSceneComponent* createComponentOutsideOwnerConstructor(AActor* owner, const std::string& component_name, EObjectFlags object_flags = RF_NoFlags)
+    static TReturnAsNonSceneComponent* createComponentOutsideOwnerConstructor(AActor* owner, const std::string& component_name, EObjectFlags object_flags = RF_NoFlags, UObject* uobject_template = nullptr, bool copy_transients_from_class_defaults = false, FObjectInstancingGraph* in_instance_graph = nullptr, UPackage* external_package = nullptr)
     {
-        return Cast<TReturnAsNonSceneComponent>(createComponentOutsideOwnerConstructorByClass(TNonSceneComponent::StaticClass(), owner, component_name, object_flags)); // no RTTI available
+        return Cast<TReturnAsNonSceneComponent>(createComponentOutsideOwnerConstructorByClass(TNonSceneComponent::StaticClass(), owner, component_name, object_flags, uobject_template, copy_transients_from_class_defaults, in_instance_graph, external_package)); // no RTTI available
     }
 
     template <CSceneComponent TSceneComponent, CSceneComponent TReturnAsSceneComponent = TSceneComponent> requires
         std::derived_from<TSceneComponent, TReturnAsSceneComponent>
-    static TReturnAsSceneComponent* createSceneComponentOutsideOwnerConstructor(AActor* owner, const std::string& scene_component_name, EObjectFlags object_flags = RF_NoFlags)
+    static TReturnAsSceneComponent* createSceneComponentOutsideOwnerConstructor(AActor* owner, const std::string& scene_component_name, EObjectFlags object_flags = RF_NoFlags, UObject* uobject_template = nullptr, bool copy_transients_from_class_defaults = false, FObjectInstancingGraph* in_instance_graph = nullptr, UPackage* external_package = nullptr)
     {
-        return Cast<TReturnAsSceneComponent>(createSceneComponentOutsideOwnerConstructorByClass(TSceneComponent::StaticClass(), owner, scene_component_name, object_flags)); // no RTTI available
+        return Cast<TReturnAsSceneComponent>(createSceneComponentOutsideOwnerConstructorByClass(TSceneComponent::StaticClass(), owner, scene_component_name, object_flags, uobject_template, copy_transients_from_class_defaults, in_instance_graph, external_package)); // no RTTI available
     }
 
     template <CSceneComponent TSceneComponent, CSceneComponent TReturnAsSceneComponent = TSceneComponent> requires
         std::derived_from<TSceneComponent, TReturnAsSceneComponent>
-    static TReturnAsSceneComponent* createSceneComponentOutsideOwnerConstructor(UObject* owner, USceneComponent* parent, const std::string& scene_component_name, EObjectFlags object_flags = RF_NoFlags)
+    static TReturnAsSceneComponent* createSceneComponentOutsideOwnerConstructor(UObject* owner, USceneComponent* parent, const std::string& scene_component_name, EObjectFlags object_flags = RF_NoFlags, UObject* uobject_template = nullptr, bool copy_transients_from_class_defaults = false, FObjectInstancingGraph* in_instance_graph = nullptr, UPackage* external_package = nullptr, const std::string& socket_name = "")
     {
-        return Cast<TReturnAsSceneComponent>(createSceneComponentOutsideOwnerConstructorByClass(TSceneComponent::StaticClass(), owner, parent, scene_component_name, object_flags)); // no RTTI available
+        return Cast<TReturnAsSceneComponent>(createSceneComponentOutsideOwnerConstructorByClass(TSceneComponent::StaticClass(), owner, parent, scene_component_name, object_flags, uobject_template, copy_transients_from_class_defaults, in_instance_graph, external_package, socket_name)); // no RTTI available
     }
 
     template <CSceneComponent TSceneComponent, CSceneComponent TReturnAsSceneComponent = TSceneComponent> requires
         std::derived_from<TSceneComponent, TReturnAsSceneComponent>
-    static TReturnAsSceneComponent* createSceneComponentOutsideOwnerConstructor(USceneComponent* owner, const std::string& scene_component_name, EObjectFlags object_flags = RF_NoFlags)
+    static TReturnAsSceneComponent* createSceneComponentOutsideOwnerConstructor(USceneComponent* owner, const std::string& scene_component_name, EObjectFlags object_flags = RF_NoFlags, UObject* uobject_template = nullptr, bool copy_transients_from_class_defaults = false, FObjectInstancingGraph* in_instance_graph = nullptr, UPackage* external_package = nullptr, const std::string& socket_name = "")
     {
-        return createSceneComponentOutsideOwnerConstructor<TSceneComponent, TReturnAsSceneComponent>(owner, owner, scene_component_name, object_flags);
+        return createSceneComponentOutsideOwnerConstructor<TSceneComponent, TReturnAsSceneComponent>(owner, owner, scene_component_name, object_flags, uobject_template, copy_transients_from_class_defaults, in_instance_graph, external_package, socket_name);
     }
 
-    static UActorComponent* createComponentOutsideOwnerConstructorByClass(UClass* component_class, AActor* owner, const std::string& component_name, EObjectFlags object_flags = RF_NoFlags)
+    static UActorComponent* createComponentOutsideOwnerConstructorByClass(UClass* component_class, AActor* owner, const std::string& component_name, EObjectFlags object_flags = RF_NoFlags, UObject* uobject_template = nullptr, bool copy_transients_from_class_defaults = false, FObjectInstancingGraph* in_instance_graph = nullptr, UPackage* external_package = nullptr)
     {
         SP_ASSERT(owner);
-        UActorComponent* component = NewObject<UActorComponent>(owner, component_class, Unreal::createFName(component_name), object_flags);
+        UActorComponent* component = NewObject<UActorComponent>(owner, component_class, Unreal::createFName(component_name), object_flags, uobject_template, copy_transients_from_class_defaults, in_instance_graph, external_package);
         SP_ASSERT(component);
         component->RegisterComponent();
         return component;
     }
 
-    static USceneComponent* createSceneComponentOutsideOwnerConstructorByClass(UClass* scene_component_class, AActor* owner, const std::string& scene_component_name, EObjectFlags object_flags = RF_NoFlags)
+    static USceneComponent* createSceneComponentOutsideOwnerConstructorByClass(UClass* scene_component_class, AActor* owner, const std::string& scene_component_name, EObjectFlags object_flags = RF_NoFlags, UObject* uobject_template = nullptr, bool copy_transients_from_class_defaults = false, FObjectInstancingGraph* in_instance_graph = nullptr, UPackage* external_package = nullptr)
     {
         SP_ASSERT(owner);
-        USceneComponent* scene_component = NewObject<USceneComponent>(owner, scene_component_class, Unreal::createFName(scene_component_name), object_flags);
+        USceneComponent* scene_component = NewObject<USceneComponent>(owner, scene_component_class, Unreal::createFName(scene_component_name), object_flags, uobject_template, copy_transients_from_class_defaults, in_instance_graph, external_package);
         SP_ASSERT(scene_component);
         owner->SetRootComponent(scene_component);
         scene_component->RegisterComponent();
         return scene_component;
     }
 
-    static USceneComponent* createSceneComponentOutsideOwnerConstructorByClass(UClass* scene_component_class, UObject* owner, USceneComponent* parent, const std::string& scene_component_name, EObjectFlags object_flags = RF_NoFlags)
+    static USceneComponent* createSceneComponentOutsideOwnerConstructorByClass(UClass* scene_component_class, UObject* owner, USceneComponent* parent, const std::string& scene_component_name, EObjectFlags object_flags = RF_NoFlags, UObject* uobject_template = nullptr, bool copy_transients_from_class_defaults = false, FObjectInstancingGraph* in_instance_graph = nullptr, UPackage* external_package = nullptr, const std::string& socket_name = "")
     {
         SP_ASSERT(owner);
         SP_ASSERT(parent);
-        USceneComponent* scene_component = NewObject<USceneComponent>(owner, scene_component_class, Unreal::createFName(scene_component_name), object_flags);
+        USceneComponent* scene_component = NewObject<USceneComponent>(owner, scene_component_class, Unreal::createFName(scene_component_name), object_flags, uobject_template, copy_transients_from_class_defaults, in_instance_graph, external_package);
         SP_ASSERT(scene_component);
-        scene_component->SetupAttachment(parent);
+        scene_component->SetupAttachment(parent, socket_name.empty() ? NAME_None : Unreal::getFName(socket_name));
         scene_component->RegisterComponent();
         return scene_component;
     }
 
-    static USceneComponent* createSceneComponentOutsideOwnerConstructorByClass(UClass* scene_component_class, USceneComponent* owner, const std::string& scene_component_name, EObjectFlags object_flags = RF_NoFlags)
+    static USceneComponent* createSceneComponentOutsideOwnerConstructorByClass(UClass* scene_component_class, USceneComponent* owner, const std::string& scene_component_name, EObjectFlags object_flags = RF_NoFlags, UObject* uobject_template = nullptr, bool copy_transients_from_class_defaults = false, FObjectInstancingGraph* in_instance_graph = nullptr, UPackage* external_package = nullptr, const std::string& socket_name = "")
     {
-        return createSceneComponentOutsideOwnerConstructorByClass(scene_component_class, owner, owner, scene_component_name, object_flags);
+        return createSceneComponentOutsideOwnerConstructorByClass(scene_component_class, owner, owner, scene_component_name, object_flags, uobject_template, copy_transients_from_class_defaults, in_instance_graph, external_package, socket_name);
     }
 
     //

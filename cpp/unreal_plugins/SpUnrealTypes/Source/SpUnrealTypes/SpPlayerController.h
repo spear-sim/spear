@@ -30,7 +30,7 @@ public:
 private:
     void applicationActivationStateChangedHandler(bool active);
 
-    UPROPERTY(VisibleAnywhere, Category="SPEAR")
+    UPROPERTY(Transient, VisibleAnywhere, Category="SPEAR")
     TObjectPtr<USpUserInputComponent> SpUserInputComponent = nullptr;
 
     FDelegateHandle application_activation_state_changed_handle_;

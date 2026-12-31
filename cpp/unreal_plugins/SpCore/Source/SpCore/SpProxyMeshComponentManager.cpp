@@ -25,6 +25,7 @@
 #include <Templates/Casts.h>
 
 #include "SpCore/Assert.h"
+#include "SpCore/Log.h"
 #include "SpCore/ProxyMeshComponentManager.h"
 #include "SpCore/SpProxyComponentManager.h"
 #include "SpCore/SpProxyIdDesc.h"
@@ -202,18 +203,77 @@ void ASpProxyMeshComponentManager::terminateImpl()
 }
 
 //
+// ASpProxyIdsComponentManager
+//
+
+ASpProxyIdsComponentManager::ASpProxyIdsComponentManager()
+{
+    SP_LOG_CURRENT_FUNCTION();
+}
+
+ASpProxyIdsComponentManager::~ASpProxyIdsComponentManager()
+{
+    SP_LOG_CURRENT_FUNCTION();
+}
+
+void ASpProxyIdsComponentManager::BeginPlay()
+{
+    SP_LOG_CURRENT_FUNCTION();
+    ASpProxyMeshComponentManager::BeginPlay();
+}
+
+void ASpProxyIdsComponentManager::EndPlay(const EEndPlayReason::Type end_play_reason)
+{
+    SP_LOG_CURRENT_FUNCTION();
+    ASpProxyMeshComponentManager::EndPlay(end_play_reason);
+}
+
+void ASpProxyIdsComponentManager::Destroyed()
+{
+    SP_LOG_CURRENT_FUNCTION();
+    ASpProxyMeshComponentManager::Destroyed();
+}
+
+//
 // ASpProxyIdsComponentManagerVisualizer
 //
 
 ASpProxyIdsComponentManagerVisualizer::ASpProxyIdsComponentManagerVisualizer()
 {
+    SP_LOG_CURRENT_FUNCTION();
+
     // ASpProxyIdsComponentManagerVisualizer is intended for debugging in the editor, so keep debug info up to date by
     // default.
     bUpdateDebugInfoEveryTick = true;
 }
 
+ASpProxyIdsComponentManagerVisualizer::~ASpProxyIdsComponentManagerVisualizer()
+{
+    SP_LOG_CURRENT_FUNCTION();
+}
+
+void ASpProxyIdsComponentManagerVisualizer::BeginPlay()
+{
+    SP_LOG_CURRENT_FUNCTION();
+    ASpProxyMeshComponentManager::BeginPlay();
+}
+
+void ASpProxyIdsComponentManagerVisualizer::EndPlay(const EEndPlayReason::Type end_play_reason)
+{
+    SP_LOG_CURRENT_FUNCTION();
+    ASpProxyMeshComponentManager::EndPlay(end_play_reason);
+}
+
+void ASpProxyIdsComponentManagerVisualizer::Destroyed()
+{
+    SP_LOG_CURRENT_FUNCTION();
+    ASpProxyMeshComponentManager::Destroyed();
+}
+
 void ASpProxyIdsComponentManagerVisualizer::BeginDestroy()
 {
+    SP_LOG_CURRENT_FUNCTION();
+
     // Deleting this actor terminates it in Destroyed(), and ending play terminates it in EndPlay(...), but neither is
     // called when an editor world is torn down, so we might still be initialized here. Our scene view extension's
     // render-thread callbacks access this actor, and ASpRendererVisualizer stores a pointer to this actor, so we must

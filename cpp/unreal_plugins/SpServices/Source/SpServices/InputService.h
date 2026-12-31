@@ -32,6 +32,8 @@ public:
     InputService() = delete;
     InputService(CUnrealEntryPointBinder auto* unreal_entry_point_binder)
     {
+        SP_LOG_CURRENT_FUNCTION();
+
         SP_ASSERT(unreal_entry_point_binder);
 
         unreal_entry_point_binder->bindFuncToExecuteOnGameThread("input_service", "setup_player_input_component",
@@ -219,6 +221,11 @@ public:
                     }
                 }
             });
+    }
+
+    ~InputService() override
+    {
+        SP_LOG_CURRENT_FUNCTION();
     }
 
     template <CUnrealEntryPointBinder TEntryPointBinder>

@@ -10,15 +10,12 @@
 #include <GameFramework/Actor.h>
 
 #include "SpCore/Assert.h"
-#include "SpCore/Log.h"
 #include "SpCore/SpStableNameManager.h"
 #include "SpCore/Unreal.h"
 #include "SpCore/UnrealUtils.h"
 
 ASpProxyComponentManager::ASpProxyComponentManager()
 {
-    SP_LOG_CURRENT_FUNCTION();
-
     PrimaryActorTick.bCanEverTick = true;
     PrimaryActorTick.bTickEvenWhenPaused = true;
     PrimaryActorTick.TickGroup = ETickingGroup::TG_PrePhysics;
@@ -27,15 +24,8 @@ ASpProxyComponentManager::ASpProxyComponentManager()
     SP_ASSERT(SpStableNameComponent);
 }
 
-ASpProxyComponentManager::~ASpProxyComponentManager()
-{
-    SP_LOG_CURRENT_FUNCTION();
-}
-
 void ASpProxyComponentManager::BeginPlay()
 {
-    SP_LOG_CURRENT_FUNCTION();
-
     AActor::BeginPlay();
 
     // If we're in a PIE world and our editor world counterpart is initialized, it means the user called Initialize() in
@@ -51,16 +41,12 @@ void ASpProxyComponentManager::BeginPlay()
 
 void ASpProxyComponentManager::EndPlay(const EEndPlayReason::Type end_play_reason)
 {
-    SP_LOG_CURRENT_FUNCTION();
-
     Terminate();
     AActor::EndPlay(end_play_reason);
 }
 
 void ASpProxyComponentManager::Destroyed()
 {
-    SP_LOG_CURRENT_FUNCTION();
-
     // In the editor, deleting an actor that hasn't begun play calls Destroyed(), but not EndPlay(...), and BeginDestroy()
     // isn't called until the next garbage collection, so we would stay initialized until then (e.g., a visualizer would
     // keep rendering the viewport). So we terminate here, while our components are still registered.

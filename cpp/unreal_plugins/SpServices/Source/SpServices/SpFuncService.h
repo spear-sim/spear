@@ -14,6 +14,7 @@
 #include <UObject/Object.h> // UObject
 
 #include "SpCore/Assert.h"
+#include "SpCore/Log.h"
 #include "SpCore/SpArray.h"
 #include "SpCore/SpFuncComponent.h"
 #include "SpCore/UnrealUtils.h"
@@ -28,6 +29,8 @@ public:
     SpFuncService() = delete;
     SpFuncService(CUnrealEntryPointBinder auto* unreal_entry_point_binder, SharedMemoryService* shared_memory_service)
     {
+        SP_LOG_CURRENT_FUNCTION();
+
         SP_ASSERT(unreal_entry_point_binder);
         SP_ASSERT(shared_memory_service);
 
@@ -75,6 +78,11 @@ public:
 
             return return_values;
         });
+    }
+
+    ~SpFuncService() override
+    {
+        SP_LOG_CURRENT_FUNCTION();
     }
 
     template <CUnrealEntryPointBinder TEntryPointBinder>

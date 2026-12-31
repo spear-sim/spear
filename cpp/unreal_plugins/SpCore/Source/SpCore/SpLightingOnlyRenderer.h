@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include <Engine/EngineTypes.h>    // EEndPlayReason
 #include <HAL/Platform.h>          // SPCORE_API
 #include <SceneView.h>             // FSceneView, FSceneViewFamily
 #include <ShaderParameterMacros.h> // FRenderTargetBindingSlots
@@ -115,6 +116,15 @@ class SPCORE_API ASpLightingOnlyRendererVisualizer : public ASpRendererVisualize
 
 public:
     ASpLightingOnlyRendererVisualizer();
+    ~ASpLightingOnlyRendererVisualizer() override;
+
+    // UObject interface
+    void BeginDestroy() override;
+
+    // AActor interface
+    void BeginPlay() override;
+    void EndPlay(const EEndPlayReason::Type end_play_reason) override;
+    void Destroyed() override;
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPEAR")
     FSpLightingOnlyRenderSettings LightingOnlyRenderSettings;

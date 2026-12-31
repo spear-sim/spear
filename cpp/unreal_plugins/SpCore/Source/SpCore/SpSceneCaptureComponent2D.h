@@ -638,7 +638,7 @@ private:
     UPROPERTY(Transient, VisibleAnywhere, Category="SPEAR")
     bool bIsInitialized = false;
 
-    UPROPERTY(VisibleAnywhere, Category="SPEAR")
+    UPROPERTY(Transient, VisibleAnywhere, Category="SPEAR")
     TObjectPtr<USpFuncComponent> SpFuncComponent = nullptr;
 
     // See FSpSceneCaptureComponent2DSavedState. Transient because it is only meaningful between Initialize() and

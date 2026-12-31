@@ -25,6 +25,7 @@
 #include "SpServices/EngineService.h"
 
 // Services that don't require a reference to EngineService
+#include "SpServices/EditorSceneOutlinerService.h"
 #include "SpServices/InitializeEngineService.h"
 
 // Services that require a reference to EngineService
@@ -118,6 +119,7 @@ void SpServices::requestInitialize()
     engine_service_->startup();
 
     // Construct services that don't require a reference to EngineService.
+    editor_scene_outliner_service_ = EditorSceneOutlinerService::create();
     initialize_engine_service_ = InitializeEngineService::create();
 
     // Construct services that require a reference to EngineService.
@@ -186,7 +188,9 @@ void SpServices::terminate()
     unreal_service_1_ = nullptr;
     world_registry_service_ = nullptr;
 
+    SP_ASSERT(editor_scene_outliner_service_);
     SP_ASSERT(initialize_engine_service_);
+    editor_scene_outliner_service_ = nullptr;
     initialize_engine_service_ = nullptr;
 
     initialized_ = false;

@@ -32,7 +32,6 @@ class SPCORE_API ASpProxyComponentManager : public AActor
 
 public:
     ASpProxyComponentManager();
-    ~ASpProxyComponentManager() override;
 
     //
     // AActor interface
