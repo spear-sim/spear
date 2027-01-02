@@ -246,8 +246,8 @@ def _initialize_instance():
     with _instance.begin_frame():
         pass
     with _instance.end_frame():
-        _instance.world_registry_service.register_worlds()
-        world_descs = _instance.world_registry_service.get_world_descs()
+        _instance._world_registry_service.register_worlds()
+        world_descs = _instance._world_registry_service.get_world_descs()
     editor_available = any(desc.is_editor_world for desc in world_descs.values())
     game_available = any(desc.is_game_world for desc in world_descs.values())
 

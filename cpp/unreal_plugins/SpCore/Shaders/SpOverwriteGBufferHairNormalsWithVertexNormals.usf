@@ -49,9 +49,6 @@ void MainVS(FVertexFactoryInput Input, out FSpOverwriteGBufferHairNormalsWithVer
 
 #if PIXELSHADER
 
-float SpDepthBias;
-float SpSlopeScaledDepthBias;
-
 void MainPS(
     FVertexFactoryInterpolantsVSToPS Interpolants,
     float4 PixelPosition : TEXCOORD6,
@@ -59,16 +56,11 @@ void MainPS(
         float3 PixelPositionExcludingWPO : TEXCOORD7,
     #endif
     in INPUT_POSITION_QUALIFIERS float4 SvPosition : SV_Position
-    OPTIONAL_IsFrontFace,
-    out float4 OutGBufferA : SV_Target0,
-    out float OutDepth : SV_Depth)
+    OPTIONAL_IsFrontFace
+    OPTIONAL_OutDepthConservative,
+    out float4 OutGBufferA : SV_Target0)
 {
     ResolvedView = ResolveView();
-
-    // We compute our depth derivatives before any pixels can be discarded, because derivatives are undefined in
-    // non-uniform control flow.
-    float DepthSlope = max(abs(ddx(SvPosition.z)), abs(ddy(SvPosition.z)));
-    OutDepth         = SvPosition.z;
 
     FMaterialPixelParameters MaterialParameters = GetMaterialPixelParameters(Interpolants, SvPosition);
     FPixelMaterialInputs PixelMaterialInputs;
@@ -81,6 +73,8 @@ void MainPS(
         CalcMaterialParameters(MaterialParameters, PixelMaterialInputs, SvPosition, bIsFrontFace);
     #endif
 
+    // Like the base pass, we only write depth for materials that use pixel depth offset, so our depth matches the base
+    // pass depth exactly, see SpCore/Shaders/SpOverwriteSceneColorWithMeshProxyIds.usf.
     #if OUTPUT_PIXEL_DEPTH_OFFSET // defined by Unreal's material shader compiler
         ApplyPixelDepthOffsetToMaterialParameters(MaterialParameters, PixelMaterialInputs, OutDepth);
     #endif
@@ -92,11 +86,6 @@ void MainPS(
     if (GetMaterialShadingModel(PixelMaterialInputs) != SHADINGMODELID_HAIR) {
         discard;
     }
-
-    // We optionally move our depth towards the camera, so rounding errors don't make isolated pixels fail the depth
-    // test against the base pass depth, see SpCore/Shaders/SpOverwriteSceneColorWithMeshProxyIds.usf. We use reversed-Z,
-    // so larger depth values are closer to the camera (see FSpResolveToOpaqueRenderSettingsBase::DepthBias and FSpResolveToOpaqueRenderSettingsBase::SlopeScaledDepthBias).
-    OutDepth = saturate(OutDepth*(1.0f + SpDepthBias) + SpSlopeScaledDepthBias*DepthSlope);
 
     // Pixels that use the hair shading model store the hair tangent instead of the normal (see HairShading(...) in Engine/Shaders/Private/HairBsdf.ush),
     // so we store the vertex normal instead, i.e., we light each hair card or hair mesh like any other surface. Like

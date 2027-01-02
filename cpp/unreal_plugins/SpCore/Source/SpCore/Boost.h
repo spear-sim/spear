@@ -170,10 +170,10 @@ SP_END_SUPPRESS_COMPILER_WARNINGS
 
 // ----------------------------------------------------------------------------------------------------------
 
-#include <boost/test/debug.hpp>        // boost::debug::under_debugger
-#include <boost/tokenizer.hpp>         // boost::char_separator
 #include <boost/range/adaptor/map.hpp> // boost::adaptors::map_keys
 #include <boost/range/algorithm/copy.hpp>
+#include <boost/test/debug.hpp>        // boost::debug::under_debugger
+#include <boost/tokenizer.hpp>         // boost::char_separator
 
 #pragma pop_macro("check")
 #pragma pop_macro("verify")

@@ -48,6 +48,9 @@ public class SpModuleRules : ModuleRules
             AddEngineThirdPartyPrivateStaticDependencies(readOnlyTargetRules, "Vulkan");
         }
 
+        // Needed to expose an internal header in Renderer
+        PublicIncludePaths.Add(Path.GetFullPath(Path.Combine(readOnlyTargetRules.RelativeEnginePath, "Source", "Runtime", "Renderer", "Internal")));
+
         // Needed to expose a private header in Renderer
         PublicIncludePaths.Add(Path.GetFullPath(Path.Combine(readOnlyTargetRules.RelativeEnginePath, "Source", "Runtime", "Renderer", "Private")));
 

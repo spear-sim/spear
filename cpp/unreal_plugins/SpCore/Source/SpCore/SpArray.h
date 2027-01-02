@@ -7,8 +7,8 @@
 
 #include <stdint.h> // int8_t, int16_t, int32_t, int64_t, uint8_t, uint16_t, uint32_t, uint64_t
 
-#include <initializer_list>
 #include <functional> // std::multiplies
+#include <initializer_list>
 #include <map>
 #include <numeric>    // std::accumulate
 #include <ranges>     // std::ranges::data, std::ranges::size

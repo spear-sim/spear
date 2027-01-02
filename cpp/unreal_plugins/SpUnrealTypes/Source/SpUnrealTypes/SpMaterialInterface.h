@@ -8,8 +8,8 @@
 #include <Engine/World.h>
 #include <HAL/Platform.h>                 // uint8
 #include <Kismet/BlueprintFunctionLibrary.h>
-#include <MaterialShaderPrecompileMode.h> // EMaterialShaderPrecompileMode
 #include <Materials/MaterialInterface.h>  // UMaterialInterface
+#include <MaterialShaderPrecompileMode.h> // EMaterialShaderPrecompileMode
 #include <UObject/Object.h>
 #include <UObject/ObjectMacros.h>         // GENERATED_BODY, UCLASS, UENUM, UFUNCTION
 

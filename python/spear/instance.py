@@ -61,7 +61,8 @@ class Instance():
         self.shared_memory_service = spear.SharedMemoryService(
             entry_point_caller=entry_point_caller_type(service_name="shared_memory_service", engine_service=self._engine_service))
 
-        self.world_registry_service = spear.WorldRegistryService(
+        # intended for internal use only
+        self._world_registry_service = spear.WorldRegistryService(
             entry_point_caller=entry_point_caller_type(service_name="world_registry_service", engine_service=self._engine_service))
 
         # Initialize services that require a reference to EngineService, SharedMemoryService.
@@ -91,7 +92,7 @@ class Instance():
         self._game = Instance.GameWorldScopedServices(
             engine_service=self._engine_service,
             shared_memory_service=self.shared_memory_service,
-            world_registry_service=self.world_registry_service,
+            world_registry_service=self._world_registry_service,
             sp_func_service=self.sp_func_service,
             engine_globals_service=self.engine_globals_service,
             config=self._config)
@@ -103,7 +104,7 @@ class Instance():
             self._editor = Instance.EditorWorldScopedServices(
                 engine_service=self._engine_service,
                 shared_memory_service=self.shared_memory_service,
-                world_registry_service=self.world_registry_service,
+                world_registry_service=self._world_registry_service,
                 sp_func_service=self.sp_func_service,
                 engine_globals_service=self.engine_globals_service,
                 config=self._config)
@@ -378,7 +379,7 @@ class Instance():
         with self.begin_frame():
             pass
         with self.end_frame():
-            self.world_registry_service.register_worlds()
+            self._world_registry_service.register_worlds()
 
         # wait for _is_any_world_initialized(...) or try _is_any_world_initialized(...) once and assert
         wait_for_desc = self._get_wait_for_desc(
@@ -406,7 +407,7 @@ class Instance():
             pass
         yield
         with self.end_frame():
-            self.world_registry_service.register_worlds()
+            self._world_registry_service.register_worlds()
         yield
 
         # wait for _is_any_world_initialized(...) or try _is_any_world_initialized(...) once and assert
@@ -425,7 +426,7 @@ class Instance():
         yield
 
     def _is_any_world_initialized(self):
-        world_descs = self.world_registry_service.get_world_descs()
+        world_descs = self._world_registry_service.get_world_descs()
         for world_desc in world_descs.values():
             if world_desc.is_editor_world:
                 return True
@@ -453,7 +454,7 @@ class Instance():
         with self.begin_frame():
             pass
         with self.end_frame():
-            self.world_registry_service.register_worlds()
+            self._world_registry_service.register_worlds()
 
         # wait for _is_editor_world_initialized(...) or try _is_editor_world_initialized(...) once and assert
         wait_for_desc = self._get_wait_for_desc(
@@ -502,7 +503,7 @@ class Instance():
             pass
         yield
         with self.end_frame():
-            self.world_registry_service.register_worlds()
+            self._world_registry_service.register_worlds()
         yield
 
         # wait for _is_editor_world_initialized(...) or try _is_editor_world_initialized(...) once and assert
@@ -540,14 +541,14 @@ class Instance():
         return self._editor
 
     def _is_editor_world_initialized(self):
-        world_descs = self.world_registry_service.get_world_descs()
+        world_descs = self._world_registry_service.get_world_descs()
         for world_desc in world_descs.values():
             if world_desc.is_editor_world:
                 return True
         return False
 
     def _get_editor_world(self):
-        world_descs = self.world_registry_service.get_world_descs()
+        world_descs = self._world_registry_service.get_world_descs()
         for world_desc in world_descs.values():
             if world_desc.is_editor_world:
                 return world_desc.world
@@ -570,7 +571,7 @@ class Instance():
         with self.begin_frame():
             pass
         with self.end_frame():
-            self.world_registry_service.register_worlds()
+            self._world_registry_service.register_worlds()
 
         # wait for _is_game_world_initialized(...) or try _is_game_world_initialized(...) once and assert
         wait_for_desc = self._get_wait_for_desc(
@@ -616,7 +617,7 @@ class Instance():
             pass
         yield
         with self.end_frame():
-            self.world_registry_service.register_worlds()
+            self._world_registry_service.register_worlds()
         yield
 
         # wait for _is_game_world_initialized(...) or try _is_game_world_initialized(...) once and assert
@@ -654,14 +655,14 @@ class Instance():
         return self._game
 
     def _is_game_world_initialized(self):
-        world_descs = self.world_registry_service.get_world_descs()
+        world_descs = self._world_registry_service.get_world_descs()
         for world_desc in world_descs.values():
             if world_desc.is_game_world:
                 return True
         return False
 
     def _get_game_world(self):
-        world_descs = self.world_registry_service.get_world_descs()
+        world_descs = self._world_registry_service.get_world_descs()
         for world_desc in world_descs.values():
             if world_desc.is_game_world:
                 return world_desc.world

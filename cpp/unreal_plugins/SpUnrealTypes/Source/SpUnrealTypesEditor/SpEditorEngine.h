@@ -13,8 +13,8 @@
 #include <Math/IntPoint.h>           // FIntPoint
 #include <Math/Rotator.h>            // FRotator
 #include <Math/Vector.h>             // FVector
-#include <UObject/ObjectMacros.h>    // GENERATED_BODY, UCLASS, UFUNCTION, UPROPERTY, USTRUCT
 #include <UnrealClient.h>            // FViewport, FViewportClient
+#include <UObject/ObjectMacros.h>    // GENERATED_BODY, UCLASS, UFUNCTION, UPROPERTY, USTRUCT
 
 #include "SpCore/Assert.h"
 #include "SpCore/Std.h"

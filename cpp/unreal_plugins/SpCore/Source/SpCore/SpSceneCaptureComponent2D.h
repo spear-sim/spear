@@ -28,8 +28,8 @@
 #include <Engine/TextureRenderTarget2D.h>   // ETextureRenderTargetFormat
 #include <HAL/Platform.h>                   // int32, SPCORE_API, uint32
 #include <MaterialSceneTextureId.h>         // ESceneTextureId
-#include <RHIGPUReadback.h>                 // FRHIGPUTextureReadback
 #include <RendererInterface.h>              // IPooledRenderTarget
+#include <RHIGPUReadback.h>                 // FRHIGPUTextureReadback
 #include <SceneTexturesConfig.h>            // FSceneTextureUniformParameters
 #include <SceneView.h>                      // FSceneView, FSceneViewFamily
 #include <ShaderParameterMacros.h>          // FRenderTargetBindingSlots
@@ -45,11 +45,11 @@
 
 #include "SpCore/Assert.h"
 #include "SpCore/Boost.h"
-#include "SpCore/SpLightingOnlyRenderer.h"
 #include "SpCore/ScopedConsoleVariable.h"
 #include "SpCore/SharedMemory.h"
 #include "SpCore/SpArray.h"
 #include "SpCore/SpFuncComponent.h"
+#include "SpCore/SpLightingOnlyRenderer.h"
 #include "SpCore/SpProxyIdRenderer.h"
 #include "SpCore/SpProxyMeshComponentManager.h"
 #include "SpCore/SpRendererUtils.h"

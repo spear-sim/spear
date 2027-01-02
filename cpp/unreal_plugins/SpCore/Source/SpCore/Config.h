@@ -5,7 +5,7 @@
 
 #pragma once
 
-#include <mutex>  // std::lock_guard, std::recursive_mutex
+#include <mutex> // std::lock_guard, std::recursive_mutex
 #include <string>
 #include <vector>
 

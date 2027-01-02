@@ -8,10 +8,10 @@
 #include <string>
 #include <utility> // std::move
 
-#include <Containers/UnrealString.h>  // FString
-#include <CoreGlobals.h>              // IsInGameThread
-#include <HAL/IConsoleManager.h>      // EConsoleVariableFlags, GetConsoleVariableSetByName, IConsoleVariable
-#include <Misc/CString.h>             // FCString
+#include <Containers/UnrealString.h> // FString
+#include <CoreGlobals.h>             // IsInGameThread
+#include <HAL/IConsoleManager.h>     // EConsoleVariableFlags, GetConsoleVariableSetByName, IConsoleVariable
+#include <Misc/CString.h>            // FCString
 
 #include "SpCore/Assert.h"
 #include "SpCore/Log.h"

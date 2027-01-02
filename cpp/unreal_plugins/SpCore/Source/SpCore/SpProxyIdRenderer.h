@@ -198,8 +198,7 @@ private:
     // drew it, contains its proxy ID. If sp_proxy_id_render_state.draw_mode_ is Translucent, every pixel where a
     // translucent show-only mesh passes the depth test and its opacity is greater than sp_proxy_id_render_state.render_settings_.TranslucentOpacityThreshold
     // contains its proxy ID, and sp_proxy_id_render_state.scene_depth_ contains its depth, so overlapping translucent
-    // geometry is resolved in depth order. In both cases, meshes are moved towards the camera by the depth biases, see FSpResolveToOpaqueRenderSettingsBase::DepthBias
-    // and FSpResolveToOpaqueRenderSettingsBase::SlopeScaledDepthBias. Every other pixel is unchanged. See SpCore/Shaders/SpOverwriteSceneColorWithMeshProxyIds.usf.
+    // geometry is resolved in depth order. Every other pixel is unchanged. See SpCore/Shaders/SpOverwriteSceneColorWithMeshProxyIds.usf.
 
     static void overwriteSceneColorWithShowOnlyMeshProxyIds_RenderThread(
         FRDGBuilder& graph_builder,

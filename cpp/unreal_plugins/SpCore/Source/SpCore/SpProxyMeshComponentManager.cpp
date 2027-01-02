@@ -12,16 +12,16 @@
 
 #include <Components/PrimitiveComponent.h>
 #include <Containers/Array.h>
-#include <Engine/World.h>                // UWorld
+#include <Engine/World.h>          // UWorld
 #include <GameFramework/Actor.h>
-#include <HAL/Platform.h>                // int32, int64
+#include <HAL/Platform.h>          // int32, int64
 #include <Materials/MaterialInterface.h>
-#include <Math/Color.h>                  // FLinearColor
-#include <RenderingThread.h>             // ENQUEUE_RENDER_COMMAND, FlushRenderingCommands
-#include <RHICommandList.h>              // FRHICommandListImmediate
-#include <SceneView.h>                   // FSceneView, FSceneViewFamily
-#include <SceneViewExtension.h>          // FSceneViewExtensions
-#include <ShaderParameterMacros.h>       // FRenderTargetBindingSlots
+#include <Math/Color.h>            // FLinearColor
+#include <RenderingThread.h>       // ENQUEUE_RENDER_COMMAND, FlushRenderingCommands
+#include <RHICommandList.h>        // FRHICommandListImmediate
+#include <SceneView.h>             // FSceneView, FSceneViewFamily
+#include <SceneViewExtension.h>    // FSceneViewExtensions
+#include <ShaderParameterMacros.h> // FRenderTargetBindingSlots
 #include <Templates/Casts.h>
 
 #include "SpCore/Assert.h"

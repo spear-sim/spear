@@ -11,7 +11,7 @@
 
 #include "SpCore/Assert.h"
 
-// needed to use SpServices::engine_service_
+// needed to use SpServices::engine_service_ (sorted from low-level to high-level)
 #include "SpServices/RpcServer.h"
 #include "SpServices/EngineService.h"
 #include "SpServices/SpServices.h"

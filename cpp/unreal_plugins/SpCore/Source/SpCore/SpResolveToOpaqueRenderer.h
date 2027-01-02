@@ -62,22 +62,6 @@ struct SPCORE_API FSpResolveToOpaqueRenderSettingsBase
     // Otherwise, the pixel contains whatever is behind the surface. Opacity is in [0, 1], see SpResolveToOpaqueRenderer::resolveTranslucentSurfacesToOpaque_RenderThread(...).
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPEAR", meta=(ClampMin=0.0, ClampMax=1.0))
     float TranslucentOpacityThreshold = 0.0f;
-
-    // Opaque and masked hair cards and hair meshes (and, in SpProxyIdRenderer, show-only mesh components) are
-    // depth-tested against the depth that the base pass wrote for them. We compute our vertex positions exactly like the
-    // base pass does, so our depth should match the base pass depth exactly, like UE's base pass matches its depth
-    // prepass. If our depth ever differs by a rounding error, isolated pixels fail the depth test, and this bias can be
-    // used as a fallback. It moves geometry towards the camera by this fraction of its distance to the camera, see
-    // SpResolveToOpaqueRenderer::overwriteGBufferHairNormalsWithVertexNormals_RenderThread(...) and SpProxyIdRenderer::overwriteSceneColorWithHairCardAndMeshProxyIds_RenderThread(...).
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPEAR", meta=(ClampMin=0.0))
-    float DepthBias = 0.0f;
-
-    // Rounding errors are larger for geometry that is nearly edge-on to the camera, so this bias additionally moves
-    // geometry towards the camera by this multiple of its change in device depth between neighboring pixels. Larger
-    // values eliminate more stray pixels, but also let geometry win the depth test against surfaces that are very
-    // slightly in front of it, see DepthBias.
-    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="SPEAR", meta=(ClampMin=0.0))
-    float SlopeScaledDepthBias = 0.0f;
 };
 
 // Describes how SpResolveToOpaqueRenderer resolves hair strands and translucent surfaces into scene depth and the
@@ -335,9 +319,7 @@ protected:
     // contains GBufferA, then wherever an opaque or masked surface that uses the hair shading model is visible in the
     // GBuffer, GBufferA.rgb contains its vertex normal (flipped for back faces of two-sided materials), and GBufferB
     // still contains the hair shading model. Every other pixel is unchanged. Nanite meshes aren't drawn, so their hair
-    // pixels keep the hair tangent. Hair surfaces are moved towards the camera by the depth biases before they are
-    // depth-tested against the base pass depth, see FSpResolveToOpaqueRenderSettingsBase::DepthBias and FSpResolveToOpaqueRenderSettingsBase::SlopeScaledDepthBias.
-    // See SpCore/Shaders/SpOverwriteGBufferHairNormalsWithVertexNormals.usf.
+    // pixels keep the hair tangent. See SpCore/Shaders/SpOverwriteGBufferHairNormalsWithVertexNormals.usf.
 
     static void overwriteGBufferHairNormalsWithVertexNormals_RenderThread(
         FRDGBuilder& graph_builder,

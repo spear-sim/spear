@@ -8,27 +8,29 @@
 #include <set>
 #include <string>
 
-#include <Engine/Engine.h>                 // GEngine
-#include <Engine/EngineTypes.h>            // MSM_DefaultLit
-#include <GlobalShader.h>                  // FGlobalShader, GetGlobalShaderMap, IMPLEMENT_GLOBAL_SHADER
-#include <HAL/IConsoleManager.h>           // ECVF_SetByCode
-#include <Math/Color.h>                    // FLinearColor
-#include <Math/Vector4.h>                  // FVector4f
-#include <PixelShaderUtils.h>              // FPixelShaderUtils
-#include <RenderGraphBuilder.h>            // FRDGBuilder
-#include <RenderGraphEvent.h>              // RDG_EVENT_NAME
-#include <RenderGraphFwd.h>                // FRDGTextureRef
-#include <RenderGraphUtils.h>              // AddCopyTexturePass
-#include <RenderingThread.h>               // ENQUEUE_RENDER_COMMAND
-#include <RenderUtils.h>                   // Substrate::IsSubstrateEnabled
-#include <RHICommandList.h>                // FRHICommandListImmediate
-#include <RHIDefinitions.h>                // ERenderTargetLoadAction, SF_Pixel, TexCreate_ShaderResource
-#include <RHIResources.h>                  // FClearValueBinding, FRDGTextureDesc
-#include <SceneTextures.h>                 // FSceneTextures
-#include <SceneView.h>                     // FSceneView, FViewUniformShaderParameters
-#include <ShaderParameterMacros.h>         // BEGIN_SHADER_PARAMETER_STRUCT, FRenderTargetBinding, RENDER_TARGET_BINDING_SLOTS
-#include <ShaderParameterStruct.h>         // SHADER_USE_PARAMETER_STRUCT
-#include <ShowFlags.h>                     // FEngineShowFlags
+#include <Engine/Engine.h>         // GEngine
+#include <Engine/EngineTypes.h>    // MSM_DefaultLit
+#include <GlobalShader.h>          // FGlobalShader, GetGlobalShaderMap, IMPLEMENT_GLOBAL_SHADER
+#include <HAL/IConsoleManager.h>   // ECVF_SetByCode
+#include <Math/Color.h>            // FLinearColor
+#include <Math/Vector4.h>          // FVector4f
+#include <PixelShaderUtils.h>      // FPixelShaderUtils
+#include <RenderGraphBuilder.h>    // FRDGBuilder
+#include <RenderGraphEvent.h>      // RDG_EVENT_NAME
+#include <RenderGraphFwd.h>        // FRDGTextureRef
+#include <RenderGraphUtils.h>      // AddCopyTexturePass
+#include <RenderingThread.h>       // ENQUEUE_RENDER_COMMAND
+#include <RenderUtils.h>           // Substrate::IsSubstrateEnabled
+#include <RHICommandList.h>        // FRHICommandListImmediate
+#include <RHIDefinitions.h>        // ERenderTargetLoadAction, SF_Pixel, TexCreate_ShaderResource
+#include <RHIResources.h>          // FClearValueBinding, FRDGTextureDesc
+#include <SceneView.h>             // FSceneView, FViewUniformShaderParameters
+#include <ShaderParameterMacros.h> // BEGIN_SHADER_PARAMETER_STRUCT, FRenderTargetBinding, RENDER_TARGET_BINDING_SLOTS
+#include <ShaderParameterStruct.h> // SHADER_USE_PARAMETER_STRUCT
+#include <ShowFlags.h>             // FEngineShowFlags
+
+// internal headers need custom include paths in SpModuleRules.Build.cs
+#include <SceneTextures.h> // FSceneTextures
 
 // private headers need custom include paths in SpModuleRules.Build.cs
 #include <SceneRendering.h> // FViewInfo

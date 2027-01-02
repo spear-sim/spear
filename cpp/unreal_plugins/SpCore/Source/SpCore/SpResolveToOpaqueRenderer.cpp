@@ -13,18 +13,17 @@
 #include <string>
 
 #include <CommonRenderResources.h>             // GFilterVertexDeclaration
-#include <CustomDepthRendering.h>              // FCustomDepthTextures
 #include <DataDrivenShaderPlatformInfo.h>      // IsFeatureLevelSupported, IsOpenGLPlatform
 #include <GlobalShader.h>                      // FGlobalShaderPermutationParameters, IMPLEMENT_GLOBAL_SHADER
 #include <HairStrandsInterface.h>              // EHairStrandsShaderType, IsHairStrandsSupported
 #include <HAL/IConsoleManager.h>               // ECVF_SetByCode
 #include <MaterialDomain.h>                    // MD_Surface
-#include <MaterialSceneTextureId.h>            // ESceneTextureId
-#include <MaterialShared.h>                    // FMaterial, FMaterialShaders, FMaterialShaderTypes, IsOpaqueOrMaskedBlendMode, IsTranslucentBlendMode
-#include <MaterialTypes.h>                     // FHashedMaterialParameterInfo
 #include <Materials/MaterialInstanceDynamic.h> // UMaterialInstanceDynamic
 #include <Materials/MaterialInterface.h>       // UMaterialInterface
 #include <Materials/MaterialRenderProxy.h>     // FMaterialRenderProxy
+#include <MaterialSceneTextureId.h>            // ESceneTextureId
+#include <MaterialShared.h>                    // FMaterial, FMaterialShaders, FMaterialShaderTypes, IsOpaqueOrMaskedBlendMode, IsTranslucentBlendMode
+#include <MaterialTypes.h>                     // FHashedMaterialParameterInfo
 #include <Math/IntRect.h>                      // FIntRect
 #include <Math/Vector2D.h>                     // FVector2f
 #include <Math/Vector4.h>                      // FVector4f
@@ -34,7 +33,6 @@
 #include <MeshPassProcessor.inl>               // FMeshPassProcessor::BuildMeshDrawCommands
 #include <PipelineStateCache.h>                // SetGraphicsPipelineState
 #include <PixelFormat.h>                       // PF_X24_G8
-#include <PostProcess/PostProcessInputs.h>     // FPostProcessingInputs
 #include <PrimitiveSceneInfo.h>                // FPrimitiveSceneInfo
 #include <PrimitiveSceneProxy.h>               // FPrimitiveSceneProxy
 #include <PrimitiveViewRelevance.h>            // FPrimitiveViewRelevance
@@ -54,7 +52,6 @@
 #include <SceneInterface.h>
 #include <SceneManagement.h>                   // FMeshBatchAndRelevance
 #include <SceneRendererInterface.h>            // GetSceneUniformBufferRef
-#include <SceneTextures.h>                     // FSceneTextures
 #include <SceneUniformBuffer.h>                // FSceneUniformParameters
 #include <SceneUtils.h>                        // AAM_None, ECustomDepthMode, GetCustomDepthMode, IsCustomDepthPassEnabled
 #include <SceneView.h>                         // EPrimaryScreenPercentageMethod, FSceneView, FViewShaderParameters, FViewUniformShaderParameters
@@ -68,6 +65,11 @@
 #include <UObject/UnrealType.h>                // FPropertyChangedEvent
 #include <UObject/UObjectGlobals.h>            // LoadObject
 #include <VertexFactory.h>                     // FVertexFactoryType
+
+// internal headers need custom include paths in SpModuleRules.Build.cs
+#include <CustomDepthRendering.h>          // FCustomDepthTextures
+#include <PostProcess/PostProcessInputs.h> // FPostProcessingInputs
+#include <SceneTextures.h>                 // FSceneTextures
 
 // private headers need custom include paths in SpModuleRules.Build.cs
 #include <HairStrands/HairStrandsData.h> // FHairStrandsTiles, FHairStrandsVisibilityData
@@ -238,13 +240,6 @@ IMPLEMENT_GLOBAL_SHADER(FSpDrawHairStrandsIntoCustomDepthPS, "/Plugin/SpCore/SpR
 // SPEAR resolve-to-opaque rendering for hair cards and hair meshes
 //
 
-class FSpOverwriteGBufferHairNormalsWithVertexNormalsShaderElementData : public FMeshMaterialShaderElementData
-{
-public:
-    float depth_bias_ = 0.0f;
-    float slope_scaled_depth_bias_ = 0.0f;
-};
-
 // Adapted from FSpResolveTranslucentSurfacesToOpaqueVS.
 class FSpOverwriteGBufferHairNormalsWithVertexNormalsVS : public FMeshMaterialShader
 {
@@ -266,35 +261,12 @@ class FSpOverwriteGBufferHairNormalsWithVertexNormalsPS : public FMeshMaterialSh
     DECLARE_SHADER_TYPE(FSpOverwriteGBufferHairNormalsWithVertexNormalsPS, MeshMaterial);
 public:
     FSpOverwriteGBufferHairNormalsWithVertexNormalsPS() = default;
-    FSpOverwriteGBufferHairNormalsWithVertexNormalsPS(const ShaderMetaType::CompiledShaderInitializerType& initializer) : FMeshMaterialShader(initializer)
-    {
-        // SPF_Optional because the shader compiler can remove our parameters from materials that discard every pixel,
-        // see FSpResolveTranslucentSurfacesToOpaquePS::FSpResolveTranslucentSurfacesToOpaquePS(...).
-        SpDepthBias.Bind(initializer.ParameterMap, Unreal::toTCharPtr("SpDepthBias"), SPF_Optional);
-        SpSlopeScaledDepthBias.Bind(initializer.ParameterMap, Unreal::toTCharPtr("SpSlopeScaledDepthBias"), SPF_Optional);
-    }
+    FSpOverwriteGBufferHairNormalsWithVertexNormalsPS(const ShaderMetaType::CompiledShaderInitializerType& initializer) : FMeshMaterialShader(initializer) {}
 
     static bool ShouldCompilePermutation(const FMeshMaterialShaderPermutationParameters& parameters)
     {
         return shouldCompileOverwriteGBufferHairNormalsWithVertexNormalsShader(parameters);
     }
-
-    void GetShaderBindings(
-        const FScene* scene,
-        ERHIFeatureLevel::Type feature_level,
-        const FPrimitiveSceneProxy* primitive_scene_proxy,
-        const FMaterialRenderProxy& material_render_proxy,
-        const FMaterial& material,
-        const FSpOverwriteGBufferHairNormalsWithVertexNormalsShaderElementData& shader_element_data,
-        FMeshDrawSingleShaderBindings& shader_bindings) const
-    {
-        FMeshMaterialShader::GetShaderBindings(scene, feature_level, primitive_scene_proxy, material_render_proxy, material, shader_element_data, shader_bindings);
-        shader_bindings.Add(SpDepthBias, shader_element_data.depth_bias_);
-        shader_bindings.Add(SpSlopeScaledDepthBias, shader_element_data.slope_scaled_depth_bias_);
-    }
-
-    LAYOUT_FIELD(FShaderParameter, SpDepthBias);
-    LAYOUT_FIELD(FShaderParameter, SpSlopeScaledDepthBias);
 };
 IMPLEMENT_MATERIAL_SHADER_TYPE(, FSpOverwriteGBufferHairNormalsWithVertexNormalsPS, TEXT("/Plugin/SpCore/SpOverwriteGBufferHairNormalsWithVertexNormals.usf"), TEXT("MainPS"), SF_Pixel);
 
@@ -305,13 +277,9 @@ public:
     FSpOverwriteGBufferHairNormalsWithVertexNormalsMeshProcessor(
         const FScene* scene,
         const FSceneView* view,
-        FMeshPassDrawListContext* draw_list_context,
-        const SpResolveToOpaqueRenderState& sp_resolve_to_opaque_render_state)
+        FMeshPassDrawListContext* draw_list_context)
         : FMeshPassProcessor(EMeshPass::Num, scene, view->GetFeatureLevel(), view, draw_list_context)
     {
-        depth_bias_ = sp_resolve_to_opaque_render_state.render_settings_.DepthBias;
-        slope_scaled_depth_bias_ = sp_resolve_to_opaque_render_state.render_settings_.SlopeScaledDepthBias;
-
         // We only overwrite the stored normal in GBufferA.rgb, and we keep the per-object data that the base pass stored
         // in GBufferA.a. We don't write depth, and we only draw where our depth matches the depth that the base pass
         // wrote, so we only draw the hair surfaces that are visible in the GBuffer.
@@ -367,10 +335,8 @@ private:
         shaders.TryGetVertexShader(pass_shaders.VertexShader);
         shaders.TryGetPixelShader(pass_shaders.PixelShader);
 
-        FSpOverwriteGBufferHairNormalsWithVertexNormalsShaderElementData shader_element_data;
+        FMeshMaterialShaderElementData shader_element_data;
         shader_element_data.InitializeMeshMaterialData(ViewIfDynamicMeshCommand, primitive_scene_proxy, mesh_batch, static_mesh_id, false);
-        shader_element_data.depth_bias_ = depth_bias_;
-        shader_element_data.slope_scaled_depth_bias_ = slope_scaled_depth_bias_;
 
         const FMeshDrawingPolicyOverrideSettings override_settings = ComputeMeshOverrideSettings(mesh_batch);
         BuildMeshDrawCommands(
@@ -390,8 +356,6 @@ private:
         return true;
     }
 
-    float depth_bias_ = 0.0f;
-    float slope_scaled_depth_bias_ = 0.0f;
     FMeshPassProcessorRenderState render_state_;
 };
 
@@ -1219,8 +1183,8 @@ void SpResolveToOpaqueRenderer::overwriteGBufferHairNormalsWithVertexNormals_Ren
     // AddSimpleMeshPass(...) calls our lambda immediately, so it's safe to capture by reference.
     AddSimpleMeshPass(
         graph_builder, parameters, scene, view_info, nullptr, RDG_EVENT_NAME("SpOverwriteGBufferHairNormalsWithVertexNormals"), view_info.ViewRect,
-        [&view, &view_info, scene, &sp_resolve_to_opaque_render_state](FDynamicPassMeshDrawListContext* draw_list_context) -> void {
-            FSpOverwriteGBufferHairNormalsWithVertexNormalsMeshProcessor mesh_processor(scene, &view_info, draw_list_context, sp_resolve_to_opaque_render_state);
+        [&view, &view_info, scene](FDynamicPassMeshDrawListContext* draw_list_context) -> void {
+            FSpOverwriteGBufferHairNormalsWithVertexNormalsMeshProcessor mesh_processor(scene, &view_info, draw_list_context);
             addMainPassMeshBatches_RenderThread(view, mesh_processor, [&view_info](int32_t primitive_index) -> bool {
                 return view_info.PrimitiveViewRelevanceMap[primitive_index].ShadingModelMask & (1 << MSM_Hair);
             });

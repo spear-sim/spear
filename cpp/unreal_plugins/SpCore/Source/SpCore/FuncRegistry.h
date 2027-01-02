@@ -5,7 +5,7 @@
 
 #pragma once
 
-#include <functional> // std::function
+#include <functional>  // std::function
 #include <map>
 #include <string>
 #include <type_traits> // std::is_void_v

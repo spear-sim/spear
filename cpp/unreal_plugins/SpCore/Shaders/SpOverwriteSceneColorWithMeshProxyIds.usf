@@ -83,8 +83,6 @@ void MainVS(FVertexFactoryInput Input, out FSpOverwriteSceneColorWithMeshProxyId
 #if PIXELSHADER
 
 float SpOpacityThreshold;
-float SpDepthBias;
-float SpSlopeScaledDepthBias;
 
 void MainPS(
     FVertexFactoryInterpolantsVSToPS Interpolants,
@@ -94,16 +92,11 @@ void MainPS(
     #endif
     nointerpolation uint ProxyId : SP_PROXY_ID,
     in INPUT_POSITION_QUALIFIERS float4 SvPosition : SV_Position
-    OPTIONAL_IsFrontFace,
-    out float4 OutColor : SV_Target0,
-    out float OutDepth : SV_Depth)
+    OPTIONAL_IsFrontFace
+    OPTIONAL_OutDepthConservative,
+    out float4 OutColor : SV_Target0)
 {
     ResolvedView = ResolveView();
-
-    // We compute our depth derivatives before any pixels can be discarded, because derivatives are undefined in
-    // non-uniform control flow.
-    float DepthSlope = max(abs(ddx(SvPosition.z)), abs(ddy(SvPosition.z)));
-    OutDepth         = SvPosition.z;
 
     FMaterialPixelParameters MaterialParameters = GetMaterialPixelParameters(Interpolants, SvPosition);
     FPixelMaterialInputs PixelMaterialInputs;
@@ -116,6 +109,11 @@ void MainPS(
         CalcMaterialParameters(MaterialParameters, PixelMaterialInputs, SvPosition, bIsFrontFace);
     #endif
 
+    // Like the base pass, we only write depth for materials that use pixel depth offset (see Engine/Shaders/Private/HitProxyPixelShader.usf).
+    // Otherwise, our depth comes from the rasterizer, exactly like the base pass depth, so each mesh passes the depth
+    // test exactly where the base pass drew it. We don't write SvPosition.z as our depth, because it can differ from
+    // the rasterizer's depth by a rounding error, e.g., on Metal, which makes entire rows of a flat surface fail the
+    // depth test.
     #if OUTPUT_PIXEL_DEPTH_OFFSET // defined by Unreal's material shader compiler
         ApplyPixelDepthOffsetToMaterialParameters(MaterialParameters, PixelMaterialInputs, OutDepth);
     #endif
@@ -131,16 +129,6 @@ void MainPS(
             discard;
         }
     #endif
-
-    // We compute our vertex positions exactly like the base pass does, so our depth should match the base pass depth
-    // exactly, and our depth biases are 0 by default. If our depth ever differs by a rounding error, isolated pixels
-    // fail the depth test, so we optionally move our depth towards the camera by a constant relative bias, which
-    // absorbs rounding errors on surfaces that face the camera, plus a slope-scaled bias, which absorbs the larger
-    // rounding errors on surfaces that are nearly edge-on to the camera. We use reversed-Z, so larger depth values are
-    // closer to the camera (see FSpResolveToOpaqueRenderSettingsBase::DepthBias and FSpResolveToOpaqueRenderSettingsBase::SlopeScaledDepthBias).
-    // We write depth explicitly rather than using a conservative depth semantic, because moving depth towards the
-    // camera prevents early depth rejection anyway.
-    OutDepth = saturate(OutDepth*(1.0f + SpDepthBias) + SpSlopeScaledDepthBias*DepthSlope);
 
     OutColor = SpGetIdAsColor(ProxyId);
 }

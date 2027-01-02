@@ -18,39 +18,42 @@
 #include <utility> // std::move, std::pair, std::swap
 #include <vector>
 
-#include <Application/ThrottleManager.h>   // FSlateThrottleManager
-#include <Camera/CameraTypes.h>            // ECameraProjectionMode
+#include <Application/ThrottleManager.h> // FSlateThrottleManager
+#include <Camera/CameraTypes.h>          // ECameraProjectionMode
 #include <Components/PrimitiveComponent.h>
 #include <Components/SceneCaptureComponent.h>
 #include <Components/SceneCaptureComponent2D.h>
 #include <Containers/Array.h>
-#include <CoreGlobals.h>                   // GIsEditor
-#include <Delegates/IDelegateInstance.h>   // FDelegateHandle
-#include <Engine/Engine.h>                 // GEngine
-#include <Engine/EngineBaseTypes.h>        // ELevelTick
-#include <Engine/World.h>                  // FWorldDelegates, UWorld
+#include <CoreGlobals.h>                 // GIsEditor
+#include <Delegates/IDelegateInstance.h> // FDelegateHandle
+#include <Engine/Engine.h>               // GEngine
+#include <Engine/EngineBaseTypes.h>      // ELevelTick
+#include <Engine/World.h>                // FWorldDelegates, UWorld
 #include <GameFramework/Actor.h>
-#include <HAL/IConsoleManager.h>           // ECVF_SetByCode
+#include <HAL/IConsoleManager.h>         // ECVF_SetByCode
 #include <Interfaces/Interface_PostProcessVolume.h>
-#include <Math/Color.h>                    // FLinearColor
-#include <Materials/MaterialInterface.h>    // UMaterialInterface
-#include <MaterialSceneTextureId.h>         // ESceneTextureId
-#include <Math/UnrealMathUtility.h>        // FMath
+#include <Materials/MaterialInterface.h> // UMaterialInterface
+#include <MaterialSceneTextureId.h>      // ESceneTextureId
+#include <Math/Color.h>                  // FLinearColor
+#include <Math/UnrealMathUtility.h>      // FMath
+#include <Math/Vector2D.h>
+#include <RendererInterface.h>           // FPooledRenderTargetDesc, IPooledRenderTarget
+#include <RenderGraphBuilder.h>          // FRDGBuilder
+#include <RenderingThread.h>             // ENQUEUE_RENDER_COMMAND, FlushRenderingCommands
+#include <RHICommandList.h>              // EImmediateFlushType, ERHIAccess, FRHICommandListImmediate, FRHITexture, FRHITransitionInfo
+#include <SceneManagement.h>             // FSceneViewStateInterface
+#include <SceneTexturesConfig.h>         // FSceneTextureUniformParameters
+#include <SceneView.h>                   // FSceneView, FSceneViewFamily
+#include <SceneViewExtension.h>          // FSceneViewExtensions
+#include <ShaderParameterMacros.h>       // FRenderTargetBindingSlots
+#include <Templates/RefCounting.h>       // TRefCountPtr
+#include <Templates/SharedPointer.h>     // TSharedPtr
+#include <TextureResource.h>             // FTextureRenderTargetResource
+#include <UObject/UObjectGlobals.h>      // LoadObject, NewObject
+
+// internal headers need custom include paths in SpModuleRules.Build.cs
 #include <PostProcess/PostProcessInputs.h> // FPostProcessingInputs
-#include <RenderGraphBuilder.h>            // FRDGBuilder
-#include <RendererInterface.h>             // FPooledRenderTargetDesc, IPooledRenderTarget
-#include <RenderingThread.h>               // ENQUEUE_RENDER_COMMAND, FlushRenderingCommands
-#include <RHICommandList.h>                // EImmediateFlushType, ERHIAccess, FRHICommandListImmediate, FRHITexture, FRHITransitionInfo
-#include <SceneManagement.h>               // FSceneViewStateInterface
 #include <SceneTextures.h>                 // FSceneTextures, FTransientUserSceneTexture
-#include <SceneTexturesConfig.h>           // FSceneTextureUniformParameters
-#include <SceneView.h>                     // FSceneView, FSceneViewFamily
-#include <SceneViewExtension.h>            // FSceneViewExtensions
-#include <ShaderParameterMacros.h>         // FRenderTargetBindingSlots
-#include <Templates/RefCounting.h>         // TRefCountPtr
-#include <Templates/SharedPointer.h>       // TSharedPtr
-#include <TextureResource.h>               // FTextureRenderTargetResource
-#include <UObject/UObjectGlobals.h>        // LoadObject, NewObject
 
 // private headers need custom include paths in SpModuleRules.Build.cs
 #include <SceneRendering.h> // FViewFamilyInfo
@@ -58,12 +61,12 @@
 #include "SpCore/Assert.h"
 #include "SpCore/Boost.h"
 #include "SpCore/HitProxyIdRenderer.h"
-#include "SpCore/SpLightingOnlyRenderer.h"
 #include "SpCore/Log.h"
 #include "SpCore/ProxyMeshComponentManager.h"
 #include "SpCore/SharedMemory.h"
 #include "SpCore/SpArray.h"
 #include "SpCore/SpFuncComponent.h"
+#include "SpCore/SpLightingOnlyRenderer.h"
 #include "SpCore/SpProxyIdRenderer.h"
 #include "SpCore/SpProxyMeshComponentManager.h"
 #include "SpCore/SpRendererUtils.h"

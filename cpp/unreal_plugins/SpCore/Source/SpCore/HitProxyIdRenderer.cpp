@@ -28,6 +28,7 @@
 #include <Math/Transform.h>                   // FTransform
 #include <Math/UnrealMathUtility.h>           // FMath
 #include <Math/Vector.h>                      // FVector
+#include <RendererInterface.h>                // IRendererModule::BeginRenderingViewFamily
 #include <RenderingThread.h>                  // ENQUEUE_RENDER_COMMAND
 #include <RHICommandList.h>                   // ERHIAccess, FRHICommandListImmediate, FRHITransitionInfo
 #include <RHIDefinitions.h>                   // ERHIZBuffer

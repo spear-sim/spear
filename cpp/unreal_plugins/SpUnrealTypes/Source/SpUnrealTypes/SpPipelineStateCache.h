@@ -8,8 +8,8 @@
 #include <HAL/Platform.h>         // int32, int64
 #include <Kismet/BlueprintFunctionLibrary.h>
 #include <PipelineStateCache.h>
-#include <RHICommandList.h>       // FRHICommandListImmediate
 #include <RenderingThread.h>      // ENQUEUE_RENDER_COMMAND, FlushRenderingCommands
+#include <RHICommandList.h>       // FRHICommandListImmediate
 #include <UObject/ObjectMacros.h> // GENERATED_BODY, UCLASS, UFUNCTION
 
 #include "SpPipelineStateCache.generated.h"

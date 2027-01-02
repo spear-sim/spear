@@ -26,12 +26,11 @@
 #include <GameFramework/Actor.h>
 #include <GameFramework/WorldSettings.h>
 #include <GlobalShader.h>                        // FGlobalShaderPermutationParameters, IMPLEMENT_GLOBAL_SHADER
-#include <HAL/Platform.h>                        // int32
 #include <HairStrandsInterface.h>                // EHairStrandsShaderType, IsHairStrandsSupported
+#include <HAL/Platform.h>                        // int32
 #include <LegacyScreenPercentageDriver.h>
-#include <MaterialShared.h>                      // FMaterial, FMaterialShaders, FMaterialShaderTypes, IsTranslucentBlendMode
 #include <Materials/MaterialRenderProxy.h>       // FMaterialRenderProxy
-#include <Misc/CoreMiscDefines.h>                // INDEX_NONE
+#include <MaterialShared.h>                      // FMaterial, FMaterialShaders, FMaterialShaderTypes, IsTranslucentBlendMode
 #include <Math/IntPoint.h>                       // FIntPoint
 #include <Math/IntRect.h>                        // FIntRect
 #include <Math/UnrealMathUtility.h>              // FMath
@@ -40,10 +39,10 @@
 #include <MeshMaterialShader.h>                  // FMeshMaterialShader, FMeshMaterialShaderElementData, FMeshMaterialShaderPermutationParameters
 #include <MeshPassProcessor.h>                   // FMeshPassProcessor, FMeshPassProcessorRenderState, TMeshProcessorShaders
 #include <MeshPassProcessor.inl>                 // FMeshPassProcessor::BuildMeshDrawCommands
+#include <Misc/CoreMiscDefines.h>                // INDEX_NONE
 #include <PipelineStateCache.h>                  // SetGraphicsPipelineState
 #include <PrimitiveSceneInfo.h>                  // FPrimitiveSceneInfo
 #include <PrimitiveSceneProxy.h>                 // FPrimitiveSceneProxy
-#include <PostProcess/PostProcessInputs.h>       // FPostProcessingInputs
 #include <RenderGraphBuilder.h>                  // FRDGBuilder
 #include <RenderGraphDefinitions.h>              // ERDGPassFlags
 #include <RenderGraphEvent.h>                    // RDG_EVENT_NAME
@@ -66,6 +65,9 @@
 #include <SkeletalRenderPublic.h>                // FSkeletalMeshObject
 #include <StaticMeshResources.h>                 // FStaticMeshLODResources, FStaticMeshRenderData
 #include <Templates/Casts.h>
+
+// internal headers need custom include paths in SpModuleRules.Build.cs
+#include <PostProcess/PostProcessInputs.h> // FPostProcessingInputs
 
 // private headers need custom include paths in SpModuleRules.Build.cs
 #include <HairStrands/HairStrandsData.h> // FHairStrandsTiles, FHairStrandsViewData, FHairStrandsVisibilityData
@@ -164,8 +166,6 @@ public:
     uint32_t proxy_ids_offset_             = 0;
     uint32_t num_proxy_ids_                = 0;
     float opacity_threshold_               = 0.0f;
-    float depth_bias_                      = 0.0f;
-    float slope_scaled_depth_bias_         = 0.0f;
 };
 
 // Adapted from FHitProxyVS in Engine/Source/Runtime/Renderer/Private/SceneHitProxyRendering.cpp.
@@ -268,8 +268,6 @@ public:
         // SPF_Optional because the shader compiler can remove our parameters from materials that discard every pixel
         // (see FHitProxyPS::FHitProxyPS(...)), and it removes SpOpacityThreshold from materials that aren't translucent.
         SpOpacityThreshold.Bind(initializer.ParameterMap, Unreal::toTCharPtr("SpOpacityThreshold"), SPF_Optional);
-        SpDepthBias.Bind(initializer.ParameterMap, Unreal::toTCharPtr("SpDepthBias"), SPF_Optional);
-        SpSlopeScaledDepthBias.Bind(initializer.ParameterMap, Unreal::toTCharPtr("SpSlopeScaledDepthBias"), SPF_Optional);
     }
 
     static bool ShouldCompilePermutation(const FMeshMaterialShaderPermutationParameters& parameters)
@@ -288,13 +286,9 @@ public:
     {
         FMeshMaterialShader::GetShaderBindings(scene, feature_level, primitive_scene_proxy, material_render_proxy, material, shader_element_data, shader_bindings);
         shader_bindings.Add(SpOpacityThreshold, shader_element_data.opacity_threshold_);
-        shader_bindings.Add(SpDepthBias, shader_element_data.depth_bias_);
-        shader_bindings.Add(SpSlopeScaledDepthBias, shader_element_data.slope_scaled_depth_bias_);
     }
 
     LAYOUT_FIELD(FShaderParameter, SpOpacityThreshold);
-    LAYOUT_FIELD(FShaderParameter, SpDepthBias);
-    LAYOUT_FIELD(FShaderParameter, SpSlopeScaledDepthBias);
 };
 IMPLEMENT_MATERIAL_SHADER_TYPE(, FSpOverwriteSceneColorWithMeshProxyIdsPS, TEXT("/Plugin/SpCore/SpOverwriteSceneColorWithMeshProxyIds.usf"), TEXT("MainPS"), SF_Pixel);
 
@@ -307,9 +301,7 @@ public:
         const FSceneView* view,
         FMeshPassDrawListContext* draw_list_context,
         SpProxyIdDrawMode draw_mode,
-        float opacity_threshold,
-        float depth_bias,
-        float slope_scaled_depth_bias) : 
+        float opacity_threshold) : 
             FMeshPassProcessor(
                 EMeshPass::Num,
                 scene,
@@ -317,10 +309,8 @@ public:
                 view,
                 draw_list_context)
     {
-        draw_mode_               = draw_mode;
-        opacity_threshold_       = opacity_threshold;
-        depth_bias_              = depth_bias;
-        slope_scaled_depth_bias_ = slope_scaled_depth_bias;
+        draw_mode_         = draw_mode;
+        opacity_threshold_ = opacity_threshold;
 
         // Opaque and masked geometry has already written its depth in the base pass, and we compute our vertex
         // positions exactly like the base pass does (see SpCore/Shaders/SpOverwriteSceneColorWithMeshProxyIds.usf), so
@@ -402,8 +392,6 @@ private:
 
         shader_element_data.InitializeMeshMaterialData(ViewIfDynamicMeshCommand, primitive_scene_proxy, mesh_batch, static_mesh_id, false);
         shader_element_data.opacity_threshold_ = opacity_threshold_;
-        shader_element_data.depth_bias_ = depth_bias_;
-        shader_element_data.slope_scaled_depth_bias_ = slope_scaled_depth_bias_;
 
         const FMeshDrawingPolicyOverrideSettings override_settings = ComputeMeshOverrideSettings(mesh_batch);
         BuildMeshDrawCommands(
@@ -425,8 +413,6 @@ private:
 
     SpProxyIdDrawMode draw_mode_   = SpProxyIdDrawMode::OpaqueAndMasked;
     float opacity_threshold_       = 0.0f;
-    float depth_bias_              = 0.0f;
-    float slope_scaled_depth_bias_ = 0.0f;
 
     FMeshPassProcessorRenderState render_state_;
 };
@@ -444,9 +430,7 @@ public:
                 view,
                 draw_list_context,
                 sp_proxy_id_render_state.draw_mode_,
-                sp_proxy_id_render_state.render_settings_.HairOpacityThreshold,
-                sp_proxy_id_render_state.render_settings_.DepthBias,
-                sp_proxy_id_render_state.render_settings_.SlopeScaledDepthBias),
+                sp_proxy_id_render_state.render_settings_.HairOpacityThreshold),
             sp_proxy_id_render_state_(sp_proxy_id_render_state) {}
 
     void AddMeshBatch(const FMeshBatch& RESTRICT mesh_batch, uint64 batch_element_mask, const FPrimitiveSceneProxy* RESTRICT primitive_scene_proxy, int32 static_mesh_id = -1) override
@@ -494,9 +478,7 @@ public:
                 view,
                 draw_list_context,
                 sp_proxy_id_render_state.draw_mode_,
-                sp_proxy_id_render_state.render_settings_.TranslucentOpacityThreshold,
-                sp_proxy_id_render_state.render_settings_.DepthBias,
-                sp_proxy_id_render_state.render_settings_.SlopeScaledDepthBias),
+                sp_proxy_id_render_state.render_settings_.TranslucentOpacityThreshold),
             sp_proxy_id_render_state_(sp_proxy_id_render_state) {}
 
     void AddMeshBatch(const FMeshBatch& RESTRICT mesh_batch, uint64 batch_element_mask, const FPrimitiveSceneProxy* RESTRICT primitive_scene_proxy, int32 static_mesh_id = -1) override
@@ -807,15 +789,11 @@ void SpProxyIdRenderer::overwriteSceneColorWithShowOnlyMeshProxyIds_RenderThread
     FRDGTextureRef scene_depth = sp_proxy_id_render_state.scene_depth_;
 
     const FSpProxyIdRenderSettings& sp_proxy_id_render_settings = sp_proxy_id_render_state.render_settings_;
-    float opacity_threshold       = sp_proxy_id_render_settings.TranslucentOpacityThreshold;
-    float depth_bias              = sp_proxy_id_render_settings.DepthBias;
-    float slope_scaled_depth_bias = sp_proxy_id_render_settings.SlopeScaledDepthBias;
+    float opacity_threshold = sp_proxy_id_render_settings.TranslucentOpacityThreshold;
 
     SP_ASSERT(scene_color);
     SP_ASSERT(scene_depth);
     SP_ASSERT(opacity_threshold >= 0.0f && opacity_threshold <= 1.0f);
-    SP_ASSERT(depth_bias >= 0.0f);
-    SP_ASSERT(slope_scaled_depth_bias >= 0.0f);
 
     if (sp_proxy_id_render_state.show_only_components_desc_.prim_id_to_show_only_mesh_desc_.empty()) {
         return;
@@ -868,15 +846,11 @@ void SpProxyIdRenderer::overwriteSceneColorWithHairCardAndMeshProxyIds_RenderThr
     FRDGTextureRef scene_depth = sp_proxy_id_render_state.scene_depth_;
 
     const FSpProxyIdRenderSettings& sp_proxy_id_render_settings = sp_proxy_id_render_state.render_settings_;
-    float opacity_threshold       = sp_proxy_id_render_settings.HairOpacityThreshold;
-    float depth_bias              = sp_proxy_id_render_settings.DepthBias;
-    float slope_scaled_depth_bias = sp_proxy_id_render_settings.SlopeScaledDepthBias;
+    float opacity_threshold = sp_proxy_id_render_settings.HairOpacityThreshold;
 
     SP_ASSERT(scene_color);
     SP_ASSERT(scene_depth);
     SP_ASSERT(opacity_threshold >= 0.0f && opacity_threshold <= 1.0f);
-    SP_ASSERT(depth_bias >= 0.0f);
-    SP_ASSERT(slope_scaled_depth_bias >= 0.0f);
 
     // HairCardsMeshElements is only available on FViewInfo, which is a renderer-private type, see SpProxyIdRenderer::overwriteSceneColorWithHairStrandProxyIds_RenderThread(...).
     SP_ASSERT(view.bIsViewInfo);
