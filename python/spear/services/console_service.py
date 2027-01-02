@@ -21,31 +21,18 @@ class ConsoleService(spear.Service):
     # Get console variable value
     #
 
-    def get_cvar_as(self, name, as_type):
-        cvar = self.unreal_service.find_console_variable_by_name(console_variable_name=name)
-        assert cvar != 0
-        if as_type is bool:
-            return self.unreal_service.get_console_variable_value_as_bool(cvar=cvar)
-        elif as_type is int:
-            return self.unreal_service.get_console_variable_value_as_int(cvar=cvar)
-        elif as_type is float:
-            return self.unreal_service.get_console_variable_value_as_float(cvar=cvar)
-        elif as_type is str:
-            return self.unreal_service.get_console_variable_value_as_string(cvar=cvar)
-        else:
-            assert False
-
     def exists(self, name):
-        return self.unreal_service.find_console_variable_by_name(console_variable_name=name) != 0
+        return self.unreal_service.find_console_variable_by_name(console_variable_name=name).ptr != 0
+
+    def get_cvar(self, name):
+        return self._get_cvar_as(name=name, as_type=self._get_cvar_type(name=name))
 
     #
     # Set console variable value
     #
 
-    def set_cvar(self, name, value, set_by_flags=None, tag="", set_with_current_priority=None, replace_current_priority_and_tag=None, min_priority="SETBY_ERROR_", max_priority="ECVF_SetByConsole"):
-        cvar = self.unreal_service.find_console_variable_by_name(console_variable_name=name)
-        assert cvar != 0
-        return self.unreal_service.set_console_variable_value(cvar=cvar, value=value, set_by_flags=set_by_flags, tag=tag, set_with_current_priority=set_with_current_priority, replace_current_priority_and_tag=replace_current_priority_and_tag, min_priority=min_priority, max_priority=max_priority)
+    def set_cvar(self, name, value, set_by_flags=None, tag="", set_with_current_priority=None):
+        return self.unreal_service.set_console_variable_value_by_name(console_variable_name=name, value=value, set_by_flags=set_by_flags, tag=tag, set_with_current_priority=set_with_current_priority)
 
     #
     # Execute console command
@@ -70,3 +57,26 @@ class ConsoleService(spear.Service):
 
     def get_message_log_messages(self, name):
         return self.unreal_service.get_message_log_messages(name=name)
+
+    #
+    # Helper functions
+    #
+
+    # Returns bool, int, float, or str.
+    def _get_cvar_type(self, name):
+        type_name = self.unreal_service.get_console_variable_type_by_name(console_variable_name=name)
+        types = {"bool": bool, "int": int, "float": float, "string": str}
+        assert type_name in types
+        return types[type_name]
+
+    def _get_cvar_as(self, name, as_type):
+        if as_type is bool:
+            return self.unreal_service.get_console_variable_value_by_name_as_bool(console_variable_name=name)
+        elif as_type is int:
+            return self.unreal_service.get_console_variable_value_by_name_as_int(console_variable_name=name)
+        elif as_type is float:
+            return self.unreal_service.get_console_variable_value_by_name_as_float(console_variable_name=name)
+        elif as_type is str:
+            return self.unreal_service.get_console_variable_value_by_name_as_string(console_variable_name=name)
+        else:
+            assert False

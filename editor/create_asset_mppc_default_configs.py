@@ -3,7 +3,6 @@
 # Copyright (c) 2022 Intel. Licensed under the MIT License <http://opensource.org/licenses/MIT>.
 #
 
-import os
 import posixpath
 import spear
 import unreal
@@ -17,17 +16,17 @@ config_descs = \
 {
     "without_lighting" :
     {
-        "name": f"MPPC_DefaultConfigWithoutLighting",
+        "name": "MPPC_DefaultConfigWithoutLighting",
         "dir": "/SpContent/Cinematic"
     },
     "with_lighting" :
     {
-        "name": f"MPPC_DefaultConfigWithLighting",
+        "name": "MPPC_DefaultConfigWithLighting",
         "dir": "/SpContent/Cinematic"
     },
     "with_path_tracer" :
     {
-        "name": f"MPPC_DefaultConfigWithPathTracer",
+        "name": "MPPC_DefaultConfigWithPathTracer",
         "dir": "/SpContent/Cinematic"
     }
 }
@@ -35,52 +34,48 @@ config_descs = \
 post_process_material_descs = \
 [
     {
-        "name": "custom_stencil",
-        "path": "/SpContent/Materials/PPM_CustomStencil",
-    },
-    {
         "name": "diffuse_color",
-        "path": "/SpContent/Materials/PPM_DiffuseColor",
+        "path": "/SpCore/Materials/PPM_DiffuseColor",
     },
     {
         "name": "material_ao",
-        "path": "/SpContent/Materials/PPM_MaterialAO",
+        "path": "/SpCore/Materials/PPM_MaterialAO",
     },
     {
         "name": "metallic",
-        "path": "/SpContent/Materials/PPM_Metallic",
+        "path": "/SpCore/Materials/PPM_Metallic",
     },
     {
         "name": "post_process_input_2",
-        "path": "/SpContent/Materials/PPM_PostProcessInput2",
+        "path": "/SpCore/Materials/PPM_PostProcessInput2",
     },
     {
         "name": "roughness",
-        "path": "/SpContent/Materials/PPM_Roughness",
+        "path": "/SpCore/Materials/PPM_Roughness",
     },
     {
         "name": "scene_depth",
-        "path": "/SpContent/Materials/PPM_SceneDepth",
+        "path": "/SpCore/Materials/PPM_SceneDepth",
     },
     {
-        "name": "sp_camera_normal",
-        "path": "/SpContent/Materials/PPM_SpCameraNormal",
+        "name": "sp_view_normal",
+        "path": "/SpCore/Materials/PPM_SpViewNormal",
     },
     {
         "name": "sp_depth_meters",
-        "path": "/SpContent/Materials/PPM_SpDepthMeters",
+        "path": "/SpCore/Materials/PPM_SpDepthMeters",
     },
     {
         "name": "sp_world_position",
-        "path": "/SpContent/Materials/PPM_SpWorldPosition",
+        "path": "/SpCore/Materials/PPM_SpWorldPosition",
     },
     {
         "name": "specular_for_lighting",
-        "path": "/SpContent/Materials/PPM_SpecularForLighting",
+        "path": "/SpCore/Materials/PPM_SpecularForLighting",
     },
     {
         "name": "world_normal",
-        "path": "/SpContent/Materials/PPM_WorldNormal",
+        "path": "/SpCore/Materials/PPM_WorldNormal",
     }
 ]
 
@@ -151,7 +146,7 @@ if __name__ == "__main__":
         post_process_material_descs["metallic"]["post_process_pass"],
         post_process_material_descs["roughness"]["post_process_pass"],
         post_process_material_descs["scene_depth"]["post_process_pass"],
-        post_process_material_descs["sp_camera_normal"]["post_process_pass"],
+        post_process_material_descs["sp_view_normal"]["post_process_pass"],
         post_process_material_descs["sp_depth_meters"]["post_process_pass"],
         post_process_material_descs["sp_world_position"]["post_process_pass"],
         post_process_material_descs["specular_for_lighting"]["post_process_pass"],
@@ -159,10 +154,9 @@ if __name__ == "__main__":
     ]
 
     console_variables = []
-    engine_show_flag_settings = []
 
-    # mimic engine_show_flag_settings["disable_all_but_allow_post_processing_material"] in create_asset_bp_camera_sensor.py
-    engine_show_flag_settings = engine_show_flag_settings + \
+    # mimic engine_show_flag_settings["disable_all_except_post_processing_material"] in create_asset_bp_camera_sensor.py
+    engine_show_flag_settings = \
     [
         unreal.EngineShowFlagsSetting(show_flag_name="AmbientCubemap", enabled=False),
         unreal.EngineShowFlagsSetting(show_flag_name="AmbientOcclusion", enabled=False),
@@ -223,7 +217,7 @@ if __name__ == "__main__":
 
     # Output
     setting = config.find_or_add_setting_by_class(class_=unreal.MoviePipelineOutputSetting, include_disabled_settings=False, exact_match=True)
-    setting.set_editor_property(name="output_directory", value=unreal.DirectoryPath(path=os.path.join("{project_dir}", "Saved", "MovieRenders", config_desc["name"])))
+    setting.set_editor_property(name="output_directory", value=unreal.DirectoryPath(path=posixpath.join("{project_dir}", "Saved", "MovieRenders", config_desc["name"])))
     if use_custom_playback_range:
         setting.set_editor_property(name="use_custom_playback_range", value=True)
         setting.set_editor_property(name="custom_start_frame", value=custom_start_frame)
@@ -277,7 +271,7 @@ if __name__ == "__main__":
     setting.set_editor_property(name="additional_post_process_materials", value=additional_post_process_materials)
     setting.set_editor_property(name="disable_multisample_effects", value=True)
 
-    
+
     # Deferred Rendering (SPEAR customizations extra pass 0) - disable material AO, disable specular
     setting = config.find_or_add_setting_by_class(class_=unreal.SpMoviePipelineDeferredPass_ExtraPass0, include_disabled_settings=False, exact_match=True)
     additional_post_process_materials = \
@@ -321,6 +315,7 @@ if __name__ == "__main__":
     [
         post_process_material_descs["post_process_input_2"]["post_process_pass"]
     ]
+    console_variables = []
     engine_show_flag_settings = \
     [
         unreal.EngineShowFlagsSetting(show_flag_name="Specular", enabled=False) # disable specular
@@ -373,7 +368,7 @@ if __name__ == "__main__":
 
     # Output
     setting = config.find_or_add_setting_by_class(class_=unreal.MoviePipelineOutputSetting, include_disabled_settings=False, exact_match=True)
-    setting.set_editor_property(name="output_directory", value=unreal.DirectoryPath(path=os.path.join("{project_dir}", "Saved", "MovieRenders", config_desc["name"])))
+    setting.set_editor_property(name="output_directory", value=unreal.DirectoryPath(path=posixpath.join("{project_dir}", "Saved", "MovieRenders", config_desc["name"])))
     if use_custom_playback_range:
         setting.set_editor_property(name="use_custom_playback_range", value=True)
         setting.set_editor_property(name="custom_start_frame", value=custom_start_frame)
@@ -382,9 +377,6 @@ if __name__ == "__main__":
     # save config
     spear.log("Saving config: ", config)
     editor_asset_subsystem.save_loaded_asset(asset_to_save=config)
-
-    spear.log("Done.")
-
 
     #
     #
@@ -428,7 +420,7 @@ if __name__ == "__main__":
     ]
     setting.set_editor_property(name="additional_post_process_materials", value=additional_post_process_materials)
     setting.set_editor_property(name="disable_multisample_effects", value=True)
-    
+
     #
     # Settings
     #
@@ -443,7 +435,7 @@ if __name__ == "__main__":
 
     # Output
     setting = config.find_or_add_setting_by_class(class_=unreal.MoviePipelineOutputSetting, include_disabled_settings=False, exact_match=True)
-    setting.set_editor_property(name="output_directory", value=unreal.DirectoryPath(path=os.path.join("{project_dir}", "Saved", "MovieRenders", config_desc["name"])))
+    setting.set_editor_property(name="output_directory", value=unreal.DirectoryPath(path=posixpath.join("{project_dir}", "Saved", "MovieRenders", config_desc["name"])))
     if use_custom_playback_range:
         setting.set_editor_property(name="use_custom_playback_range", value=True)
         setting.set_editor_property(name="custom_start_frame", value=custom_start_frame)

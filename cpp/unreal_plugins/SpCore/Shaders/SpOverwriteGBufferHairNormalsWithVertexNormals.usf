@@ -1,0 +1,98 @@
+//
+// Copyright (c) 2025 The SPEAR Development Team. Licensed under the MIT License <http://opensource.org/licenses/MIT>.
+// Copyright (c) 2022 Intel. Licensed under the MIT License <http://opensource.org/licenses/MIT>.
+//
+
+// Adapted from SpCore/Shaders/SpResolveTranslucentSurfacesToOpaque.usf. Overwrites the stored normals of opaque and
+// masked surfaces that use the hair shading model in the GBuffer with their vertex normals, see SpResolveToOpaqueRenderer::overwriteGBufferHairNormalsWithVertexNormals_RenderThread(...)
+// in SpCore/SpResolveToOpaqueRenderer.cpp.
+
+#include "/Engine/Private/Common.ush"
+#include "/Engine/Generated/Material.ush"
+#include "/Engine/Generated/VertexFactory.ush"
+
+struct FSpOverwriteGBufferHairNormalsWithVertexNormalsVSToPS
+{
+    FVertexFactoryInterpolantsVSToPS FactoryInterpolants;
+    float4 PixelPosition : TEXCOORD6;
+    #if USE_WORLD_POSITION_EXCLUDING_SHADER_OFFSETS // defined by Unreal's material shader compiler
+        float3 PixelPositionExcludingWPO : TEXCOORD7;
+    #endif
+    INVARIANT_OUTPUT float4 Position : SV_POSITION;
+};
+
+#if VERTEXSHADER
+
+void MainVS(FVertexFactoryInput Input, out FSpOverwriteGBufferHairNormalsWithVertexNormalsVSToPS Output)
+{
+    ResolvedView = ResolveView();
+
+    FVertexFactoryIntermediates VFIntermediates = GetVertexFactoryIntermediates(Input);
+    float4 WorldPos                             = VertexFactoryGetWorldPosition(Input, VFIntermediates);
+    float4 WorldPositionExcludingWPO            = WorldPos;
+    half3x3 TangentToLocal                      = VertexFactoryGetTangentToLocal(Input, VFIntermediates);
+    FMaterialVertexParameters VertexParameters  = GetMaterialVertexParameters(Input, VFIntermediates, WorldPos.xyz, TangentToLocal);
+
+    WorldPos.xyz += GetMaterialWorldPositionOffset(VertexParameters);
+    float4 RasterizedWorldPosition = VertexFactoryGetRasterizedWorldPosition(Input, VFIntermediates, WorldPos);
+    Output.Position = INVARIANT(mul(RasterizedWorldPosition, ResolvedView.TranslatedWorldToClip));
+
+    Output.FactoryInterpolants = VertexFactoryGetInterpolantsVSToPS(Input, VFIntermediates, VertexParameters);
+    Output.PixelPosition       = WorldPos;
+
+    #if USE_WORLD_POSITION_EXCLUDING_SHADER_OFFSETS // defined by Unreal's material shader compiler
+        Output.PixelPositionExcludingWPO = WorldPositionExcludingWPO.xyz;
+    #endif
+}
+
+#endif
+
+#if PIXELSHADER
+
+void MainPS(
+    FVertexFactoryInterpolantsVSToPS Interpolants,
+    float4 PixelPosition : TEXCOORD6,
+    #if USE_WORLD_POSITION_EXCLUDING_SHADER_OFFSETS // defined by Unreal's material shader compiler
+        float3 PixelPositionExcludingWPO : TEXCOORD7,
+    #endif
+    in INPUT_POSITION_QUALIFIERS float4 SvPosition : SV_Position
+    OPTIONAL_IsFrontFace
+    OPTIONAL_OutDepthConservative,
+    out float4 OutGBufferA : SV_Target0)
+{
+    ResolvedView = ResolveView();
+
+    FMaterialPixelParameters MaterialParameters = GetMaterialPixelParameters(Interpolants, SvPosition);
+    FPixelMaterialInputs PixelMaterialInputs;
+
+    #if USE_WORLD_POSITION_EXCLUDING_SHADER_OFFSETS // defined by Unreal's material shader compiler
+        float4 ScreenPosition          = SvPositionToResolvedScreenPosition(SvPosition);
+        float3 TranslatedWorldPosition = SvPositionToResolvedTranslatedWorld(SvPosition);
+        CalcMaterialParametersEx(MaterialParameters, PixelMaterialInputs, SvPosition, ScreenPosition, bIsFrontFace, TranslatedWorldPosition, PixelPositionExcludingWPO);
+    #else
+        CalcMaterialParameters(MaterialParameters, PixelMaterialInputs, SvPosition, bIsFrontFace);
+    #endif
+
+    // Like the base pass, we only write depth for materials that use pixel depth offset, so our depth matches the base
+    // pass depth exactly, see SpCore/Shaders/SpOverwriteSceneColorWithMeshProxyIds.usf.
+    #if OUTPUT_PIXEL_DEPTH_OFFSET // defined by Unreal's material shader compiler
+        ApplyPixelDepthOffsetToMaterialParameters(MaterialParameters, PixelMaterialInputs, OutDepth);
+    #endif
+
+    // Discard pixels that the base pass discards, e.g., pixels outside a masked material's opacity mask.
+    GetMaterialCoverageAndClipping(MaterialParameters, PixelMaterialInputs);
+
+    // A material can choose its shading model per pixel, so we only draw the pixels that use the hair shading model.
+    if (GetMaterialShadingModel(PixelMaterialInputs) != SHADINGMODELID_HAIR) {
+        discard;
+    }
+
+    // Pixels that use the hair shading model store the hair tangent instead of the normal (see HairShading(...) in Engine/Shaders/Private/HairBsdf.ush),
+    // so we store the vertex normal instead, i.e., we light each hair card or hair mesh like any other surface. Like
+    // the base pass does for the normals of two-sided materials, we flip the vertex normal for back faces. We only
+    // write GBufferA.rgb, see SpResolveToOpaqueRenderer::overwriteGBufferHairNormalsWithVertexNormals_RenderThread(...).
+    const float3 VertexNormal = normalize(MaterialParameters.TangentToWorld[2]) * MaterialParameters.TwoSidedSign;
+    OutGBufferA = float4(EncodeNormal(VertexNormal), 0.0f);
+}
+
+#endif

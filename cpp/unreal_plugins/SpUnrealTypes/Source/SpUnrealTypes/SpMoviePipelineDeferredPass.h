@@ -5,7 +5,7 @@
 
 #pragma once
 
-#include <utility> // std::make_pair, std::pair
+#include <utility> // std::move
 #include <vector>
 
 #include <Components/SceneCaptureComponent.h> // FEngineShowFlagsSetting
@@ -14,7 +14,7 @@
 #include <Containers/UnrealString.h>          // FString
 #include <Engine/Engine.h>                    // GEngine
 #include <Engine/EngineBaseTypes.h>           // EViewModeIndex
-#include <HAL/IConsoleManager.h>              // EConsoleVariableFlags, IConsoleVariable
+#include <HAL/IConsoleManager.h>              // ECVF_SetByConsole
 #include <HAL/Platform.h>                     // int32
 #include <Internationalization/Text.h>        // FText
 #include <Misc/DefaultValueHelper.h>
@@ -27,6 +27,7 @@
 
 #include "SpCore/Assert.h"
 #include "SpCore/Log.h"
+#include "SpCore/ScopedConsoleVariable.h"
 #include "SpCore/Std.h"
 #include "SpCore/Unreal.h"
 
@@ -58,12 +59,7 @@ public:
     void GetViewShowFlags(FEngineShowFlags& out_show_flag, EViewModeIndex& out_view_mode_index) const override
     {
         UMoviePipelineDeferredPassBase::GetViewShowFlags(out_show_flag, out_view_mode_index);
-
-        for (auto& engine_show_flag_setting : EngineShowFlagSettings) {
-            int32 index = out_show_flag.FindIndexByName(Unreal::toTCharPtr(engine_show_flag_setting.ShowFlagName));
-            SP_ASSERT(index != -1);
-            out_show_flag.SetSingleFlag(index, engine_show_flag_setting.Enabled);
-        }
+        Unreal::setEngineShowFlags(out_show_flag, EngineShowFlagSettings);
 
         if (bOverrideViewModeIndex) {
             out_view_mode_index = ViewModeIndex;
@@ -77,26 +73,19 @@ public:
 
     void RenderSample_GameThreadImpl(const FMoviePipelineRenderPassMetrics& in_sample_state) override
     {
-        std::vector<std::pair<FString, float>> previous_cvar_values;
+        std::vector<ScopedConsoleVariable> scoped_console_variables;
 
-        // save the value of each cvar
         for (auto& cvar_entry : ConsoleVariables) {
             if (cvar_entry.bIsEnabled) {
-                IConsoleVariable* cvar = IConsoleManager::Get().FindConsoleVariable(Unreal::toTCharPtr(cvar_entry.Name)); 
-                SP_ASSERT(cvar);
-                float previous_cvar_value = cvar->GetFloat();
-                previous_cvar_values.push_back(std::make_pair(cvar_entry.Name, previous_cvar_value));
-                if (bVerbose) {
-                    SP_LOG(Unreal::toStdString(PassIdentifier.Name), ": setting console variable ", Unreal::toStdString(cvar_entry.Name), " to value ", cvar_entry.Value, " (previous value ", previous_cvar_value, ")");
-                }
-                cvar->Set(cvar_entry.Value, EConsoleVariableFlags::ECVF_SetByConsole); // EConsoleVariableFlags::ECVF_SetByConsole is highest-priority
+                ScopedConsoleVariable scoped_console_variable = ScopedConsoleVariable(Unreal::toStdString(cvar_entry.Name), cvar_entry.Value, bVerbose, ECVF_SetByConsole); // ECVF_SetByConsole is highest-priority
+                scoped_console_variables.push_back(std::move(scoped_console_variable));
             }
         }
 
         for (auto& cmd : PreRenderConsoleCommands) {
             SP_ASSERT(GEngine);
             if (bVerbose) {
-                SP_LOG("Execucting console command: ", Unreal::toStdString(cmd));
+                SP_LOG("Executing console command: ", Unreal::toStdString(cmd));
             }
             GEngine->Exec(GetWorld(), Unreal::toTCharPtr(cmd));
         }
@@ -106,21 +95,12 @@ public:
         for (auto& cmd : PostRenderConsoleCommands) {
             SP_ASSERT(GEngine);
             if (bVerbose) {
-                SP_LOG("Execucting console command: ", Unreal::toStdString(cmd));
+                SP_LOG("Executing console command: ", Unreal::toStdString(cmd));
             }
             GEngine->Exec(GetWorld(), Unreal::toTCharPtr(cmd));
         }
 
-        // restore previous cvar values in reverse order
-        for (int i = previous_cvar_values.size() - 1; i >= 0; i--) {
-            const auto& [cvar_name, cvar_value] = previous_cvar_values.at(i);
-            IConsoleVariable* cvar = IConsoleManager::Get().FindConsoleVariable(Unreal::toTCharPtr(cvar_name)); 
-            SP_ASSERT(cvar);
-            if (bVerbose) {
-                SP_LOG(Unreal::toStdString(PassIdentifier.Name), ": restoring console variable ", Unreal::toStdString(cvar_name), " to value ", cvar_value);
-            }
-            cvar->Set(cvar_value, EConsoleVariableFlags::ECVF_SetByConsole); // EConsoleVariableFlags::ECVF_SetByConsole is highest-priority
-        }
+        scoped_console_variables.clear(); // restore previous console variable values
     }
 
     // Allow customizing FEngineShowFlags
@@ -148,7 +128,8 @@ public:
     bool bVerbose = false;
 };
 
-// Define some extra passes because each distinct type will only show up once in the MPPC editor
+// Define some extra passes because each distinct type will only show up once in the Movie Pipeline Primary Config (MPPC)
+// editor
 
 UCLASS()
 class USpMoviePipelineDeferredPass_ExtraPass0 : public USpMoviePipelineDeferredPass

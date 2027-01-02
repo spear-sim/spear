@@ -5,75 +5,89 @@
 
 #pragma once
 
-#include <concepts> // std::derived_from
+#include <stddef.h> // size_t
+#include <stdint.h> // int32_t, uint64_t
+
+#include <concepts> // std::derived_from, std::same_as
 #include <map>
 #include <ranges>   // std::views::drop, std::views::filter, std::views::transform
-#include <string>
-#include <utility>  // std::make_pair, std::pair
+#include <string>   // std::stoi
+#include <utility>  // std::make_pair, std::move, std::pair
 #include <vector>
 
 #include <Components/ActorComponent.h>
 #include <Components/SceneComponent.h>
 #include <Containers/Array.h>
 #include <Containers/UnrealString.h> // FString::operator*
+#include <CoreGlobals.h>             // IsInGameThread
 #include <Dom/JsonValue.h>
 #include <EngineUtils.h>             // TActorIterator
 #include <GameFramework/Actor.h>
+#include <HAL/IConsoleManager.h>     // ECVF_Unregistered, IConsoleVariable
 #include <HAL/Platform.h>            // SPCORE_API
 #include <Templates/Casts.h>
 #include <Templates/SharedPointer.h> // TSharedPtr
 #include <UObject/Class.h>           // EIncludeSuperFlag
 #include <UObject/Object.h>          // UObject
-#include <UObject/ObjectMacros.h>    // EPropertyFlags
+#include <UObject/ObjectMacros.h>    // EObjectFlags, EPropertyFlags
 #include <UObject/Script.h>          // EFunctionFlags
+#include <UObject/UnrealNames.h>     // NAME_None
 #include <UObject/UnrealType.h>      // EFieldIterationFlags, FProperty, TFieldIterator
+#include <UObject/UObjectArray.h>    // FUObjectItem, GUObjectArray
 #include <UObject/UObjectGlobals.h>  // NewObject
 #include <UObject/UObjectIterator.h>
 
 #include "SpCore/Assert.h"
 #include "SpCore/Config.h"
 #include "SpCore/Log.h"
+#include "SpCore/SpTypes.h"
 #include "SpCore/Std.h"
 #include "SpCore/Unreal.h"
 
 class UClass;
 class UFunction;
+class UPackage;
 class UStruct;
 class UScriptStruct;
 class UWorld;
-
-//
-// SpPropertyDesc and SpPropertyValue encapsulate the data needed to get and set a UPROPERTY on a specific UObject.
-//
-
-struct SpPropertyDesc
-{
-    FProperty* property_ = nullptr; // leaf property, not always equal to the tail of notify_member_properties_ when property_ refers to a specific entry in an array or map
-    void* value_ptr_ = nullptr;     // pointer to property_'s value for a specific object or struct
-    std::string type_id_;           // string ID representing the type of property_
-
-    // The following arrays are intended to be parallel, i.e., all the same length, with one entry per step
-    // in the resolved traversal. notify_objects_ and notify_member_properties_ are always set, and the
-    // remaining arrays describe an array or map entry at each step and are sentinels (nullptr, -1, "") for a
-    // plain member step. The object to notify is notify_objects_.back().
-    std::vector<UObject*> notify_objects_;              // base object at each step (repeated across a struct segment; changes each time a new object is traversed
-    std::vector<FProperty*> notify_member_properties_;  // named member property at each step (i.e., the container for an array or map entry)
-    std::vector<FProperty*> notify_element_properties_; // array Inner or map ValueProp at each step, or nullptr for a plain member step
-    std::vector<int> notify_array_indices_;             // array index at each step, or -1 for a non-array step
-    std::vector<std::string> notify_map_keys_;          // map key at each step, or "" for a non-map step
-
-    bool operator==(const SpPropertyDesc& other) const = default; // used to assert that a parent desc is entirely default
-};
-
-struct SpPropertyValue
-{
-    std::string value_;
-    std::string type_id_;
-};
+struct FObjectInstancingGraph;
 
 //
 // General-purpose utility functions for working with Unreal objects. The functions here are higher-level
 // than the ones in the Unreal class.
+//
+
+//
+// Unreal FNames compare case-insensitively, so we design our functions that search for FNames (e.g., that match a given
+// std::string) to search case-insensitively. More specifically, our functions that search for types (classes and
+// structs), functions, properties, components, and tags do so case-insensitively unless otherwise noted.
+//
+// In SPEAR, we introduce the concept of a "stable name" for actors and components. A stable name is a human-readable
+// name that is consistent across the editor, PIE sessions, and standalone games. An actor's stable name is its folder
+// path and label, as displayed in the editor's World Outliner (e.g., "Meshes/05_chair/LivingRoom_Chair_01"). Actor
+// stable names are based on Unreal FStrings, which compare case-sensitively. We design our functions that search for
+// actors to do so according to their stable names, and therefore our functions that search for actors do so
+// case-sensitively. On the other hand, component stable names are based on Unreal FNames, i.e., a component's stable
+// name is the "."-separated path of FNames from its root component to itself (e.g., "DefaultSceneRoot.StaticMeshComponent0"),
+// and therefore our functions that search for components do so case-insensitively. Our findActorAndComponentByName and
+// findActorAndComponentByPath functions search for actor+component pairs based on input strings of the form
+// "actor:component" (e.g., "Meshes/05_chair/LivingRoom_Chair_01:DefaultSceneRoot.StaticMeshComponent0"), which are
+// split on the last ":", such that the actor part is compared case-sensitively, and the component part is compared
+// case-insensitively.
+//
+// In some cases, the keys that are used to assemble the std::map objects returned by our *AsMap functions are not
+// guaranteed to be unique, e.g., when calling findActorsAsMap there can be two actors with the stable name "MyActor" in
+// a scene. To address this issue, our *AsMap functions drop duplicate keys according to the case-sensitivity policies
+// described above. For types, keys are compared and dropped case-insensitively. For actors, keys are compared and dropped
+// case-sensitively. For components, keys are compared and dropped case-insensitively if include_actor_stable_name=false.
+// If include_actor_stable_name=true, then keys have the form "actor:component", and the actor part is compared
+// case-sensitively, and the component part is compared case-insensitively.
+//
+// To guarantee that no keys are dropped when calling *AsMap functions, a user can set include_path=true for types,
+// include_unreal_id=true for actors, and include_actor_stable_name=true and include_actor_unreal_id=true for components.
+// Doing so will append or prepend a string to each key that guarantees uniqueness for the purpose of constructing a
+// dictionary, and will therefore make it so our *AsMap functions don't drop any keys, but will also make it so the keys
+// cannot be passed directly back into our *ByName functions.
 //
 
 class SPCORE_API UnrealUtils
@@ -83,21 +97,29 @@ public:
     ~UnrealUtils() = delete;
 
     //
+    // Initialize and terminate. These functions must be called after engine initialization (see
+    // SpCore::postEngineInitHandler()) and before engine exit (see SpCore::enginePreExitHandler()).
+    //
+
+    static void initialize();
+    static void terminate();
+
+    //
     // Find static structs
     //
 
     static std::vector<UScriptStruct*> findStaticStructs();
-    static std::map<std::string, UScriptStruct*> findStaticStructsAsMap();
+    static std::map<std::string, UScriptStruct*> findStaticStructsAsMap(bool include_path = false);
 
     //
     // Get static classes
     //
 
     static std::vector<UClass*> findStaticClasses();
-    static std::map<std::string, UClass*> findStaticClassesAsMap();
+    static std::map<std::string, UClass*> findStaticClassesAsMap(bool include_path = false);
 
     static std::vector<UClass*> getDerivedClasses(UClass* uclass, bool recursive = true);
-    static std::map<std::string, UClass*> getDerivedClassesAsMap(UClass* uclass, bool recursive = true);
+    static std::map<std::string, UClass*> getDerivedClassesAsMap(UClass* uclass, bool recursive = true, bool include_path = false);
 
     //
     // Find functions
@@ -119,7 +141,8 @@ public:
     static UFunction* findFunctionByFlagsAll(const UClass* uclass, EFunctionFlags function_flags, EFieldIterationFlags field_iteration_flags = EFieldIterationFlags::Default);
 
     //
-    // Call function
+    // Call function. Each returned SpPropertyValue is formatted as a well-formed JSON string (see
+    // getPropertyValueAsString(...)).
     //
 
     static std::map<std::string, SpPropertyValue> callFunction(
@@ -152,11 +175,15 @@ public:
     // Get and set multiple properties
     //
 
-    static std::string getObjectPropertiesAsString(const UObject* uobject);
-    static std::string getObjectPropertiesAsString(const void* value_ptr, const UStruct* ustruct);
+    //
+    // If force_no_skip is true, then skip_property_flags is ignored and no properties are skipped.
+    //
 
-    static void setObjectPropertiesFromString(UObject* uobject, const std::string& string, bool notify_editor = false);
-    static void setObjectPropertiesFromString(void* value_ptr, const UStruct* ustruct, const std::string& string, UObject* notify_object = nullptr);
+    static std::string getObjectPropertiesAsString(const UObject* uobject, EPropertyFlags check_property_flags = CPF_None, EPropertyFlags skip_property_flags = CPF_Deprecated | CPF_Transient, bool force_no_skip = false);
+    static std::string getObjectPropertiesAsString(const void* value_ptr, const UStruct* ustruct, EPropertyFlags check_property_flags = CPF_None, EPropertyFlags skip_property_flags = CPF_Deprecated | CPF_Transient, bool force_no_skip = false);
+
+    static void setObjectPropertiesFromString(UObject* uobject, const std::string& string, bool notify_editor = false, EPropertyFlags check_property_flags = CPF_None, EPropertyFlags skip_property_flags = CPF_Deprecated | CPF_Transient, bool force_no_skip = false);
+    static void setObjectPropertiesFromString(void* value_ptr, const UStruct* ustruct, const std::string& string, UObject* notify_object = nullptr, EPropertyFlags check_property_flags = CPF_None, EPropertyFlags skip_property_flags = CPF_Deprecated | CPF_Transient, bool force_no_skip = false);
 
     //
     // Get and set individual properties. Note that uobject can't be const because we cast it to (non-const)
@@ -170,9 +197,27 @@ public:
     static SpPropertyDesc resolveProperty(const SpPropertyDesc& parent, FProperty* property);
     static SpPropertyDesc resolveProperty(const SpPropertyDesc& parent, const std::string& property_name);
 
+    //
+    // getPropertyValueAsString(...) always returns a well-formed JSON string, so a caller can decode the returned
+    // value as JSON without knowing the property's type.
+    //
+    // getPropertyValueAsUnquotedString(...) is identical, except that if the property is an {enum, string, name,
+    // text, object, interface, soft reference, field path}, then the top-level value is returned without quotes or
+    // escaping, to match the input convention of setPropertyValueFromString(...). Nested values (e.g., the elements
+    // of an array) are always quoted. A caller that needs to decode the returned value as JSON should not use this
+    // function, because it can't reliably distinguish an unquoted string from other JSON values (e.g., an FString
+    // whose value is "42" would decode as an int).
+    //
+    // If property_desc refers to an entire fixed-size array (e.g., float Foo[4]), then getPropertyValueAsUnquotedString(...)
+    // and setPropertyValueFromJsonValue(...) recurse into each element. Recursive calls pass
+    // allow_element_to_recurse=false to indicate that property_desc refers to a single element.
+    //
+
     static SpPropertyValue getPropertyValueAsString(const SpPropertyDesc& property_desc);
+    static SpPropertyValue getPropertyValueAsUnquotedString(const SpPropertyDesc& property_desc, bool allow_element_to_recurse = true);
+
     static void setPropertyValueFromString(const SpPropertyDesc& property_desc, const std::string& string, bool notify_editor = false);
-    static void setPropertyValueFromJsonValue(const SpPropertyDesc& property_desc, TSharedPtr<FJsonValue> json_value, bool notify_editor = false);
+    static void setPropertyValueFromJsonValue(const SpPropertyDesc& property_desc, TSharedPtr<FJsonValue> json_value, bool notify_editor = false, bool allow_element_to_recurse = true);
 
     //
     // Helper functions to fire editor property notifications. supportsEditChangeNotify returns true only if
@@ -207,14 +252,14 @@ public:
     //
 
     static std::vector<AActor*> findActors(const UWorld* world);
-    static std::map<std::string, AActor*> findActorsAsMap(const UWorld* world, bool include_unreal_name = false);
+    static std::map<std::string, AActor*> findActorsAsMap(const UWorld* world, bool include_unreal_id = false);
 
     //
     // Get components unconditionally and return an std::vector or an std::map
     //
 
     static std::vector<UActorComponent*> getComponents(const AActor* actor);
-    static std::map<std::string, UActorComponent*> getComponentsAsMap(const AActor* actor, bool include_actor_stable_name = false, bool include_actor_unreal_name = false);
+    static std::map<std::string, UActorComponent*> getComponentsAsMap(const AActor* actor, bool include_actor_stable_name = false, bool include_actor_unreal_id = false);
 
     //
     // Get children components unconditionally and return an std::vector or an std::map (could be templated but we choose to explicitly instantiate for readability)
@@ -223,16 +268,18 @@ public:
     static std::vector<USceneComponent*> getChildrenComponents(const AActor* parent, bool include_all_descendants = true);
     static std::vector<USceneComponent*> getChildrenComponents(const USceneComponent* parent, bool include_all_descendants = true);
 
-    static std::map<std::string, USceneComponent*> getChildrenComponentsAsMap(const AActor* parent, bool include_all_descendants = true, bool include_actor_stable_name = false, bool include_actor_unreal_name = false);
-    static std::map<std::string, USceneComponent*> getChildrenComponentsAsMap(const USceneComponent* parent, bool include_all_descendants = true, bool include_actor_stable_name = false, bool include_actor_unreal_name = false);
+    static std::map<std::string, USceneComponent*> getChildrenComponentsAsMap(const AActor* parent, bool include_all_descendants = true, bool include_actor_stable_name = false, bool include_actor_unreal_id = false);
+    static std::map<std::string, USceneComponent*> getChildrenComponentsAsMap(const USceneComponent* parent, bool include_all_descendants = true, bool include_actor_stable_name = false, bool include_actor_unreal_id = false);
 
     //
     // Get and set actor and component stable names
     //
 
-    static std::string getStableName(const AActor* actor, bool include_unreal_name = false);
-    static std::string getStableName(const UActorComponent* component, bool include_actor_stable_name = false, bool include_actor_unreal_name = false);
+    static std::string getStableName(const AActor* actor, bool include_unreal_id = false);
+    static std::string getStableName(const UActorComponent* component, bool include_actor_stable_name = false, bool include_actor_unreal_id = false);
+    static bool canSetStableName(const AActor* actor);
     static void setStableName(AActor* actor, const std::string& stable_name);
+    static bool trySetStableName(AActor* actor, const std::string& stable_name);
 
     #if WITH_EDITOR // defined in an auto-generated header
         static void requestAddOrUpdateAllStableNameActors(const UWorld* world);
@@ -243,6 +290,282 @@ public:
         static std::string resolveStableName(const AActor* actor);
         static std::pair<std::string, std::string> unresolveStableName(const std::string& stable_name);
     #endif
+
+    //
+    // Convert pointers to SpHandles. These functions must be called on the game thread, because creating an
+    // SpHandle from a UObject pointer accesses GUObjectArray. A native interface (e.g., INavAgentInterface)
+    // isn't a UObject, and may be located at a non-zero offset within the UObject that implements it (e.g.,
+    // APawn), so an interface pointer can't be reinterpret_cast to or from a UObject pointer. So we always
+    // store the address of the implementing UObject in an SpHandle, and we use Unreal's Cast<...> function to
+    // convert between the UObject and the interface.
+    //
+
+    template <typename TValue>
+    static SpHandle toHandle(const TValue* src)
+    {
+        SpHandle handle;
+        handle.ptr_ = reinterpret_cast<uint64_t>(src);
+        return handle;
+    }
+
+    template <CObject TObject> // specialization to store the same data as a TWeakObjectPtr for UObject pointers
+    static SpHandle toHandle(const TObject* src)
+    {
+        SP_ASSERT(IsInGameThread());
+        SpHandle handle;
+        if (src) {
+            handle.ptr_ = reinterpret_cast<uint64_t>(src);
+            handle.object_index_ = GUObjectArray.ObjectToIndex(src);
+            handle.object_serial_number_ = GUObjectArray.AllocateSerialNumber(handle.object_index_);
+        }
+        return handle;
+    }
+
+    template <CInterface TInterface> // specialization to store the implementing UObject for interface pointers
+    static SpHandle toHandle(const TInterface* src)
+    {
+        return toHandle(toObjectPtr(src));
+    }
+
+    // Specialization to store the owning UObject's index and serial number for property pointers. FProperty
+    // isn't a UObject, so it doesn't have an entry in GUObjectArray, but it is owned by a UStruct (or a UClass
+    // or UFunction), and it lives exactly as long as its owner. So we store the property's address in ptr_, and
+    // we store the owner's index and serial number in object_index_ and object_serial_number_.
+    template <typename TProperty> requires std::derived_from<TProperty, FProperty>
+    static SpHandle toHandle(const TProperty* src)
+    {
+        SpHandle handle;
+        if (src) {
+            SpHandle owner_handle = toHandle(src->GetOwnerUObject());
+            SP_ASSERT(owner_handle.ptr_);
+            handle.ptr_ = reinterpret_cast<uint64_t>(static_cast<const FProperty*>(src));
+            handle.object_index_ = owner_handle.object_index_;
+            handle.object_serial_number_ = owner_handle.object_serial_number_;
+        }
+        return handle;
+    }
+
+    template <typename TValue>
+    static std::vector<SpHandle> toHandle(const std::vector<TValue*>& src)
+    {
+        return Std::toVector<SpHandle>(src | std::views::transform([](auto src_ptr) { return toHandle(src_ptr); }));
+    }
+
+    template <typename TKey, typename TValue>
+    static std::map<TKey, SpHandle> toHandle(const std::map<TKey, TValue*>& src)
+    {
+        return Std::toMap<TKey, SpHandle>(src | std::views::transform([](auto& pair) { auto& [key, value] = pair; return std::make_pair(key, toHandle(value)); }));
+    }
+
+    //
+    // Convert SpHandles to pointers. These functions must be called on the game thread, because validating a
+    // UObject pointer accesses GUObjectArray.
+    //
+
+    template <typename TPtr>
+    static TPtr* toPtr(const SpHandle& src)
+    {
+        return reinterpret_cast<TPtr*>(src.ptr_);
+    }
+
+    template <CObject TObject> // specialization to validate UObject pointers
+    static TObject* toPtr(const SpHandle& src)
+    {
+        SP_ASSERT(IsInGameThread());
+        TObject* src_ptr = reinterpret_cast<TObject*>(src.ptr_);
+        if (src_ptr) {
+
+            // If the handle has a serial number, then validate it in the same way as TWeakObjectPtr, and check
+            // that the object at object_index_ is the object that src_ptr points to. Otherwise, the handle was
+            // created without a serial number (e.g., from a uint64_t or a bare hexadecimal pointer string), so we
+            // fall back to checking src_ptr directly.
+
+            if (src.object_serial_number_ != 0) {
+                FUObjectItem* object_item = GUObjectArray.IndexToObject(src.object_index_);
+                SP_ASSERT(object_item);
+                SP_ASSERT(object_item->GetObject() == src_ptr);
+                SP_ASSERT(object_item->GetSerialNumber() == src.object_serial_number_);
+                SP_ASSERT(GUObjectArray.IsValid(object_item, false));
+            }
+            SP_ASSERT(Unreal::isValid(src_ptr));
+        }
+        return src_ptr;
+    }
+
+    template <CInterface TInterface> // specialization to validate the implementing UObject for interface pointers
+    static TInterface* toPtr(const SpHandle& src)
+    {
+        return toInterfacePtr<TInterface>(toPtr<UObject>(src));
+    }
+
+    // Specialization to validate the owning UObject for property pointers. See the corresponding toHandle(...)
+    // specialization above. This check can detect a property whose owner has been destroyed, but it can't
+    // detect a property that has been destroyed while its owner remains alive (e.g., if a Blueprint class is
+    // recompiled in place). If the handle doesn't have a serial number (e.g., if it was created from a
+    // uint64_t), then we can't validate it.
+    template <typename TProperty> requires std::derived_from<TProperty, FProperty>
+    static TProperty* toPtr(const SpHandle& src)
+    {
+        TProperty* src_ptr = reinterpret_cast<TProperty*>(src.ptr_);
+        if (src_ptr && src.object_serial_number_ != 0) {
+            SP_ASSERT(IsInGameThread());
+            FUObjectItem* owner_item = GUObjectArray.IndexToObject(src.object_index_);
+            SP_ASSERT(owner_item);
+            SpHandle owner_handle;
+            owner_handle.ptr_ = reinterpret_cast<uint64_t>(owner_item->GetObject());
+            owner_handle.object_index_ = src.object_index_;
+            owner_handle.object_serial_number_ = src.object_serial_number_;
+            UObject* owner = toPtr<UObject>(owner_handle);
+            SP_ASSERT(owner);
+            SP_ASSERT(src_ptr->GetOwnerUObject() == owner);
+        }
+        return src_ptr;
+    }
+
+    // Specialization to validate console variable pointers. IConsoleVariable isn't a UObject, but unregistering
+    // a console variable usually doesn't delete it. Instead, Unreal keeps it alive and sets ECVF_Unregistered,
+    // so we can detect a stale handle in the common case by checking this flag.
+    template <typename TPtr> requires std::same_as<TPtr, IConsoleVariable>
+    static TPtr* toPtr(const SpHandle& src)
+    {
+        IConsoleVariable* src_ptr = reinterpret_cast<IConsoleVariable*>(src.ptr_);
+        if (src_ptr) {
+            SP_ASSERT(!(src_ptr->GetFlags() & ECVF_Unregistered));
+        }
+        return src_ptr;
+    }
+
+    template <typename TPtr> // specialization not needed because we delegate to the scalar implementation
+    static std::vector<TPtr*> toPtr(const std::vector<SpHandle>& src)
+    {
+        return Std::toVector<TPtr*>(src | std::views::transform([](const auto& handle) { return toPtr<TPtr>(handle); }));
+    }
+
+    template <typename TKey, typename TPtr> // specialization not needed because we delegate to the scalar implementation
+    static std::map<TKey, TPtr*> toPtr(const std::map<TKey, SpHandle>& src)
+    {
+        return Std::toMap<TKey, TPtr*>(src | std::views::transform([](auto& pair) { auto& [key, value] = pair; return std::make_pair(key, toPtr<TPtr>(value)); }));
+    }
+
+    //
+    // Convert between UObject pointers and strings. These functions are used to pass UObject pointers to and
+    // from UFUNCTIONs and properties via JSON. A pointer string has the form "0x<ptr>:<object_index>:<object_serial_number>",
+    // so it can be validated in the same way as an SpHandle. A bare hexadecimal pointer string of the form
+    // "0x<ptr>" is also accepted, but it can't be validated as strongly. These functions must be called on the
+    // game thread, because they call toHandle(...) and toPtr(...).
+    //
+
+    template <CObject TObject>
+    static std::string toStringFromPtr(const TObject* src)
+    {
+        SpHandle handle = toHandle(src);
+        return Std::toStringFromPtr(src) + ":" + Std::toString(handle.object_index_) + ":" + Std::toString(handle.object_serial_number_);
+    }
+
+    template <CObject TObject>
+    static TObject* toPtrFromString(const std::string& src)
+    {
+        std::vector<std::string> tokens = Std::tokenize(src, ":");
+        SP_ASSERT(tokens.size() == 1 || tokens.size() == 3);
+        SpHandle handle;
+        handle.ptr_ = reinterpret_cast<uint64_t>(Std::toPtrFromString<void>(tokens.at(0)));
+        if (tokens.size() == 3) {
+            handle.object_index_ = std::stoi(tokens.at(1));
+            handle.object_serial_number_ = std::stoi(tokens.at(2));
+        }
+        return toPtr<TObject>(handle);
+    }
+
+    //
+    // Convert between pointers and uint64_t. These functions are useful in cases where pointers need to be
+    // stored as numeric data (e.g., in an SpArray<uint64_t>). UObject pointers obtained this way are validated
+    // with Unreal::isValid(...), which is weaker than the validation that is possible with an SpHandle. As with
+    // SpHandles, interface pointers are stored as the address of the implementing UObject.
+    //
+
+    template <typename TValue>
+    static uint64_t toUInt64(const TValue* src)
+    {
+        return reinterpret_cast<uint64_t>(src);
+    }
+
+    template <CInterface TInterface> // specialization to store the implementing UObject for interface pointers
+    static uint64_t toUInt64(const TInterface* src)
+    {
+        return toUInt64(toObjectPtr(src));
+    }
+
+    template <typename TValue>
+    static std::vector<uint64_t> toUInt64(std::vector<TValue>&& src)
+    {
+        return Std::reinterpretAsVectorOf<uint64_t>(std::move(src));
+    }
+
+    template <CInterface TInterface> // specialization to store the implementing UObject for interface pointers
+    static std::vector<uint64_t> toUInt64(std::vector<TInterface*>&& src)
+    {
+        return Std::toVector<uint64_t>(src | std::views::transform([](auto src_ptr) { return toUInt64(src_ptr); }));
+    }
+
+    template <typename TKey, typename TValue>
+    static std::map<TKey, uint64_t> toUInt64(const std::map<TKey, TValue>& src)
+    {
+        return Std::toMap<TKey, uint64_t>(src | std::views::transform([](auto& pair) { auto& [key, value] = pair; return std::make_pair(key, toUInt64(value)); }));
+    }
+
+    template <typename TPtr>
+    static TPtr* toPtr(uint64_t src)
+    {
+        return reinterpret_cast<TPtr*>(src);
+    }
+
+    template <CObject TObject> // specialization to validate UObject pointers
+    static TObject* toPtr(uint64_t src)
+    {
+        SP_ASSERT(IsInGameThread());
+        TObject* src_ptr = reinterpret_cast<TObject*>(src);
+        if (src_ptr) {
+            SP_ASSERT(Unreal::isValid(src_ptr));
+        }
+        return src_ptr;
+    }
+
+    template <CInterface TInterface> // specialization to validate the implementing UObject for interface pointers
+    static TInterface* toPtr(uint64_t src)
+    {
+        return toInterfacePtr<TInterface>(toPtr<UObject>(src));
+    }
+
+    template <typename TPtr>
+    static std::vector<TPtr*> toPtr(std::vector<uint64_t>&& src)
+    {
+        return Std::reinterpretAsVectorOf<TPtr*>(std::move(src));
+    }
+
+    template <CObject TObject> // specialization to validate UObject pointers
+    static std::vector<TObject*> toPtr(std::vector<uint64_t>&& src)
+    {
+        SP_ASSERT(IsInGameThread());
+        std::vector<TObject*> dest = Std::reinterpretAsVectorOf<TObject*>(std::move(src));
+        for (auto dest_ptr : dest) {
+            if (dest_ptr) {
+                SP_ASSERT(Unreal::isValid(dest_ptr));
+            }
+        }
+        return dest;
+    }
+
+    template <CInterface TInterface> // specialization to validate the implementing UObject for interface pointers
+    static std::vector<TInterface*> toPtr(std::vector<uint64_t>&& src)
+    {
+        return Std::toVector<TInterface*>(src | std::views::transform([](auto src_uint64) { return toPtr<TInterface>(src_uint64); }));
+    }
+
+    template <typename TKey, typename TPtr> // specialization not needed because we delegate to the scalar implementation
+    static std::map<TKey, TPtr*> toPtr(const std::map<TKey, uint64_t>& src)
+    {
+        return Std::toMap<TKey, TPtr*>(src | std::views::transform([](auto& pair) { auto& [key, value] = pair; return std::make_pair(key, toPtr<TPtr>(value)); }));
+    }
 
     //
     // Find static structs by name or type and return an std::vector
@@ -269,7 +592,7 @@ public:
     {
         return Std::toVector<TReturnAsStaticStruct*>(
             findObjectsByClass<TReturnAsStaticStruct>(uclass) |
-            std::views::filter([&static_struct_name](auto static_struct) { return Unreal::getTypeAsString(static_struct) == static_struct_name; }));
+            std::views::filter([&static_struct_name](auto static_struct) { return Std::toLower(Unreal::getTypeAsString(static_struct)) == Std::toLower(static_struct_name); })); // case-insensitive comparison
     }
 
     template <CStaticStruct TReturnAsStaticStruct = UStruct>
@@ -284,30 +607,30 @@ public:
 
     template <CStaticStruct TStaticStruct, CStaticStruct TReturnAsStaticStruct = TStaticStruct> requires
         std::derived_from<TStaticStruct, TReturnAsStaticStruct>
-    static std::map<std::string, TReturnAsStaticStruct*> findStaticStructsByNameAsMap(const std::string& static_struct_name)
+    static std::map<std::string, TReturnAsStaticStruct*> findStaticStructsByNameAsMap(const std::string& static_struct_name, bool include_path = false)
     {
-        return toMap(findStaticStructsByName<TStaticStruct, TReturnAsStaticStruct>(static_struct_name));
+        return toMap(findStaticStructsByName<TStaticStruct, TReturnAsStaticStruct>(static_struct_name), include_path);
     }
 
     template <CStaticStruct TStaticStruct, CStaticStruct TReturnAsStaticStruct = TStaticStruct> requires
         std::derived_from<TStaticStruct, TReturnAsStaticStruct>
-    static std::map<std::string, TReturnAsStaticStruct*> findStaticStructsByTypeAsMap()
+    static std::map<std::string, TReturnAsStaticStruct*> findStaticStructsByTypeAsMap(bool include_path = false)
     {
-        return toMap(findStaticStructsByType<TStaticStruct, TReturnAsStaticStruct>());
+        return toMap(findStaticStructsByType<TStaticStruct, TReturnAsStaticStruct>(), include_path);
     }
 
     // UClass* variants
 
     template <CStaticStruct TReturnAsStaticStruct = UStruct>
-    static std::map<std::string, TReturnAsStaticStruct*> findStaticStructsByNameAsMap(UClass* uclass, const std::string& static_struct_name)
+    static std::map<std::string, TReturnAsStaticStruct*> findStaticStructsByNameAsMap(UClass* uclass, const std::string& static_struct_name, bool include_path = false)
     {
-        return toMap(findStaticStructsByName<TReturnAsStaticStruct>(uclass, static_struct_name));
+        return toMap(findStaticStructsByName<TReturnAsStaticStruct>(uclass, static_struct_name), include_path);
     }
 
     template <CStaticStruct TReturnAsStaticStruct = UStruct>
-    static std::map<std::string, TReturnAsStaticStruct*> findStaticStructsByClassAsMap(UClass* uclass)
+    static std::map<std::string, TReturnAsStaticStruct*> findStaticStructsByClassAsMap(UClass* uclass, bool include_path = false)
     {
-        return toMap(findStaticStructsByClass<TReturnAsStaticStruct>(uclass));
+        return toMap(findStaticStructsByClass<TReturnAsStaticStruct>(uclass), include_path);
     }
 
     //
@@ -422,7 +745,7 @@ public:
     {
         return Std::toVector<TReturnAsActor*>(
             findActorsByClass<TReturnAsActor>(uclass, world) |
-            std::views::filter([&tags](auto actor) { return Std::any(Std::contains(Unreal::getTags(actor), tags)); }));
+            std::views::filter([&tags](auto actor) { return Std::any(Std::contains(toLower(Unreal::getTags(actor)), toLower(tags))); })); // case-insensitive comparison
     }
 
     template <CActor TReturnAsActor = AActor>
@@ -430,7 +753,7 @@ public:
     {
         return Std::toVector<TReturnAsActor*>(
             findActorsByClass<TReturnAsActor>(uclass, world) |
-            std::views::filter([&tags](auto actor) { return Std::all(Std::contains(Unreal::getTags(actor), tags)); }));
+            std::views::filter([&tags](auto actor) { return Std::all(Std::contains(toLower(Unreal::getTags(actor)), toLower(tags))); })); // case-insensitive comparison
     }
 
     template <CActor TReturnAsActor = AActor>
@@ -454,69 +777,69 @@ public:
 
     template <CActor TActor = AActor, CActor TReturnAsActor = TActor> requires
         std::derived_from<TActor, TReturnAsActor>
-    static std::map<std::string, TReturnAsActor*> findActorsByNameAsMap(const UWorld* world, const std::string& actor_name, bool include_unreal_name = false)
+    static std::map<std::string, TReturnAsActor*> findActorsByNameAsMap(const UWorld* world, const std::string& actor_name, bool include_unreal_id = false)
     {
-        return toMap(findActorsByName<TActor, TReturnAsActor>(world, actor_name), include_unreal_name);
+        return toMap(findActorsByName<TActor, TReturnAsActor>(world, actor_name), include_unreal_id);
     }
 
     template <CActor TActor = AActor, CActor TReturnAsActor = TActor> requires
         std::derived_from<TActor, TReturnAsActor>
-    static std::map<std::string, TReturnAsActor*> findActorsByTagAsMap(const UWorld* world, const std::string& tag, bool include_unreal_name = false)
+    static std::map<std::string, TReturnAsActor*> findActorsByTagAsMap(const UWorld* world, const std::string& tag, bool include_unreal_id = false)
     {
-        return toMap(findActorsByTag<TActor, TReturnAsActor>(world, tag), include_unreal_name);
+        return toMap(findActorsByTag<TActor, TReturnAsActor>(world, tag), include_unreal_id);
     }
 
     template <CActor TActor = AActor, CActor TReturnAsActor = TActor> requires
         std::derived_from<TActor, TReturnAsActor>
-    static std::map<std::string, TReturnAsActor*> findActorsByTagsAnyAsMap(const UWorld* world, const std::vector<std::string>& tags, bool include_unreal_name = false)
+    static std::map<std::string, TReturnAsActor*> findActorsByTagsAnyAsMap(const UWorld* world, const std::vector<std::string>& tags, bool include_unreal_id = false)
     {
-        return toMap(findActorsByTagsAny<TActor, TReturnAsActor>(world, tags), include_unreal_name);
+        return toMap(findActorsByTagsAny<TActor, TReturnAsActor>(world, tags), include_unreal_id);
     }
 
     template <CActor TActor = AActor, CActor TReturnAsActor = TActor> requires
         std::derived_from<TActor, TReturnAsActor>
-    static std::map<std::string, TReturnAsActor*> findActorsByTagsAllAsMap(const UWorld* world, const std::vector<std::string>& tags, bool include_unreal_name = false)
+    static std::map<std::string, TReturnAsActor*> findActorsByTagsAllAsMap(const UWorld* world, const std::vector<std::string>& tags, bool include_unreal_id = false)
     {
-        return toMap(findActorsByTagsAll<TActor, TReturnAsActor>(world, tags), include_unreal_name);
+        return toMap(findActorsByTagsAll<TActor, TReturnAsActor>(world, tags), include_unreal_id);
     }
 
     template <CActor TActor = AActor, CActor TReturnAsActor = TActor> requires
         std::derived_from<TActor, TReturnAsActor>
-    static std::map<std::string, TReturnAsActor*> findActorsByTypeAsMap(const UWorld* world, bool include_unreal_name = false)
+    static std::map<std::string, TReturnAsActor*> findActorsByTypeAsMap(const UWorld* world, bool include_unreal_id = false)
     {
-        return toMap(findActorsByType<TActor, TReturnAsActor>(world), include_unreal_name);
+        return toMap(findActorsByType<TActor, TReturnAsActor>(world), include_unreal_id);
     }
 
     // UClass* variants
 
     template <CActor TReturnAsActor = AActor>
-    static std::map<std::string, TReturnAsActor*> findActorsByNameAsMap(UClass* uclass, const UWorld* world, const std::string& actor_name, bool include_unreal_name = false)
+    static std::map<std::string, TReturnAsActor*> findActorsByNameAsMap(UClass* uclass, const UWorld* world, const std::string& actor_name, bool include_unreal_id = false)
     {
-        return toMap(findActorsByName<TReturnAsActor>(uclass, world, actor_name), include_unreal_name);
+        return toMap(findActorsByName<TReturnAsActor>(uclass, world, actor_name), include_unreal_id);
     }
 
     template <CActor TReturnAsActor = AActor>
-    static std::map<std::string, TReturnAsActor*> findActorsByTagAsMap(UClass* uclass, const UWorld* world, const std::string& tag, bool include_unreal_name = false)
+    static std::map<std::string, TReturnAsActor*> findActorsByTagAsMap(UClass* uclass, const UWorld* world, const std::string& tag, bool include_unreal_id = false)
     {
-        return toMap(findActorsByTag<TReturnAsActor>(uclass, world, tag), include_unreal_name);
+        return toMap(findActorsByTag<TReturnAsActor>(uclass, world, tag), include_unreal_id);
     }
 
     template <CActor TReturnAsActor = AActor>
-    static std::map<std::string, TReturnAsActor*> findActorsByTagsAnyAsMap(UClass* uclass, const UWorld* world, const std::vector<std::string>& tags, bool include_unreal_name = false)
+    static std::map<std::string, TReturnAsActor*> findActorsByTagsAnyAsMap(UClass* uclass, const UWorld* world, const std::vector<std::string>& tags, bool include_unreal_id = false)
     {
-        return toMap(findActorsByTagsAny<TReturnAsActor>(uclass, world, tags), include_unreal_name);
+        return toMap(findActorsByTagsAny<TReturnAsActor>(uclass, world, tags), include_unreal_id);
     }
 
     template <CActor TReturnAsActor = AActor>
-    static std::map<std::string, TReturnAsActor*> findActorsByTagsAllAsMap(UClass* uclass, const UWorld* world, const std::vector<std::string>& tags, bool include_unreal_name = false)
+    static std::map<std::string, TReturnAsActor*> findActorsByTagsAllAsMap(UClass* uclass, const UWorld* world, const std::vector<std::string>& tags, bool include_unreal_id = false)
     {
-        return toMap(findActorsByTagsAll<TReturnAsActor>(uclass, world, tags), include_unreal_name);
+        return toMap(findActorsByTagsAll<TReturnAsActor>(uclass, world, tags), include_unreal_id);
     }
 
     template <CActor TReturnAsActor = AActor>
-    static std::map<std::string, TReturnAsActor*> findActorsByClassAsMap(UClass* uclass, const UWorld* world, bool include_unreal_name = false)
+    static std::map<std::string, TReturnAsActor*> findActorsByClassAsMap(UClass* uclass, const UWorld* world, bool include_unreal_id = false)
     {
-        return toMap(findActorsByClass<TReturnAsActor>(uclass, world), include_unreal_name);
+        return toMap(findActorsByClass<TReturnAsActor>(uclass, world), include_unreal_id);
     }
 
     //
@@ -643,7 +966,7 @@ public:
     {
         return Std::toVector<TReturnAsComponent*>(
             getComponentsByClass<TReturnAsComponent>(uclass, actor, include_from_child_actors) |
-            std::views::filter([&component_name](auto component) { return getStableName(component) == component_name; }));
+            std::views::filter([&component_name](auto component) { return Std::toLower(getStableName(component)) == Std::toLower(component_name); })); // case-insensitive comparison
     }
 
     template <CComponent TReturnAsComponent = UActorComponent>
@@ -680,7 +1003,7 @@ public:
     {
         return Std::toVector<TReturnAsComponent*>(
             getComponentsByClass<TReturnAsComponent>(uclass, actor, include_from_child_actors) |
-            std::views::filter([&tags](auto component) { return Std::any(Std::contains(Unreal::getTags(component), tags)); }));
+            std::views::filter([&tags](auto component) { return Std::any(Std::contains(toLower(Unreal::getTags(component)), toLower(tags))); })); // case-insensitive comparison
     }
 
     template <CComponent TReturnAsComponent = UActorComponent>
@@ -688,7 +1011,7 @@ public:
     {
         return Std::toVector<TReturnAsComponent*>(
             getComponentsByClass<TReturnAsComponent>(uclass, actor, include_from_child_actors) |
-            std::views::filter([&tags](auto component) { return Std::all(Std::contains(Unreal::getTags(component), tags)); }));
+            std::views::filter([&tags](auto component) { return Std::all(Std::contains(toLower(Unreal::getTags(component)), toLower(tags))); })); // case-insensitive comparison
     }
 
     template <CComponent TReturnAsComponent = UActorComponent>
@@ -714,82 +1037,82 @@ public:
 
     template <CComponent TComponent = UActorComponent, CComponent TReturnAsComponent = TComponent> requires
         std::derived_from<TComponent, TReturnAsComponent>
-    static std::map<std::string, TReturnAsComponent*> getComponentsByNameAsMap(const AActor* actor, const std::string& component_name, bool include_from_child_actors = false, bool include_actor_stable_name = false, bool include_actor_unreal_name = false)
+    static std::map<std::string, TReturnAsComponent*> getComponentsByNameAsMap(const AActor* actor, const std::string& component_name, bool include_from_child_actors = false, bool include_actor_stable_name = false, bool include_actor_unreal_id = false)
     {
-        return toMap(getComponentsByName<TComponent, TReturnAsComponent>(actor, component_name, include_from_child_actors), include_actor_stable_name, include_actor_unreal_name);
+        return toMap(getComponentsByName<TComponent, TReturnAsComponent>(actor, component_name, include_from_child_actors), include_actor_stable_name, include_actor_unreal_id);
     }
 
     template <CComponent TComponent = UActorComponent, CComponent TReturnAsComponent = TComponent> requires
         std::derived_from<TComponent, TReturnAsComponent>
-    static std::map<std::string, TReturnAsComponent*> getComponentsByPathAsMap(const AActor* actor, const std::string& component_path, bool include_from_child_actors = false, bool include_actor_stable_name = false, bool include_actor_unreal_name = false)
+    static std::map<std::string, TReturnAsComponent*> getComponentsByPathAsMap(const AActor* actor, const std::string& component_path, bool include_from_child_actors = false, bool include_actor_stable_name = false, bool include_actor_unreal_id = false)
     {
-        return toMap(getComponentsByPath<TComponent, TReturnAsComponent>(actor, component_path, include_from_child_actors), include_actor_stable_name, include_actor_unreal_name);
+        return toMap(getComponentsByPath<TComponent, TReturnAsComponent>(actor, component_path, include_from_child_actors), include_actor_stable_name, include_actor_unreal_id);
     }
 
     template <CComponent TComponent = UActorComponent, CComponent TReturnAsComponent = TComponent> requires
         std::derived_from<TComponent, TReturnAsComponent>
-    static std::map<std::string, TReturnAsComponent*> getComponentsByTagAsMap(const AActor* actor, const std::string& tag, bool include_from_child_actors = false, bool include_actor_stable_name = false, bool include_actor_unreal_name = false)
+    static std::map<std::string, TReturnAsComponent*> getComponentsByTagAsMap(const AActor* actor, const std::string& tag, bool include_from_child_actors = false, bool include_actor_stable_name = false, bool include_actor_unreal_id = false)
     {
-        return toMap(getComponentsByTag<TComponent, TReturnAsComponent>(actor, tag, include_from_child_actors), include_actor_stable_name, include_actor_unreal_name);
+        return toMap(getComponentsByTag<TComponent, TReturnAsComponent>(actor, tag, include_from_child_actors), include_actor_stable_name, include_actor_unreal_id);
     }
 
     template <CComponent TComponent = UActorComponent, CComponent TReturnAsComponent = TComponent> requires
         std::derived_from<TComponent, TReturnAsComponent>
-    static std::map<std::string, TReturnAsComponent*> getComponentsByTagsAnyAsMap(const AActor* actor, const std::vector<std::string>& tags, bool include_from_child_actors = false, bool include_actor_stable_name = false, bool include_actor_unreal_name = false)
+    static std::map<std::string, TReturnAsComponent*> getComponentsByTagsAnyAsMap(const AActor* actor, const std::vector<std::string>& tags, bool include_from_child_actors = false, bool include_actor_stable_name = false, bool include_actor_unreal_id = false)
     {
-        return toMap(getComponentsByTagsAny<TComponent, TReturnAsComponent>(actor, tags, include_from_child_actors), include_actor_stable_name, include_actor_unreal_name);
+        return toMap(getComponentsByTagsAny<TComponent, TReturnAsComponent>(actor, tags, include_from_child_actors), include_actor_stable_name, include_actor_unreal_id);
     }
 
     template <CComponent TComponent = UActorComponent, CComponent TReturnAsComponent = TComponent> requires
         std::derived_from<TComponent, TReturnAsComponent>
-    static std::map<std::string, TReturnAsComponent*> getComponentsByTagsAllAsMap(const AActor* actor, const std::vector<std::string>& tags, bool include_from_child_actors = false, bool include_actor_stable_name = false, bool include_actor_unreal_name = false)
+    static std::map<std::string, TReturnAsComponent*> getComponentsByTagsAllAsMap(const AActor* actor, const std::vector<std::string>& tags, bool include_from_child_actors = false, bool include_actor_stable_name = false, bool include_actor_unreal_id = false)
     {
-        return toMap(getComponentsByTagsAll<TComponent, TReturnAsComponent>(actor, tags, include_from_child_actors), include_actor_stable_name, include_actor_unreal_name);
+        return toMap(getComponentsByTagsAll<TComponent, TReturnAsComponent>(actor, tags, include_from_child_actors), include_actor_stable_name, include_actor_unreal_id);
     }
 
     template <CComponent TComponent = UActorComponent, CComponent TReturnAsComponent = TComponent> requires
         std::derived_from<TComponent, TReturnAsComponent>
-    static std::map<std::string, TReturnAsComponent*> getComponentsByTypeAsMap(const AActor* actor, bool include_from_child_actors = false, bool include_actor_stable_name = false, bool include_actor_unreal_name = false)
+    static std::map<std::string, TReturnAsComponent*> getComponentsByTypeAsMap(const AActor* actor, bool include_from_child_actors = false, bool include_actor_stable_name = false, bool include_actor_unreal_id = false)
     {
-        return toMap(getComponentsByType<TComponent, TReturnAsComponent>(actor, include_from_child_actors), include_actor_stable_name, include_actor_unreal_name);
+        return toMap(getComponentsByType<TComponent, TReturnAsComponent>(actor, include_from_child_actors), include_actor_stable_name, include_actor_unreal_id);
     }
 
     // UClass* variants
 
     template <CComponent TReturnAsComponent = UActorComponent>
-    static std::map<std::string, TReturnAsComponent*> getComponentsByNameAsMap(UClass* uclass, const AActor* actor, const std::string& component_name, bool include_from_child_actors = false, bool include_actor_stable_name = false, bool include_actor_unreal_name = false)
+    static std::map<std::string, TReturnAsComponent*> getComponentsByNameAsMap(UClass* uclass, const AActor* actor, const std::string& component_name, bool include_from_child_actors = false, bool include_actor_stable_name = false, bool include_actor_unreal_id = false)
     {
-        return toMap(getComponentsByName<TReturnAsComponent>(uclass, actor, component_name, include_from_child_actors), include_actor_stable_name, include_actor_unreal_name);
+        return toMap(getComponentsByName<TReturnAsComponent>(uclass, actor, component_name, include_from_child_actors), include_actor_stable_name, include_actor_unreal_id);
     }
 
     template <CComponent TReturnAsComponent = UActorComponent>
-    static std::map<std::string, TReturnAsComponent*> getComponentsByPathAsMap(UClass* uclass, const AActor* actor, const std::string& component_path, bool include_from_child_actors = false, bool include_actor_stable_name = false, bool include_actor_unreal_name = false)
+    static std::map<std::string, TReturnAsComponent*> getComponentsByPathAsMap(UClass* uclass, const AActor* actor, const std::string& component_path, bool include_from_child_actors = false, bool include_actor_stable_name = false, bool include_actor_unreal_id = false)
     {
-        return toMap(getComponentsByPath<TReturnAsComponent>(uclass, actor, component_path, include_from_child_actors), include_actor_stable_name, include_actor_unreal_name);
+        return toMap(getComponentsByPath<TReturnAsComponent>(uclass, actor, component_path, include_from_child_actors), include_actor_stable_name, include_actor_unreal_id);
     }
 
     template <CComponent TReturnAsComponent = UActorComponent>
-    static std::map<std::string, TReturnAsComponent*> getComponentsByTagAsMap(UClass* uclass, const AActor* actor, const std::string& tag, bool include_from_child_actors = false, bool include_actor_stable_name = false, bool include_actor_unreal_name = false)
+    static std::map<std::string, TReturnAsComponent*> getComponentsByTagAsMap(UClass* uclass, const AActor* actor, const std::string& tag, bool include_from_child_actors = false, bool include_actor_stable_name = false, bool include_actor_unreal_id = false)
     {
-        return toMap(getComponentsByTag<TReturnAsComponent>(uclass, actor, tag, include_from_child_actors), include_actor_stable_name, include_actor_unreal_name);
+        return toMap(getComponentsByTag<TReturnAsComponent>(uclass, actor, tag, include_from_child_actors), include_actor_stable_name, include_actor_unreal_id);
     }
 
     template <CComponent TReturnAsComponent = UActorComponent>
-    static std::map<std::string, TReturnAsComponent*> getComponentsByTagsAnyAsMap(UClass* uclass, const AActor* actor, const std::vector<std::string>& tags, bool include_from_child_actors = false, bool include_actor_stable_name = false, bool include_actor_unreal_name = false)
+    static std::map<std::string, TReturnAsComponent*> getComponentsByTagsAnyAsMap(UClass* uclass, const AActor* actor, const std::vector<std::string>& tags, bool include_from_child_actors = false, bool include_actor_stable_name = false, bool include_actor_unreal_id = false)
     {
-        return toMap(getComponentsByTagsAny<TReturnAsComponent>(uclass, actor, tags, include_from_child_actors), include_actor_stable_name, include_actor_unreal_name);
+        return toMap(getComponentsByTagsAny<TReturnAsComponent>(uclass, actor, tags, include_from_child_actors), include_actor_stable_name, include_actor_unreal_id);
     }
 
     template <CComponent TReturnAsComponent = UActorComponent>
-    static std::map<std::string, TReturnAsComponent*> getComponentsByTagsAllAsMap(UClass* uclass, const AActor* actor, const std::vector<std::string>& tags, bool include_from_child_actors = false, bool include_actor_stable_name = false, bool include_actor_unreal_name = false)
+    static std::map<std::string, TReturnAsComponent*> getComponentsByTagsAllAsMap(UClass* uclass, const AActor* actor, const std::vector<std::string>& tags, bool include_from_child_actors = false, bool include_actor_stable_name = false, bool include_actor_unreal_id = false)
     {
-        return toMap(getComponentsByTagsAll<TReturnAsComponent>(uclass, actor, tags, include_from_child_actors), include_actor_stable_name, include_actor_unreal_name);
+        return toMap(getComponentsByTagsAll<TReturnAsComponent>(uclass, actor, tags, include_from_child_actors), include_actor_stable_name, include_actor_unreal_id);
     }
 
     template <CComponent TReturnAsComponent = UActorComponent>
-    static std::map<std::string, TReturnAsComponent*> getComponentsByClassAsMap(UClass* uclass, const AActor* actor, bool include_from_child_actors = false, bool include_actor_stable_name = false, bool include_actor_unreal_name = false)
+    static std::map<std::string, TReturnAsComponent*> getComponentsByClassAsMap(UClass* uclass, const AActor* actor, bool include_from_child_actors = false, bool include_actor_stable_name = false, bool include_actor_unreal_id = false)
     {
-        return toMap(getComponentsByClass<TReturnAsComponent>(uclass, actor, include_from_child_actors), include_actor_stable_name, include_actor_unreal_name);
+        return toMap(getComponentsByClass<TReturnAsComponent>(uclass, actor, include_from_child_actors), include_actor_stable_name, include_actor_unreal_id);
     }
 
     //
@@ -922,7 +1245,7 @@ public:
     {
         return Std::toVector<TReturnAsSceneComponent*>(
             getChildrenComponentsByClass<TReturnAsSceneComponent>(uclass, parent, include_all_descendants) |
-            std::views::filter([&child_component_name](auto component) { return getStableName(component) == child_component_name; }));
+            std::views::filter([&child_component_name](auto component) { return Std::toLower(getStableName(component)) == Std::toLower(child_component_name); })); // case-insensitive comparison
     }
 
     template <CSceneComponent TReturnAsSceneComponent = USceneComponent, CParent TParent>
@@ -936,7 +1259,7 @@ public:
     {
         return Std::toVector<TReturnAsSceneComponent*>(
             getChildrenComponentsByClass<TReturnAsSceneComponent>(uclass, parent, include_all_descendants) |
-            std::views::filter([&tags](auto component) { return Std::any(Std::contains(Unreal::getTags(component), tags)); }));
+            std::views::filter([&tags](auto component) { return Std::any(Std::contains(toLower(Unreal::getTags(component)), toLower(tags))); })); // case-insensitive comparison
     }
 
     template <CSceneComponent TReturnAsSceneComponent = USceneComponent, CParent TParent>
@@ -944,7 +1267,7 @@ public:
     {
         return Std::toVector<TReturnAsSceneComponent*>(
             getChildrenComponentsByClass<TReturnAsSceneComponent>(uclass, parent, include_all_descendants) |
-            std::views::filter([&tags](auto component) { return Std::all(Std::contains(Unreal::getTags(component), tags)); }));
+            std::views::filter([&tags](auto component) { return Std::all(Std::contains(toLower(Unreal::getTags(component)), toLower(tags))); })); // case-insensitive comparison
     }
 
     // specialization for AActor
@@ -993,69 +1316,69 @@ public:
 
     template <CSceneComponent TSceneComponent = USceneComponent, CSceneComponent TReturnAsSceneComponent = TSceneComponent, CParent TParent> requires
         std::derived_from<TSceneComponent, TReturnAsSceneComponent>
-    static std::map<std::string, TReturnAsSceneComponent*> getChildrenComponentsByNameAsMap(const TParent* parent, const std::string& child_component_name, bool include_all_descendants = true, bool include_actor_stable_name = false, bool include_actor_unreal_name = false)
+    static std::map<std::string, TReturnAsSceneComponent*> getChildrenComponentsByNameAsMap(const TParent* parent, const std::string& child_component_name, bool include_all_descendants = true, bool include_actor_stable_name = false, bool include_actor_unreal_id = false)
     {
-        return toMap(getChildrenComponentsByName<TSceneComponent, TReturnAsSceneComponent>(parent, child_component_name, include_all_descendants), include_actor_stable_name, include_actor_unreal_name);
+        return toMap(getChildrenComponentsByName<TSceneComponent, TReturnAsSceneComponent>(parent, child_component_name, include_all_descendants), include_actor_stable_name, include_actor_unreal_id);
     }
 
     template <CSceneComponent TSceneComponent = USceneComponent, CSceneComponent TReturnAsSceneComponent = TSceneComponent, CParent TParent> requires
         std::derived_from<TSceneComponent, TReturnAsSceneComponent>
-    static std::map<std::string, TReturnAsSceneComponent*> getChildrenComponentsByTagAsMap(const TParent* parent, const std::string& tag, bool include_all_descendants = true, bool include_actor_stable_name = false, bool include_actor_unreal_name = false)
+    static std::map<std::string, TReturnAsSceneComponent*> getChildrenComponentsByTagAsMap(const TParent* parent, const std::string& tag, bool include_all_descendants = true, bool include_actor_stable_name = false, bool include_actor_unreal_id = false)
     {
-        return toMap(getChildrenComponentsByTag<TSceneComponent, TReturnAsSceneComponent>(parent, tag, include_all_descendants), include_actor_stable_name, include_actor_unreal_name);
+        return toMap(getChildrenComponentsByTag<TSceneComponent, TReturnAsSceneComponent>(parent, tag, include_all_descendants), include_actor_stable_name, include_actor_unreal_id);
     }
 
     template <CSceneComponent TSceneComponent = USceneComponent, CSceneComponent TReturnAsSceneComponent = TSceneComponent, CParent TParent> requires
         std::derived_from<TSceneComponent, TReturnAsSceneComponent>
-    static std::map<std::string, TReturnAsSceneComponent*> getChildrenComponentsByTagsAnyAsMap(const TParent* parent, const std::vector<std::string>& tags, bool include_all_descendants = true, bool include_actor_stable_name = false, bool include_actor_unreal_name = false)
+    static std::map<std::string, TReturnAsSceneComponent*> getChildrenComponentsByTagsAnyAsMap(const TParent* parent, const std::vector<std::string>& tags, bool include_all_descendants = true, bool include_actor_stable_name = false, bool include_actor_unreal_id = false)
     {
-        return toMap(getChildrenComponentsByTagsAny<TSceneComponent, TReturnAsSceneComponent>(parent, tags, include_all_descendants), include_actor_stable_name, include_actor_unreal_name);
+        return toMap(getChildrenComponentsByTagsAny<TSceneComponent, TReturnAsSceneComponent>(parent, tags, include_all_descendants), include_actor_stable_name, include_actor_unreal_id);
     }
 
     template <CSceneComponent TSceneComponent = USceneComponent, CSceneComponent TReturnAsSceneComponent = TSceneComponent, CParent TParent> requires
         std::derived_from<TSceneComponent, TReturnAsSceneComponent>
-    static std::map<std::string, TReturnAsSceneComponent*> getChildrenComponentsByTagsAllAsMap(const TParent* parent, const std::vector<std::string>& tags, bool include_all_descendants = true, bool include_actor_stable_name = false, bool include_actor_unreal_name = false)
+    static std::map<std::string, TReturnAsSceneComponent*> getChildrenComponentsByTagsAllAsMap(const TParent* parent, const std::vector<std::string>& tags, bool include_all_descendants = true, bool include_actor_stable_name = false, bool include_actor_unreal_id = false)
     {
-        return toMap(getChildrenComponentsByTagsAll<TSceneComponent, TReturnAsSceneComponent>(parent, tags, include_all_descendants), include_actor_stable_name, include_actor_unreal_name);
+        return toMap(getChildrenComponentsByTagsAll<TSceneComponent, TReturnAsSceneComponent>(parent, tags, include_all_descendants), include_actor_stable_name, include_actor_unreal_id);
     }
 
     template <CSceneComponent TSceneComponent = USceneComponent, CSceneComponent TReturnAsSceneComponent = TSceneComponent, CParent TParent> requires
         std::derived_from<TSceneComponent, TReturnAsSceneComponent>
-    static std::map<std::string, TReturnAsSceneComponent*> getChildrenComponentsByTypeAsMap(const TParent* parent, bool include_all_descendants = true, bool include_actor_stable_name = false, bool include_actor_unreal_name = false)
+    static std::map<std::string, TReturnAsSceneComponent*> getChildrenComponentsByTypeAsMap(const TParent* parent, bool include_all_descendants = true, bool include_actor_stable_name = false, bool include_actor_unreal_id = false)
     {
-        return toMap(getChildrenComponentsByType<TSceneComponent, TReturnAsSceneComponent>(parent, include_all_descendants), include_actor_stable_name, include_actor_unreal_name);
+        return toMap(getChildrenComponentsByType<TSceneComponent, TReturnAsSceneComponent>(parent, include_all_descendants), include_actor_stable_name, include_actor_unreal_id);
     }
 
     // UClass* variants
 
     template <CSceneComponent TReturnAsSceneComponent = USceneComponent, CParent TParent>
-    static std::map<std::string, TReturnAsSceneComponent*> getChildrenComponentsByNameAsMap(UClass* uclass, const TParent* parent, const std::string& child_component_name, bool include_all_descendants = true, bool include_actor_stable_name = false, bool include_actor_unreal_name = false)
+    static std::map<std::string, TReturnAsSceneComponent*> getChildrenComponentsByNameAsMap(UClass* uclass, const TParent* parent, const std::string& child_component_name, bool include_all_descendants = true, bool include_actor_stable_name = false, bool include_actor_unreal_id = false)
     {
-        return toMap(getChildrenComponentsByName<TReturnAsSceneComponent>(uclass, parent, child_component_name, include_all_descendants), include_actor_stable_name, include_actor_unreal_name);
+        return toMap(getChildrenComponentsByName<TReturnAsSceneComponent>(uclass, parent, child_component_name, include_all_descendants), include_actor_stable_name, include_actor_unreal_id);
     }
 
     template <CSceneComponent TReturnAsSceneComponent = USceneComponent, CParent TParent>
-    static std::map<std::string, TReturnAsSceneComponent*> getChildrenComponentsByTagAsMap(UClass* uclass, const TParent* parent, const std::string& tag, bool include_all_descendants = true, bool include_actor_stable_name = false, bool include_actor_unreal_name = false)
+    static std::map<std::string, TReturnAsSceneComponent*> getChildrenComponentsByTagAsMap(UClass* uclass, const TParent* parent, const std::string& tag, bool include_all_descendants = true, bool include_actor_stable_name = false, bool include_actor_unreal_id = false)
     {
-        return toMap(getChildrenComponentsByTag<TReturnAsSceneComponent>(uclass, parent, tag, include_all_descendants), include_actor_stable_name, include_actor_unreal_name);
+        return toMap(getChildrenComponentsByTag<TReturnAsSceneComponent>(uclass, parent, tag, include_all_descendants), include_actor_stable_name, include_actor_unreal_id);
     }
 
     template <CSceneComponent TReturnAsSceneComponent = USceneComponent, CParent TParent>
-    static std::map<std::string, TReturnAsSceneComponent*> getChildrenComponentsByTagsAnyAsMap(UClass* uclass, const TParent* parent, const std::vector<std::string>& tags, bool include_all_descendants = true, bool include_actor_stable_name = false, bool include_actor_unreal_name = false)
+    static std::map<std::string, TReturnAsSceneComponent*> getChildrenComponentsByTagsAnyAsMap(UClass* uclass, const TParent* parent, const std::vector<std::string>& tags, bool include_all_descendants = true, bool include_actor_stable_name = false, bool include_actor_unreal_id = false)
     {
-        return toMap(getChildrenComponentsByTagsAny<TReturnAsSceneComponent>(uclass, parent, tags, include_all_descendants), include_actor_stable_name, include_actor_unreal_name);
+        return toMap(getChildrenComponentsByTagsAny<TReturnAsSceneComponent>(uclass, parent, tags, include_all_descendants), include_actor_stable_name, include_actor_unreal_id);
     }
 
     template <CSceneComponent TReturnAsSceneComponent = USceneComponent, CParent TParent>
-    static std::map<std::string, TReturnAsSceneComponent*> getChildrenComponentsByTagsAllAsMap(UClass* uclass, const TParent* parent, const std::vector<std::string>& tags, bool include_all_descendants = true, bool include_actor_stable_name = false, bool include_actor_unreal_name = false)
+    static std::map<std::string, TReturnAsSceneComponent*> getChildrenComponentsByTagsAllAsMap(UClass* uclass, const TParent* parent, const std::vector<std::string>& tags, bool include_all_descendants = true, bool include_actor_stable_name = false, bool include_actor_unreal_id = false)
     {
-        return toMap(getChildrenComponentsByTagsAll<TReturnAsSceneComponent>(uclass, parent, tags, include_all_descendants), include_actor_stable_name, include_actor_unreal_name);
+        return toMap(getChildrenComponentsByTagsAll<TReturnAsSceneComponent>(uclass, parent, tags, include_all_descendants), include_actor_stable_name, include_actor_unreal_id);
     }
 
     template <CSceneComponent TReturnAsSceneComponent = USceneComponent, CParent TParent>
-    static std::map<std::string, TReturnAsSceneComponent*> getChildrenComponentsByClassAsMap(UClass* uclass, const TParent* parent, bool include_all_descendants = true, bool include_actor_stable_name = false, bool include_actor_unreal_name = false)
+    static std::map<std::string, TReturnAsSceneComponent*> getChildrenComponentsByClassAsMap(UClass* uclass, const TParent* parent, bool include_all_descendants = true, bool include_actor_stable_name = false, bool include_actor_unreal_id = false)
     {
-        return toMap(getChildrenComponentsByClass<TReturnAsSceneComponent>(uclass, parent, include_all_descendants), include_actor_stable_name, include_actor_unreal_name);
+        return toMap(getChildrenComponentsByClass<TReturnAsSceneComponent>(uclass, parent, include_all_descendants), include_actor_stable_name, include_actor_unreal_id);
     }
 
     //
@@ -1152,125 +1475,125 @@ public:
 
     template <CNonSceneComponent TNonSceneComponent, CNonSceneComponent TReturnAsNonSceneComponent = TNonSceneComponent> requires
         std::derived_from<TNonSceneComponent, TReturnAsNonSceneComponent>
-    static TReturnAsNonSceneComponent* createComponentInsideOwnerConstructor(AActor* owner, const std::string& component_name)
+    static TReturnAsNonSceneComponent* createComponentInsideOwnerConstructor(AActor* owner, const std::string& component_name, bool is_required = true, bool is_transient = false)
     {
-        return Cast<TReturnAsNonSceneComponent>(createComponentInsideOwnerConstructorByClass(TNonSceneComponent::StaticClass(), owner, component_name)); // no RTTI available
+        return Cast<TReturnAsNonSceneComponent>(createComponentInsideOwnerConstructorByClass(TNonSceneComponent::StaticClass(), owner, component_name, is_required, is_transient)); // no RTTI available
     }
 
     template <CSceneComponent TSceneComponent, CSceneComponent TReturnAsSceneComponent = TSceneComponent> requires
         std::derived_from<TSceneComponent, TReturnAsSceneComponent>
-    static TReturnAsSceneComponent* createSceneComponentInsideOwnerConstructor(AActor* owner, const std::string& scene_component_name)
+    static TReturnAsSceneComponent* createSceneComponentInsideOwnerConstructor(AActor* owner, const std::string& scene_component_name, bool is_required = true, bool is_transient = false)
     {
-        return Cast<TReturnAsSceneComponent>(createSceneComponentInsideOwnerConstructorByClass(TSceneComponent::StaticClass(), owner, scene_component_name)); // no RTTI available
+        return Cast<TReturnAsSceneComponent>(createSceneComponentInsideOwnerConstructorByClass(TSceneComponent::StaticClass(), owner, scene_component_name, is_required, is_transient)); // no RTTI available
     }
 
     template <CSceneComponent TSceneComponent, CSceneComponent TReturnAsSceneComponent = TSceneComponent> requires
         std::derived_from<TSceneComponent, TReturnAsSceneComponent>
-    static TReturnAsSceneComponent* createSceneComponentInsideOwnerConstructor(UObject* owner, USceneComponent* parent, const std::string& scene_component_name)
+    static TReturnAsSceneComponent* createSceneComponentInsideOwnerConstructor(UObject* owner, USceneComponent* parent, const std::string& scene_component_name, bool is_required = true, bool is_transient = false, const std::string& socket_name = "")
     {
-        return Cast<TReturnAsSceneComponent>(createSceneComponentInsideOwnerConstructorByClass(TSceneComponent::StaticClass(), owner, parent, scene_component_name)); // no RTTI available
+        return Cast<TReturnAsSceneComponent>(createSceneComponentInsideOwnerConstructorByClass(TSceneComponent::StaticClass(), owner, parent, scene_component_name, is_required, is_transient, socket_name)); // no RTTI available
     }
 
     template <CSceneComponent TSceneComponent, CSceneComponent TReturnAsSceneComponent = TSceneComponent> requires
         std::derived_from<TSceneComponent, TReturnAsSceneComponent>
-    static TReturnAsSceneComponent* createSceneComponentInsideOwnerConstructor(USceneComponent* owner, const std::string& scene_component_name)
+    static TReturnAsSceneComponent* createSceneComponentInsideOwnerConstructor(USceneComponent* owner, const std::string& scene_component_name, bool is_required = true, bool is_transient = false, const std::string& socket_name = "")
     {
-        return createSceneComponentInsideOwnerConstructor<TSceneComponent, TReturnAsSceneComponent>(owner, owner, scene_component_name);
+        return createSceneComponentInsideOwnerConstructor<TSceneComponent, TReturnAsSceneComponent>(owner, owner, scene_component_name, is_required, is_transient, socket_name);
     }
 
-    static UActorComponent* createComponentInsideOwnerConstructorByClass(UClass* component_class, AActor* owner, const std::string& component_name)
+    static UActorComponent* createComponentInsideOwnerConstructorByClass(UClass* component_class, AActor* owner, const std::string& component_name, bool is_required = true, bool is_transient = false)
     {
         SP_ASSERT(owner);
-        UActorComponent* component = Cast<UActorComponent>(owner->CreateDefaultSubobject(Unreal::toFName(component_name), component_class, component_class, true, false)); // no RTTI available
+        UActorComponent* component = Cast<UActorComponent>(owner->CreateDefaultSubobject(Unreal::createFName(component_name), component_class, component_class, is_required, is_transient)); // no RTTI available
         SP_ASSERT(component);
         return component;
     }
 
-    static USceneComponent* createSceneComponentInsideOwnerConstructorByClass(UClass* scene_component_class, AActor* owner, const std::string& scene_component_name)
+    static USceneComponent* createSceneComponentInsideOwnerConstructorByClass(UClass* scene_component_class, AActor* owner, const std::string& scene_component_name, bool is_required = true, bool is_transient = false)
     {
         SP_ASSERT(owner);
-        USceneComponent* scene_component = Cast<USceneComponent>(owner->CreateDefaultSubobject(Unreal::toFName(scene_component_name), scene_component_class, scene_component_class, true, false)); // no RTTI available
+        USceneComponent* scene_component = Cast<USceneComponent>(owner->CreateDefaultSubobject(Unreal::createFName(scene_component_name), scene_component_class, scene_component_class, is_required, is_transient)); // no RTTI available
         SP_ASSERT(scene_component);
         owner->SetRootComponent(scene_component);
         return scene_component;
     }
 
-    static USceneComponent* createSceneComponentInsideOwnerConstructorByClass(UClass* scene_component_class, UObject* owner, USceneComponent* parent, const std::string& scene_component_name)
+    static USceneComponent* createSceneComponentInsideOwnerConstructorByClass(UClass* scene_component_class, UObject* owner, USceneComponent* parent, const std::string& scene_component_name, bool is_required = true, bool is_transient = false, const std::string& socket_name = "")
     {
         SP_ASSERT(owner);
         SP_ASSERT(parent);
-        USceneComponent* scene_component = Cast<USceneComponent>(owner->CreateDefaultSubobject(Unreal::toFName(scene_component_name), scene_component_class, scene_component_class, true, false)); // no RTTI available
+        USceneComponent* scene_component = Cast<USceneComponent>(owner->CreateDefaultSubobject(Unreal::createFName(scene_component_name), scene_component_class, scene_component_class, is_required, is_transient)); // no RTTI available
         SP_ASSERT(scene_component);
-        scene_component->SetupAttachment(parent);
+        scene_component->SetupAttachment(parent, socket_name.empty() ? NAME_None : Unreal::getFName(socket_name));
         return scene_component;
     }
 
-    static USceneComponent* createSceneComponentInsideOwnerConstructorByClass(UClass* scene_component_class, USceneComponent* owner, const std::string& scene_component_name)
+    static USceneComponent* createSceneComponentInsideOwnerConstructorByClass(UClass* scene_component_class, USceneComponent* owner, const std::string& scene_component_name, bool is_required = true, bool is_transient = false, const std::string& socket_name = "")
     {
-        return createSceneComponentInsideOwnerConstructorByClass(scene_component_class, owner, owner, scene_component_name);
+        return createSceneComponentInsideOwnerConstructorByClass(scene_component_class, owner, owner, scene_component_name, is_required, is_transient, socket_name);
     }
 
     template <CNonSceneComponent TNonSceneComponent, CNonSceneComponent TReturnAsNonSceneComponent = TNonSceneComponent> requires
         std::derived_from<TNonSceneComponent, TReturnAsNonSceneComponent>
-    static TReturnAsNonSceneComponent* createComponentOutsideOwnerConstructor(AActor* owner, const std::string& component_name)
+    static TReturnAsNonSceneComponent* createComponentOutsideOwnerConstructor(AActor* owner, const std::string& component_name, EObjectFlags object_flags = RF_NoFlags, UObject* uobject_template = nullptr, bool copy_transients_from_class_defaults = false, FObjectInstancingGraph* in_instance_graph = nullptr, UPackage* external_package = nullptr)
     {
-        return Cast<TReturnAsNonSceneComponent>(createComponentOutsideOwnerConstructorByClass(TNonSceneComponent::StaticClass(), owner, component_name)); // no RTTI available
+        return Cast<TReturnAsNonSceneComponent>(createComponentOutsideOwnerConstructorByClass(TNonSceneComponent::StaticClass(), owner, component_name, object_flags, uobject_template, copy_transients_from_class_defaults, in_instance_graph, external_package)); // no RTTI available
     }
 
     template <CSceneComponent TSceneComponent, CSceneComponent TReturnAsSceneComponent = TSceneComponent> requires
         std::derived_from<TSceneComponent, TReturnAsSceneComponent>
-    static TReturnAsSceneComponent* createSceneComponentOutsideOwnerConstructor(AActor* owner, const std::string& scene_component_name)
+    static TReturnAsSceneComponent* createSceneComponentOutsideOwnerConstructor(AActor* owner, const std::string& scene_component_name, EObjectFlags object_flags = RF_NoFlags, UObject* uobject_template = nullptr, bool copy_transients_from_class_defaults = false, FObjectInstancingGraph* in_instance_graph = nullptr, UPackage* external_package = nullptr)
     {
-        return Cast<TReturnAsSceneComponent>(createSceneComponentOutsideOwnerConstructorByClass(TSceneComponent::StaticClass(), owner, scene_component_name)); // no RTTI available
+        return Cast<TReturnAsSceneComponent>(createSceneComponentOutsideOwnerConstructorByClass(TSceneComponent::StaticClass(), owner, scene_component_name, object_flags, uobject_template, copy_transients_from_class_defaults, in_instance_graph, external_package)); // no RTTI available
     }
 
     template <CSceneComponent TSceneComponent, CSceneComponent TReturnAsSceneComponent = TSceneComponent> requires
         std::derived_from<TSceneComponent, TReturnAsSceneComponent>
-    static TReturnAsSceneComponent* createSceneComponentOutsideOwnerConstructor(UObject* owner, USceneComponent* parent, const std::string& scene_component_name)
+    static TReturnAsSceneComponent* createSceneComponentOutsideOwnerConstructor(UObject* owner, USceneComponent* parent, const std::string& scene_component_name, EObjectFlags object_flags = RF_NoFlags, UObject* uobject_template = nullptr, bool copy_transients_from_class_defaults = false, FObjectInstancingGraph* in_instance_graph = nullptr, UPackage* external_package = nullptr, const std::string& socket_name = "")
     {
-        return Cast<TReturnAsSceneComponent>(createSceneComponentOutsideOwnerConstructorByClass(TSceneComponent::StaticClass(), owner, parent, scene_component_name)); // no RTTI available
+        return Cast<TReturnAsSceneComponent>(createSceneComponentOutsideOwnerConstructorByClass(TSceneComponent::StaticClass(), owner, parent, scene_component_name, object_flags, uobject_template, copy_transients_from_class_defaults, in_instance_graph, external_package, socket_name)); // no RTTI available
     }
 
     template <CSceneComponent TSceneComponent, CSceneComponent TReturnAsSceneComponent = TSceneComponent> requires
         std::derived_from<TSceneComponent, TReturnAsSceneComponent>
-    static TReturnAsSceneComponent* createSceneComponentOutsideOwnerConstructor(USceneComponent* owner, const std::string& scene_component_name)
+    static TReturnAsSceneComponent* createSceneComponentOutsideOwnerConstructor(USceneComponent* owner, const std::string& scene_component_name, EObjectFlags object_flags = RF_NoFlags, UObject* uobject_template = nullptr, bool copy_transients_from_class_defaults = false, FObjectInstancingGraph* in_instance_graph = nullptr, UPackage* external_package = nullptr, const std::string& socket_name = "")
     {
-        return createSceneComponentOutsideOwnerConstructor<TSceneComponent, TReturnAsSceneComponent>(owner, owner, scene_component_name);
+        return createSceneComponentOutsideOwnerConstructor<TSceneComponent, TReturnAsSceneComponent>(owner, owner, scene_component_name, object_flags, uobject_template, copy_transients_from_class_defaults, in_instance_graph, external_package, socket_name);
     }
 
-    static UActorComponent* createComponentOutsideOwnerConstructorByClass(UClass* component_class, AActor* owner, const std::string& component_name)
+    static UActorComponent* createComponentOutsideOwnerConstructorByClass(UClass* component_class, AActor* owner, const std::string& component_name, EObjectFlags object_flags = RF_NoFlags, UObject* uobject_template = nullptr, bool copy_transients_from_class_defaults = false, FObjectInstancingGraph* in_instance_graph = nullptr, UPackage* external_package = nullptr)
     {
         SP_ASSERT(owner);
-        UActorComponent* component = NewObject<UActorComponent>(owner, component_class, Unreal::toFName(component_name));
+        UActorComponent* component = NewObject<UActorComponent>(owner, component_class, Unreal::createFName(component_name), object_flags, uobject_template, copy_transients_from_class_defaults, in_instance_graph, external_package);
         SP_ASSERT(component);
         component->RegisterComponent();
         return component;
     }
 
-    static USceneComponent* createSceneComponentOutsideOwnerConstructorByClass(UClass* scene_component_class, AActor* owner, const std::string& scene_component_name)
+    static USceneComponent* createSceneComponentOutsideOwnerConstructorByClass(UClass* scene_component_class, AActor* owner, const std::string& scene_component_name, EObjectFlags object_flags = RF_NoFlags, UObject* uobject_template = nullptr, bool copy_transients_from_class_defaults = false, FObjectInstancingGraph* in_instance_graph = nullptr, UPackage* external_package = nullptr)
     {
         SP_ASSERT(owner);
-        USceneComponent* scene_component = NewObject<USceneComponent>(owner, scene_component_class, Unreal::toFName(scene_component_name));
+        USceneComponent* scene_component = NewObject<USceneComponent>(owner, scene_component_class, Unreal::createFName(scene_component_name), object_flags, uobject_template, copy_transients_from_class_defaults, in_instance_graph, external_package);
         SP_ASSERT(scene_component);
         owner->SetRootComponent(scene_component);
         scene_component->RegisterComponent();
         return scene_component;
     }
 
-    static USceneComponent* createSceneComponentOutsideOwnerConstructorByClass(UClass* scene_component_class, UObject* owner, USceneComponent* parent, const std::string& scene_component_name)
+    static USceneComponent* createSceneComponentOutsideOwnerConstructorByClass(UClass* scene_component_class, UObject* owner, USceneComponent* parent, const std::string& scene_component_name, EObjectFlags object_flags = RF_NoFlags, UObject* uobject_template = nullptr, bool copy_transients_from_class_defaults = false, FObjectInstancingGraph* in_instance_graph = nullptr, UPackage* external_package = nullptr, const std::string& socket_name = "")
     {
         SP_ASSERT(owner);
         SP_ASSERT(parent);
-        USceneComponent* scene_component = NewObject<USceneComponent>(owner, scene_component_class, Unreal::toFName(scene_component_name));
+        USceneComponent* scene_component = NewObject<USceneComponent>(owner, scene_component_class, Unreal::createFName(scene_component_name), object_flags, uobject_template, copy_transients_from_class_defaults, in_instance_graph, external_package);
         SP_ASSERT(scene_component);
-        scene_component->SetupAttachment(parent);
+        scene_component->SetupAttachment(parent, socket_name.empty() ? NAME_None : Unreal::getFName(socket_name));
         scene_component->RegisterComponent();
         return scene_component;
     }
 
-    static USceneComponent* createSceneComponentOutsideOwnerConstructorByClass(UClass* scene_component_class, USceneComponent* owner, const std::string& scene_component_name)
+    static USceneComponent* createSceneComponentOutsideOwnerConstructorByClass(UClass* scene_component_class, USceneComponent* owner, const std::string& scene_component_name, EObjectFlags object_flags = RF_NoFlags, UObject* uobject_template = nullptr, bool copy_transients_from_class_defaults = false, FObjectInstancingGraph* in_instance_graph = nullptr, UPackage* external_package = nullptr, const std::string& socket_name = "")
     {
-        return createSceneComponentOutsideOwnerConstructorByClass(scene_component_class, owner, owner, scene_component_name);
+        return createSceneComponentOutsideOwnerConstructorByClass(scene_component_class, owner, owner, scene_component_name, object_flags, uobject_template, copy_transients_from_class_defaults, in_instance_graph, external_package, socket_name);
     }
 
     //
@@ -1318,6 +1641,37 @@ public:
 private:
 
     //
+    // Helper functions for converting between interface pointers and the UObjects that implement them. In both
+    // directions, we check that converting back yields the original pointer.
+    //
+
+    template <CInterface TInterface>
+    static UObject* toObjectPtr(const TInterface* src)
+    {
+        if (src) {
+            UObject* object_ptr = src->_getUObject();
+            SP_ASSERT(object_ptr);
+            SP_ASSERT(Cast<TInterface>(object_ptr) == src);
+            return object_ptr;
+        } else {
+            return nullptr;
+        }
+    }
+
+    template <CInterface TInterface>
+    static TInterface* toInterfacePtr(UObject* src)
+    {
+        if (src) {
+            TInterface* interface_ptr = Cast<TInterface>(src);
+            SP_ASSERT(interface_ptr);
+            SP_ASSERT(interface_ptr->_getUObject() == src);
+            return interface_ptr;
+        } else {
+            return nullptr;
+        }
+    }
+
+    //
     // Helper functions for formatting container properties as strings in the same style as Unreal
     //
 
@@ -1327,14 +1681,39 @@ private:
     static std::string getJsonString(const std::string& input);
 
     //
+    // Helper function for validating an SpPropertyDesc that might have been stored by the caller
+    //
+
+    static void validatePropertyDesc(const SpPropertyDesc& property_desc);
+
+    //
+    // Helper functions for fixed-size array properties
+    //
+
+    static bool isFixedSizeArrayProperty(const FProperty* property);
+    static bool isFixedSizeArray(const SpPropertyDesc& property_desc, bool allow_element_to_recurse);
+    static bool isFixedSizeArrayElement(const SpPropertyDesc& property_desc, bool allow_element_to_recurse);
+
+    //
+    // Helper function for parsing property paths
+    //
+
+    static std::vector<std::pair<std::string, std::string>> parsePropertyPath(const std::string& property_path);
+
+    //
     // Helper functions for returning dictionaries
     //
 
-    static std::string toKey(const UStruct* ustruct);
-    static std::string toKey(const UActorComponent* component, bool include_actor_stable_name = false, bool include_actor_unreal_name = false);
-    static std::string toKey(const AActor* actor, bool include_unreal_name = false);
+    static std::string toKey(const UStruct* ustruct, bool include_path = false);
+    static std::string toKey(const UActorComponent* component, bool include_actor_stable_name = false, bool include_actor_unreal_id = false);
+    static std::string toKey(const AActor* actor, bool include_unreal_id = false);
     static std::string toKey(const UFunction* ufunction);
-    static std::string toKey(const FProperty* property);
+
+    template <CMappableNameObject TMappableNameObject>
+    static std::string toKey(const TMappableNameObject* mappable_name_object)
+    {
+        return Unreal::getUnrealName(mappable_name_object);
+    }
 
     //
     // Helper functions for finding actors and getting components and getting properties
@@ -1346,19 +1725,19 @@ private:
     {
         std::pair<TReturnAsActor*, TReturnAsComponent*> pair = std::make_pair(nullptr, nullptr);
 
-        std::vector<std::string> path_tokens = Std::tokenize(path, ":");
-        SP_ASSERT(path_tokens.size() == 1 || path_tokens.size() == 2);
+        // Actor stable names can contain ":", but component names can't, so we split path on the last ":".
+        size_t pos = path.rfind(":");
 
         TReturnAsActor* actor = nullptr;
         TReturnAsComponent* component = nullptr;
         std::string component_path;
 
-        if (path_tokens.size() == 1) {
+        if (pos == std::string::npos) {
             actor = const_cast<TReturnAsActor*>(Cast<TReturnAsActor>(owner)); // no RTTI available
-            component_path = path_tokens.at(0);
-        } else if (path_tokens.size() == 2) {
-            actor = findActorByName<TActor, TReturnAsActor>(world, path_tokens.at(0));
-            component_path = path_tokens.at(1);
+            component_path = path;
+        } else {
+            actor = findActorByName<TActor, TReturnAsActor>(world, path.substr(0, pos));
+            component_path = path.substr(pos + 1);
         }
 
         if (get_component_by_path) {
@@ -1376,30 +1755,89 @@ private:
     template <CMappable TMappable>
     static std::map<std::string, TMappable*> toMap(const std::vector<TMappable*>& objects)
     {
-        std::vector<std::string> names = Std::toVector<std::string>(objects | std::views::transform([](auto object) { return toKey(object); }));
+        auto names = Std::toVector<std::string>(
+            objects |
+            std::views::transform([](auto object) { return toKey(object); }));
+
         return Std::zip(names, objects);
     }
 
-    template <CActor TActor>
-    static std::map<std::string, TActor*> toMap(const std::vector<TActor*>& actors, bool include_unreal_name)
+    // Blueprint types are named according to their asset names, which are only unique within a content folder, so two
+    // loaded blueprint types can have the same name. Analogous to the CActor overload below, we drop all types whose
+    // names collide unless include_path is true, in which case every name is guaranteed to be case-insensitively
+    // unique. Type names are FNames, which compare case-insensitively, so names that differ only by case also collide.
+
+    template <CStaticStruct TStaticStruct>
+    static std::map<std::string, TStaticStruct*> toMap(const std::vector<TStaticStruct*>& static_structs, bool include_path)
     {
-        std::vector<std::string> names = Std::toVector<std::string>(actors | std::views::transform([include_unreal_name](auto actor) { return toKey(actor, include_unreal_name); }));
-        if (include_unreal_name) {
-            return Std::zip(names, actors);
-        } else {
-            std::map<std::string, uint64_t> counts = Std::count(names);
-            return Std::toMap<std::string, TActor*>(
-                Std::zip(actors, names) |
-                std::views::filter([&counts](const auto& pair) { return counts.at(pair.second) == 1; }) |
-                std::views::transform([](const auto& pair) { return std::make_pair(pair.second, pair.first); }));
-        }
+        auto names = Std::toVector<std::string>(
+            static_structs |
+            std::views::transform([include_path](auto static_struct) { return toKey(static_struct, include_path); }));
+
+        bool names_are_case_insensitive_unique = include_path;
+        bool case_insensitive_filter = true;
+        return toNameMap(names, static_structs, names_are_case_insensitive_unique, case_insensitive_filter);
     }
 
-    template <CComponent TComponent>
-    static std::map<std::string, TComponent*> toMap(const std::vector<TComponent*>& components, bool include_actor_stable_name, bool include_actor_unreal_name)
+    template <CActor TActor>
+    static std::map<std::string, TActor*> toMap(const std::vector<TActor*>& actors, bool include_unreal_id)
     {
-        std::vector<std::string> names = Std::toVector<std::string>(components | std::views::transform([include_actor_stable_name, include_actor_unreal_name](auto component) { return toKey(component, include_actor_stable_name, include_actor_unreal_name); }));
-        return Std::zip(names, components);
+        auto names = Std::toVector<std::string>(actors | std::views::transform([include_unreal_id](auto actor) { return toKey(actor, include_unreal_id); }));
+
+        bool names_are_case_insensitive_unique = include_unreal_id;
+        bool case_insensitive_filter = false;
+        return toNameMap(names, actors, names_are_case_insensitive_unique, case_insensitive_filter);
+    }
+
+    // Actor stable names aren't guaranteed to be unique, so if components come from multiple actors, then two
+    // components can have the same key. Analogous to the CActor overload above, we drop all components whose keys
+    // collide. If include_actor_stable_name is true, then each key has the form "actor:component", so we compare the
+    // actor part case-sensitively and the component part case-insensitively, consistent with
+    // findActorAndComponentBy*(...).
+
+    template <CComponent TComponent>
+    static std::map<std::string, TComponent*> toMap(const std::vector<TComponent*>& components, bool include_actor_stable_name, bool include_actor_unreal_id)
+    {
+        auto names = Std::toVector<std::string>(
+            components |
+            std::views::transform([include_actor_stable_name, include_actor_unreal_id](auto component) { return toKey(component, include_actor_stable_name, include_actor_unreal_id); }));
+
+        if (include_actor_unreal_id) {
+
+            // If include_actor_unreal_id is true, then each key has the form "actor:unreal_id:component". Each
+            // actor's Unreal ID is case-insensitively unique, and each component's stable name is case-insensitively
+            // unique within its actor (because both are built from FNames). So every key is case-insensitively
+            // unique, and therefore no keys can collide under any comparison, including the mixed comparison below.
+            // So we can skip the collision check without changing which components are returned.
+            bool names_are_case_insensitive_unique = true;
+            bool case_insensitive_filter = true;
+            return toNameMap(names, components, names_are_case_insensitive_unique, case_insensitive_filter);
+
+        } else if (include_actor_stable_name) {
+
+            // If an actor's stable name is empty (which can happen because it is allowed to set an actor's stable name
+            // to ""), then its components' keys don't contain ":", so we compare the entire key case-insensitively
+            // because there is nothing to compare case-sensitively.
+            auto get_key = [](const std::string& name) -> std::string {
+                size_t pos = name.rfind(":");
+                if (pos == std::string::npos) {
+                    return Std::toLower(name); // case-insensitive comparison
+                } else {
+                    return name.substr(0, pos + 1) + Std::toLower(name.substr(pos + 1)); // case-sensitive actor part, case-insensitive component part
+                }
+            };
+
+            std::map<std::string, uint64_t> counts = Std::count(Std::toVector<std::string>(names | std::views::transform(get_key)));
+            return Std::toMap<std::string, TComponent*>(
+                Std::zip(components, names) |
+                std::views::filter([&counts, &get_key](const auto& pair) { return counts.at(get_key(pair.second)) == 1; }) |
+                std::views::transform([](const auto& pair) { return std::make_pair(pair.second, pair.first); }));
+
+        } else {
+            bool names_are_case_insensitive_unique = false;
+            bool case_insensitive_filter = true;
+            return toNameMap(names, components, names_are_case_insensitive_unique, case_insensitive_filter);
+        }
     }
 
     template <typename TValue>
@@ -1415,4 +1853,37 @@ private:
         SP_ASSERT(vector.size() == 1);
         return vector.at(0);
     }
+
+    // Returns a map from names to objects. If names_are_case_insensitive_unique is false, then we drop all objects
+    // whose names collide, and if case_insensitive_filter is true, then names that differ only by case also collide. If
+    // names_are_case_insensitive_unique is true, then no names can collide under either comparison, so we skip the
+    // collision check.
+    template <typename TObject>
+    static std::map<std::string, TObject*> toNameMap(const std::vector<std::string>& names, const std::vector<TObject*>& objects, bool names_are_case_insensitive_unique, bool case_insensitive_filter)
+    {
+        if (names_are_case_insensitive_unique) {
+            return Std::zip(names, objects);
+        } else {
+            if (case_insensitive_filter) {
+                std::map<std::string, uint64_t> counts = Std::count(toLower(names));
+                return Std::toMap<std::string, TObject*>(
+                    Std::zip(objects, names) |
+                    std::views::filter([&counts](const auto& pair) { return counts.at(Std::toLower(pair.second)) == 1; }) | // case-insensitive comparison
+                    std::views::transform([](const auto& pair) { return std::make_pair(pair.second, pair.first); }));
+            } else {
+                std::map<std::string, uint64_t> counts = Std::count(names);
+                return Std::toMap<std::string, TObject*>(
+                    Std::zip(objects, names) |
+                    std::views::filter([&counts](const auto& pair) { return counts.at(pair.second) == 1; }) |
+                    std::views::transform([](const auto& pair) { return std::make_pair(pair.second, pair.first); }));
+            }
+        }
+    }
+
+    static std::vector<std::string> toLower(const std::vector<std::string>& strings)
+    {
+        return Std::toVector<std::string>(strings | std::views::transform([](const auto& string) { return Std::toLower(string); }));
+    }
+
+    inline static EPropertyFlags s_unused_property_flag_ = CPF_None;
 };

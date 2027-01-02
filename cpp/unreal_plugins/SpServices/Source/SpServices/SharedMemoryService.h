@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "SpCore/Assert.h"
+#include "SpCore/Log.h"
 #include "SpCore/SharedMemory.h"
 #include "SpCore/SpArray.h"
 #include "SpCore/Std.h"
@@ -27,19 +28,20 @@ public:
     SharedMemoryService() = delete;
     SharedMemoryService(CUnrealEntryPointBinder auto* unreal_entry_point_binder)
     {
+        SP_LOG_CURRENT_FUNCTION();
+
         SP_ASSERT(unreal_entry_point_binder);
 
         unreal_entry_point_binder->bindFuncToExecuteOnWorkerThread("shared_memory_service", "create_shared_memory_region",
             [this](std::string& shared_memory_name, uint64_t& num_bytes, std::vector<std::string>& usage_flag_strings) -> SpArraySharedMemoryView {
                 std::lock_guard<std::mutex> lock(mutex_);
 
-                std::string name = shared_memory_name; // need to copy so we can pass to functions that expect a const ref
-                SP_ASSERT(!Std::containsKey(shared_memory_regions_, name));
-                SP_ASSERT(!Std::containsKey(shared_memory_views_, name));
+                SP_ASSERT(!Std::containsKey(shared_memory_regions_, shared_memory_name));
+                SP_ASSERT(!Std::containsKey(shared_memory_views_, shared_memory_name));
 
                 std::unique_ptr<SharedMemoryRegion> shared_memory_region = std::make_unique<SharedMemoryRegion>(num_bytes);
                 SP_ASSERT(shared_memory_region);
-                SharedMemoryView view = shared_memory_region->getView(); // get view before moving 
+                SpSharedMemoryView view = shared_memory_region->getView(); // get view before moving
                 Std::insert(shared_memory_regions_, shared_memory_name, std::move(shared_memory_region));
 
                 SpArraySharedMemoryUsageFlags usage_flags = Unreal::getCombinedEnumFlagValueFromStringsAs<SpArraySharedMemoryUsageFlags, ESpArraySharedMemoryUsageFlags>(usage_flag_strings);
@@ -53,16 +55,24 @@ public:
             [this](std::string& shared_memory_name) -> void {
                 std::lock_guard<std::mutex> lock(mutex_);
 
-                std::string name = shared_memory_name; // need to copy so we can pass to functions that expect a const ref
-                SP_ASSERT(Std::containsKey(shared_memory_regions_, name));
-                SP_ASSERT(Std::containsKey(shared_memory_views_, name));
-                Std::remove(shared_memory_regions_, name);
-                Std::remove(shared_memory_views_, name);
+                SP_ASSERT(Std::containsKey(shared_memory_regions_, shared_memory_name));
+                SP_ASSERT(Std::containsKey(shared_memory_views_, shared_memory_name));
+                Std::remove(shared_memory_regions_, shared_memory_name);
+                Std::remove(shared_memory_views_, shared_memory_name);
         });
 
-        unreal_entry_point_binder->bindFuncToExecuteOnWorkerThread("shared_memory_service", "get_fence_view", []() -> SharedMemoryView {
+        unreal_entry_point_binder->bindFuncToExecuteOnWorkerThread("shared_memory_service", "get_fence_view", []() -> SpSharedMemoryView {
             return SharedMemory::getFenceView();
         });
+
+        unreal_entry_point_binder->bindFuncToExecuteOnWorkerThread("shared_memory_service", "get_fence_key", []() -> std::string {
+            return SharedMemory::getFenceKey();
+        });
+    }
+
+    ~SharedMemoryService() override
+    {
+        SP_LOG_CURRENT_FUNCTION();
     }
 
     template <CUnrealEntryPointBinder TEntryPointBinder>

@@ -6,20 +6,23 @@
 #pragma once
 
 #include <map>
-#include <memory> // std::unique_ptr
-#include <mutex>  // std::lock_guard
+#include <memory>  // std::unique_ptr
+#include <ranges>  // std::views::transform
 #include <string>
+#include <utility> // std::move
 #include <vector>
 
 #include <Delegates/IDelegateInstance.h> // FDelegateHandle
+#include <Engine/Engine.h>               // GEngine
 #include <Engine/World.h>                // UWorld::InitializationValues
-#include <HAL/IConsoleManager.h>         // IConsoleVariable
 #include <Kismet/GameplayStatics.h>
 #include <Misc/App.h>                    // FApp::GetDeltaTime
 
 #include "SpCore/Assert.h"
 #include "SpCore/Config.h"
 #include "SpCore/Log.h"
+#include "SpCore/ScopedConsoleVariable.h"
+#include "SpCore/SpInitializeWorldManager.h"
 #include "SpCore/SpStableNameManager.h"
 #include "SpCore/Std.h"
 #include "SpCore/Unreal.h"
@@ -35,43 +38,68 @@ public:
     WorldRegistryService() = delete;
     WorldRegistryService(CUnrealEntryPointBinder auto* unreal_entry_point_binder)
     {
+        SP_LOG_CURRENT_FUNCTION();
+
         SP_ASSERT(unreal_entry_point_binder);
 
         post_world_initialization_handle_ = FWorldDelegates::OnPostWorldInitialization.AddRaw(this, &WorldRegistryService::postWorldInitializationHandler);
         world_initialized_actors_handle_ = FWorldDelegates::OnWorldInitializedActors.AddRaw(this, &WorldRegistryService::worldInitializedActorsHandler);
-        world_begin_tear_down_handle_ = FWorldDelegates::OnWorldBeginTearDown.AddRaw(this, &WorldRegistryService::worldBeginTearDownHandler);
         world_cleanup_handle_ = FWorldDelegates::OnWorldCleanup.AddRaw(this, &WorldRegistryService::worldCleanupHandler);
 
-        unreal_entry_point_binder->bindFuncToExecuteOnWorkerThread("world_registry_service", "get_world_descs", [this]() -> std::map<std::string, SpWorldDesc> {
-            std::lock_guard<std::mutex> lock(mutex_);
-            return world_descs_;
+        //
+        // All entry points execute on the game thread, so their order relative to level changes (e.g., OpenLevel(...)
+        // or LoadLevel(...)) and world delegates is well-defined. Only worlds that are both initialized and registered
+        // are visible to the client, where initialized and registered are defined as follows. A world is initialized
+        // once it is ready for the client to interact with it (immediately for editor worlds, and after BeginPlay and
+        // any deferred initialization work that must happen after BeginPlay for game worlds). A world is registered by
+        // default, it becomes unregistered when the client calls "unregister_world" (e.g., before destroying the world
+        // via OpenLevel(...)), and it becomes registered again when the client calls "register_worlds". We never remove
+        // a world from world_descs_ until UE cleans it up in worldCleanupHandler(...), so the client can always recover
+        // from a prematurely unregistered world that was never destroyed (e.g., if an exception occurred after calling
+        // "unregister_world" but before calling OpenLevel(...)).
+        //
+
+        unreal_entry_point_binder->bindFuncToExecuteOnGameThread("world_registry_service", "register_worlds", [this]() -> void {
+            for (auto& [name, desc] : world_descs_) {
+                if (!desc.is_registered_internal_) {
+                    SP_LOG("Marking world as registered: ", name);
+                    desc.is_registered_internal_ = true;
+                }
+            }
         });
 
-        unreal_entry_point_binder->bindFuncToExecuteOnGameThread("world_registry_service", "remove_world", [this](uint64_t& world) -> void {
-            SP_ASSERT(world);
-            std::lock_guard<std::mutex> lock(mutex_);
-
-            UWorld* world_ptr = toPtr<UWorld>(world);
+        unreal_entry_point_binder->bindFuncToExecuteOnGameThread("world_registry_service", "unregister_world", [this](SpHandle& world) -> void {
+            UWorld* world_ptr = UnrealUtils::toPtr<UWorld>(world);
+            SP_ASSERT(world_ptr);
             std::string name = Unreal::toStdString(world_ptr->GetPathName());
             SP_ASSERT(Std::containsKey(world_descs_, name));
-            SpWorldDesc& desc = world_descs_.at(name);
-            world_ptr->OnWorldBeginPlay.Remove(desc.world_begin_play_handle_);
-            desc.world_begin_play_handle_.Reset();
 
-            Std::remove(world_descs_, name);
+            SP_LOG_CURRENT_FUNCTION();
+            SP_LOG("Marking world as unregistered: ", name);
+            world_descs_.at(name).is_registered_internal_ = false;
+        });
+
+        unreal_entry_point_binder->bindFuncToExecuteOnGameThread("world_registry_service", "get_world_descs", [this]() -> std::map<std::string, SpWorldDesc> {
+            std::map<std::string, SpWorldDesc> world_descs;
+            for (auto& [name, desc] : world_descs_) {
+                if (desc.is_initialized_internal_ && desc.is_registered_internal_) {
+                    Std::insert(world_descs, name, desc);
+                }
+            }
+            return world_descs;
         });
     }
 
     ~WorldRegistryService() override
     {
+        SP_LOG_CURRENT_FUNCTION();
+
         FWorldDelegates::OnPostWorldInitialization.Remove(post_world_initialization_handle_);
         FWorldDelegates::OnWorldInitializedActors.Remove(world_initialized_actors_handle_);
-        FWorldDelegates::OnWorldBeginTearDown.Remove(world_begin_tear_down_handle_);
         FWorldDelegates::OnWorldCleanup.Remove(world_cleanup_handle_);
 
         post_world_initialization_handle_.Reset();
         world_initialized_actors_handle_.Reset();
-        world_begin_tear_down_handle_.Reset();
         world_cleanup_handle_.Reset();
     }
 
@@ -82,7 +110,8 @@ private:
     void postWorldInitializationHandler(UWorld* world, const UWorld::InitializationValues initialization_values)
     {
         SP_ASSERT(world);
-        std::lock_guard<std::mutex> lock(mutex_);
+
+        SP_LOG_CURRENT_FUNCTION();
 
         // if not a preview world (e.g., the StaticMesh viewer in the editor) and if not a short-lived temporary world (e.g., during application startup)
         if (!world->IsPreviewWorld() && GEngine->GetWorldContextFromWorld(world)) {
@@ -92,21 +121,25 @@ private:
             SP_ASSERT(!Std::containsKey(world_descs_, name));
 
             SpWorldDesc desc;
-            desc.world_ = world;
+            desc.world_ = UnrealUtils::toHandle(world);
             desc.world_id_ = current_world_id_++;
             desc.is_editor_world_ = world->IsEditorWorld();
             desc.is_game_world_ = world->IsGameWorld();
-            desc.is_playing_ = false;
+            desc.is_initialized_internal_ = world->IsEditorWorld(); // editor worlds never BeginPlay, so they're initialized immediately
+            desc.is_registered_internal_ = true;
             desc.world_begin_play_handle_ = world->OnWorldBeginPlay.AddLambda([this, world]() {
                 worldBeginPlayHandler(world);
             });
 
+            SP_LOG("Tracking world and marking as registered: ", name);
             Std::insert(world_descs_, name, desc);
         }
     }
 
     void worldInitializedActorsHandler(const FActorsInitializedParams& params)
     {
+        SP_LOG_CURRENT_FUNCTION();
+
         UWorld* world = params.World;
         SP_ASSERT(world);
 
@@ -135,15 +168,11 @@ private:
         }
     }
 
-    void worldBeginTearDownHandler(UWorld* world)
-    {
-        SP_ASSERT(world);
-    }
-
     void worldCleanupHandler(UWorld* world, bool session_ended, bool cleanup_resources)
     {
         SP_ASSERT(world);
-        std::lock_guard<std::mutex> lock(mutex_);
+
+        SP_LOG_CURRENT_FUNCTION();
 
         std::string name = Unreal::toStdString(world->GetPathName());
 
@@ -151,43 +180,56 @@ private:
             SpWorldDesc& desc = world_descs_.at(name);
             world->OnWorldBeginPlay.Remove(desc.world_begin_play_handle_);
             desc.world_begin_play_handle_.Reset();
+
+            SP_LOG("Untracking world: ", name);
             Std::remove(world_descs_, name);
         }
 
         //
-        // If we're the last world to get cleaned up, then restore the skylight CVar.
+        // If we're the last world to get cleaned up, then destroying the world's ScopedConsoleVariable restores
+        // r.SkylightUpdateEveryFrame.
         //
 
-        if (Std::containsKey(skylight_state_, name)) {
-            Std::remove(skylight_state_, name);
-            if (skylight_state_.empty()) {
-                restoreSkylightCVar();
-            }
+        if (Std::containsKey(skylight_states_, name)) {
+            Std::remove(skylight_states_, name);
         }
     }
 
     void worldBeginPlayHandler(UWorld* world)
     {
         SP_ASSERT(world);
-        std::lock_guard<std::mutex> lock(mutex_);
+
+        SP_LOG_CURRENT_FUNCTION();
 
         std::string name = Unreal::toStdString(world->GetPathName());
         SP_ASSERT(Std::containsKey(world_descs_, name));
         SpWorldDesc& desc = world_descs_.at(name);
-        desc.is_playing_ = true;
 
         //
-        // Override game paused
+        // Override game paused. Unreal calls BeginPlay() on all actors in the world before broadcasting
+        // OnWorldBeginPlay (see UWorld::BeginPlay() in Engine/Source/Runtime/Engine/Private/World.cpp), so any
+        // ASpInitializeWorldManager has already applied its own override, and we don't override it.
         //
 
-        if (Config::isInitialized() && Config::get<bool>("SP_SERVICES.WORLD_REGISTRY_SERVICE.OVERRIDE_GAME_PAUSED")) {
-            bool game_paused = Config::get<bool>("SP_SERVICES.WORLD_REGISTRY_SERVICE.GAME_PAUSED");
+        if (Config::get<bool>("SP_SERVICES.WORLD_REGISTRY_SERVICE.OVERRIDE_GAME_PAUSED")) {
+            std::vector<ASpInitializeWorldManager*> sp_initialize_world_managers = UnrealUtils::findActorsByType<ASpInitializeWorldManager>(world);
+            bool initialize_world_manager_overrides_game_paused = Std::any(
+                sp_initialize_world_managers |
+                std::views::transform([](ASpInitializeWorldManager* sp_initialize_world_manager) -> bool { return sp_initialize_world_manager->bOverrideGamePaused; }));
 
-            SP_LOG("    Overriding game paused for world: ", name);
-            SP_LOG("    Old game paused: ", UGameplayStatics::IsGamePaused(desc.world_));
-            SP_LOG("    New game paused: ", game_paused);
+            if (initialize_world_manager_overrides_game_paused) {
+                SP_LOG("    Not overriding game paused for world because an ASpInitializeWorldManager has already overridden it: ", name);
+                SP_LOG("    Current game paused: ", UGameplayStatics::IsGamePaused(world));
 
-            UGameplayStatics::SetGamePaused(desc.world_, game_paused);
+            } else {
+                bool game_paused = Config::get<bool>("SP_SERVICES.WORLD_REGISTRY_SERVICE.GAME_PAUSED");
+
+                SP_LOG("    Overriding game paused for world: ", name);
+                SP_LOG("    Old game paused: ", UGameplayStatics::IsGamePaused(world));
+                SP_LOG("    New game paused: ", game_paused);
+
+                UGameplayStatics::SetGamePaused(world, game_paused);
+            }
         }
 
         //
@@ -205,12 +247,22 @@ private:
             }
 
             if (force_skylight_update) {
-                if (skylight_state_.empty()) {
+                if (skylight_states_.empty()) {
                     SP_LOG("    Forcing skylight updates every frame for ", max_duration_seconds, " seconds...");
-                    setSkylightCVar();
                 }
-                Std::insert(skylight_state_, name, max_duration_seconds);
+
+                SkylightState skylight_state;
+                skylight_state.remaining_seconds_ = max_duration_seconds;
+                bool verbose = true;
+                skylight_state.scoped_console_variable_ = ScopedConsoleVariable("r.SkylightUpdateEveryFrame", 1, verbose);
+                Std::insert(skylight_states_, name, std::move(skylight_state)); // in this case is_initialized_internal_ will be set in beginFrame()
+            } else {
+                SP_LOG("    Marking world as initialized: ", name);
+                desc.is_initialized_internal_ = true;
             }
+        } else {
+            SP_LOG("    Marking world as initialized: ", name);
+            desc.is_initialized_internal_ = true;
         }
     }
 
@@ -219,58 +271,49 @@ private:
         Service::beginFrame();
 
         //
-        // Track how long we've been updating the skylight.
+        // Track how long we've been updating the skylight, and mark each world whose skylight update has
+        // finished as initialized. worldCleanupHandler(...) removes a world from world_descs_ and skylight_states_
+        // together, so every world in skylight_states_ is guaranteed to be in world_descs_. Removing a world from
+        // skylight_states_ destroys its ScopedConsoleVariable, so r.SkylightUpdateEveryFrame is restored when the
+        // last world is removed.
         //
 
-        if (!skylight_state_.empty()) {
+        if (!skylight_states_.empty()) {
             float delta_seconds = FApp::GetDeltaTime();
 
             std::vector<std::string> completed;
-            for (auto& [name, remaining] : skylight_state_) {
-                remaining -= delta_seconds;
-                if (remaining <= 0.0f) {
+            for (auto& [name, skylight_state] : skylight_states_) {
+                skylight_state.remaining_seconds_ -= delta_seconds;
+                if (skylight_state.remaining_seconds_ <= 0.0f) {
                     completed.push_back(name);
                 }
             }
 
-            for (const auto& name : completed) {
-                Std::remove(skylight_state_, name);
+            if (!completed.empty()) {
+                SP_LOG_CURRENT_FUNCTION();
             }
 
-            if (skylight_state_.empty()) {
-                restoreSkylightCVar();
+            for (const auto& name : completed) {
+                Std::remove(skylight_states_, name);
+                SP_ASSERT(Std::containsKey(world_descs_, name));
+
+                SP_LOG("    Marking world as initialized: ", name);
+                world_descs_.at(name).is_initialized_internal_ = true;
             }
         }
     }
 
-    void setSkylightCVar()
+    struct SkylightState
     {
-        IConsoleVariable* cvar = IConsoleManager::Get().FindConsoleVariable(Unreal::toTCharPtr("r.SkylightUpdateEveryFrame"));
-        SP_ASSERT(cvar);
-        skylight_previous_cvar_value_ = cvar->GetInt();
-        cvar->Set(1);
-        SP_LOG("    Old value of r.SkylightUpdateEveryFrame: ", skylight_previous_cvar_value_);
-        SP_LOG("    New value of r.SkylightUpdateEveryFrame: 1");
-    }
+        float remaining_seconds_ = 0.0f;
+        ScopedConsoleVariable scoped_console_variable_;
+    };
 
-    void restoreSkylightCVar()
-    {
-        IConsoleVariable* cvar = IConsoleManager::Get().FindConsoleVariable(Unreal::toTCharPtr("r.SkylightUpdateEveryFrame"));
-        SP_ASSERT(cvar);
-        cvar->Set(skylight_previous_cvar_value_);
-        SP_LOG("    Setting r.SkylightUpdateEveryFrame: ", skylight_previous_cvar_value_);
-    }
-
-    std::mutex mutex_;
     int64_t current_world_id_ = 1;
     std::map<std::string, SpWorldDesc> world_descs_;
-
-    // per-world remaining seconds for skylight update; cvar restored when map goes empty
-    int skylight_previous_cvar_value_ = -1;
-    std::map<std::string, float> skylight_state_;
+    std::map<std::string, SkylightState> skylight_states_;
 
     FDelegateHandle post_world_initialization_handle_;
     FDelegateHandle world_initialized_actors_handle_;
-    FDelegateHandle world_begin_tear_down_handle_;
     FDelegateHandle world_cleanup_handle_;
 };

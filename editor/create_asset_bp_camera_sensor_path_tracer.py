@@ -21,8 +21,7 @@ engine_show_flag_settings = {}
 
 # diffuse_color
 
-engine_show_flag_settings["diffuse_color"] = []
-engine_show_flag_settings["diffuse_color"] = engine_show_flag_settings["diffuse_color"] + \
+engine_show_flag_settings["diffuse_color"] = \
 [
     unreal.EngineShowFlagsSetting(show_flag_name="AmbientCubemap", enabled=False),
     unreal.EngineShowFlagsSetting(show_flag_name="AmbientOcclusion", enabled=False),
@@ -70,8 +69,7 @@ engine_show_flag_settings["diffuse_color"] = engine_show_flag_settings["diffuse_
 
 # lighting_only_diffuse_color == diffuse_color + LightingOnlyOverride=True
 
-engine_show_flag_settings["lighting_only_diffuse_color"] = []
-engine_show_flag_settings["lighting_only_diffuse_color"] = engine_show_flag_settings["lighting_only_diffuse_color"] + \
+engine_show_flag_settings["lighting_only_diffuse_color"] = \
 [
     unreal.EngineShowFlagsSetting(show_flag_name="AmbientCubemap", enabled=False),
     unreal.EngineShowFlagsSetting(show_flag_name="AmbientOcclusion", enabled=False),
@@ -120,8 +118,7 @@ engine_show_flag_settings["lighting_only_diffuse_color"] = engine_show_flag_sett
 
 # lighting_only_path_tracing_radiance
 
-engine_show_flag_settings["lighting_only_path_tracing_radiance"] = []
-engine_show_flag_settings["lighting_only_path_tracing_radiance"] = engine_show_flag_settings["lighting_only_path_tracing_radiance"] + \
+engine_show_flag_settings["lighting_only_path_tracing_radiance"] = \
 [
     unreal.EngineShowFlagsSetting(show_flag_name="LightingOnlyOverride", enabled=True),
     unreal.EngineShowFlagsSetting(show_flag_name="PathTracing", enabled=True)
@@ -131,10 +128,9 @@ engine_show_flag_settings["lighting_only_path_tracing_radiance"] = engine_show_f
 # Show flags for multiple components
 #
 
-# path_tracing_radiance
+# enable_path_tracing
 
-engine_show_flag_settings["enable_path_tracing"] = []
-engine_show_flag_settings["enable_path_tracing"] = engine_show_flag_settings["enable_path_tracing"] + \
+engine_show_flag_settings["enable_path_tracing"] = \
 [
     unreal.EngineShowFlagsSetting(show_flag_name="PathTracing", enabled=True)
 ]
@@ -146,7 +142,7 @@ blueprint_desc = \
     "component_descs":
     [
         {
-            "name": "final_tone_curve_hdr_",
+            "name": "final_tone_curve_hdr",
             "width": width,
             "height": height,
             "fov_angle": fov_angle,
@@ -154,106 +150,93 @@ blueprint_desc = \
             "channel_data_type": unreal.SpArrayDataType.U_INT8,
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_TONE_CURVE_HDR,
             "show_flag_settings": engine_show_flag_settings["enable_path_tracing"],
-            "override_texture_render_target_format": True,
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA8_SRGB
         },
         {
-            "name": "diffuse_color_",
+            "name": "diffuse_color",
             "width": width*spatial_supersampling_factor,
             "height": height*spatial_supersampling_factor,
             "fov_angle": fov_angle,
             "num_channels_per_pixel": 4,
-            "channel_data_type": unreal.SpArrayDataType.FLOAT16,
+            "channel_data_type": unreal.SpArrayDataType.FLOAT32,
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
-            "material_path": "/SpContent/Materials/PPM_DiffuseColor",
+            "scene_texture": unreal.SpSceneTexture.DIFFUSE_COLOR,
+            "use_sp_resolve_to_opaque_rendering": True,
             "show_flag_settings": engine_show_flag_settings["diffuse_color"],
-            "override_texture_render_target_format": True,
-            "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA16F
-        },
-        {
-            "name": "diffuse_only_path_tracing_radiance_",
-            "width": width*spatial_supersampling_factor,
-            "height": height*spatial_supersampling_factor,
-            "fov_angle": fov_angle,
-            "num_channels_per_pixel": 4,
-            "channel_data_type": unreal.SpArrayDataType.FLOAT32,
-            "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
-            "material_path": "/SpContent/Materials/PPM_PathTracingRadiance",
-            "show_flag_settings": engine_show_flag_settings["enable_path_tracing"],
-            "override_texture_render_target_format": True,
-            "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA32F,
-            "post_process_settings":
-            [
-                {"property": "override_path_tracing_include_emissive", "value": True},
-                {"property": "path_tracing_include_emissive", "value": False},
-                {"property": "override_path_tracing_include_specular", "value": True},
-                {"property": "path_tracing_include_specular", "value": False},
-                {"property": "override_path_tracing_include_indirect_specular", "value": True},
-                {"property": "path_tracing_include_indirect_specular", "value": False},
-                {"property": "override_path_tracing_include_volume", "value": True},
-                {"property": "path_tracing_include_volume", "value": False},
-                {"property": "override_path_tracing_include_indirect_volume", "value": True},
-                {"property": "path_tracing_include_indirect_volume", "value": False}
-            ]
-        },
-        {
-            "name": "diffuse_and_specular_path_tracing_radiance_",
-            "width": width*spatial_supersampling_factor,
-            "height": height*spatial_supersampling_factor,
-            "fov_angle": fov_angle,
-            "num_channels_per_pixel": 4,
-            "channel_data_type": unreal.SpArrayDataType.FLOAT32,
-            "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
-            "material_path": "/SpContent/Materials/PPM_PathTracingRadiance",
-            "show_flag_settings": engine_show_flag_settings["enable_path_tracing"],
-            "override_texture_render_target_format": True,
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA32F
         },
         {
-            "name": "lighting_only_diffuse_color_",
+            "name": "diffuse_only_path_tracing_radiance",
             "width": width*spatial_supersampling_factor,
             "height": height*spatial_supersampling_factor,
             "fov_angle": fov_angle,
             "num_channels_per_pixel": 4,
-            "channel_data_type": unreal.SpArrayDataType.FLOAT16,
+            "channel_data_type": unreal.SpArrayDataType.FLOAT32,
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
-            "material_path": "/SpContent/Materials/PPM_DiffuseColor",
+            "scene_texture": unreal.SpSceneTexture.PATH_TRACING_RADIANCE,
+            "show_flag_settings": engine_show_flag_settings["enable_path_tracing"],
+            "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA32F,
+            "post_process_settings":
+            {
+                "path_tracing_include_emissive": False,
+                "path_tracing_include_specular": False,
+                "path_tracing_include_indirect_specular": False,
+                "path_tracing_include_volume": False,
+                "path_tracing_include_indirect_volume": False
+            }
+        },
+        {
+            "name": "diffuse_and_specular_path_tracing_radiance",
+            "width": width*spatial_supersampling_factor,
+            "height": height*spatial_supersampling_factor,
+            "fov_angle": fov_angle,
+            "num_channels_per_pixel": 4,
+            "channel_data_type": unreal.SpArrayDataType.FLOAT32,
+            "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
+            "scene_texture": unreal.SpSceneTexture.PATH_TRACING_RADIANCE,
+            "show_flag_settings": engine_show_flag_settings["enable_path_tracing"],
+            "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA32F
+        },
+        {
+            "name": "lighting_only_diffuse_color",
+            "width": width*spatial_supersampling_factor,
+            "height": height*spatial_supersampling_factor,
+            "fov_angle": fov_angle,
+            "num_channels_per_pixel": 4,
+            "channel_data_type": unreal.SpArrayDataType.FLOAT32,
+            "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
+            "scene_texture": unreal.SpSceneTexture.DIFFUSE_COLOR,
             "show_flag_settings": engine_show_flag_settings["lighting_only_diffuse_color"],
-            "override_texture_render_target_format": True,
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA32F
         },
         {
-            "name": "lighting_only_path_tracing_radiance_",
+            "name": "lighting_only_path_tracing_radiance",
             "width": width*spatial_supersampling_factor,
             "height": height*spatial_supersampling_factor,
             "fov_angle": fov_angle,
             "num_channels_per_pixel": 4,
             "channel_data_type": unreal.SpArrayDataType.FLOAT32,
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
-            "material_path": "/SpContent/Materials/PPM_PathTracingRadiance",
+            "scene_texture": unreal.SpSceneTexture.PATH_TRACING_RADIANCE,
             "show_flag_settings": engine_show_flag_settings["lighting_only_path_tracing_radiance"],
-            "override_texture_render_target_format": True,
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA32F
         },
         {
-            "name": "specular_only_path_tracing_radiance_",
+            "name": "specular_only_path_tracing_radiance",
             "width": width*spatial_supersampling_factor,
             "height": height*spatial_supersampling_factor,
             "fov_angle": fov_angle,
             "num_channels_per_pixel": 4,
             "channel_data_type": unreal.SpArrayDataType.FLOAT32,
             "capture_source": unreal.SceneCaptureSource.SCS_FINAL_COLOR_HDR,
-            "material_path": "/SpContent/Materials/PPM_PathTracingRadiance",
+            "scene_texture": unreal.SpSceneTexture.PATH_TRACING_RADIANCE,
             "show_flag_settings": engine_show_flag_settings["enable_path_tracing"],
-            "override_texture_render_target_format": True,
             "texture_render_target_format": unreal.TextureRenderTargetFormat.RTF_RGBA32F,
             "post_process_settings":
-            [
-                {"property": "override_path_tracing_include_diffuse", "value": True},
-                {"property": "path_tracing_include_diffuse", "value": False},
-                {"property": "override_path_tracing_include_indirect_diffuse", "value": True},
-                {"property": "path_tracing_include_indirect_diffuse", "value": False}
-            ]
+            {
+                "path_tracing_include_diffuse": False,
+                "path_tracing_include_indirect_diffuse": False
+            }
         }
     ]
 }
@@ -289,7 +272,7 @@ if __name__ == "__main__":
     assert isinstance(blueprint_subobject_descs[1]["object"], unreal.SceneComponent) # the 1st entry must be the root component in this case because there are only 2 entries
 
     # create SpStableNameComponent
-    component_name = "sp_stable_name_component_"
+    component_name = "sp_stable_name_component"
     spear.log("Creating component: ", component_name)
     parent_data_handle = blueprint_subobject_descs[0]["data_handle"] # actor
     sp_stable_name_component_desc = spear.editor.add_new_subobject_to_blueprint_asset(
@@ -321,26 +304,28 @@ if __name__ == "__main__":
 
         # SpSceneCaptureComponent2D properties (optional)
 
-        if "material_path" in component_desc:
-            material = unreal.load_asset(name=component_desc["material_path"])
-            sp_scene_capture_component_2d.set_editor_property(name="material", value=material)
+        if "scene_texture" in component_desc:
+            sp_scene_capture_component_2d.set_editor_property(name="scene_texture", value=component_desc["scene_texture"])
+
+        if "use_sp_resolve_to_opaque_rendering" in component_desc:
+            sp_scene_capture_component_2d.set_editor_property(name="use_sp_resolve_to_opaque_rendering", value=component_desc["use_sp_resolve_to_opaque_rendering"])
 
         # SpSceneCaptureComponent2D properties for texture render target (optional)
 
-        if "override_texture_render_target_format" in component_desc:
-            sp_scene_capture_component_2d.set_editor_property(name="override_texture_render_target_format", value=component_desc["override_texture_render_target_format"])
+        if "texture_render_target_format" in component_desc:
+            sp_scene_capture_component_2d.set_editor_property(name="override_texture_render_target_format", value=True)
             sp_scene_capture_component_2d.set_editor_property(name="texture_render_target_format", value=component_desc["texture_render_target_format"])
 
-        if "override_texture_render_target_srgb" in component_desc:
-            sp_scene_capture_component_2d.set_editor_property(name="override_texture_render_target_srgb", value=component_desc["override_texture_render_target_srgb"])
+        if "texture_render_target_srgb" in component_desc:
+            sp_scene_capture_component_2d.set_editor_property(name="override_texture_render_target_srgb", value=True)
             sp_scene_capture_component_2d.set_editor_property(name="texture_render_target_srgb", value=component_desc["texture_render_target_srgb"])
 
-        if "override_texture_render_target_force_linear_gamma" in component_desc:
-            sp_scene_capture_component_2d.set_editor_property(name="override_texture_render_target_force_linear_gamma", value=component_desc["override_texture_render_target_force_linear_gamma"])
+        if "texture_render_target_force_linear_gamma" in component_desc:
+            sp_scene_capture_component_2d.set_editor_property(name="override_texture_render_target_force_linear_gamma", value=True)
             sp_scene_capture_component_2d.set_editor_property(name="texture_render_target_force_linear_gamma", value=component_desc["texture_render_target_force_linear_gamma"])
 
-        if "override_texture_render_target_gamma" in component_desc:
-            sp_scene_capture_component_2d.set_editor_property(name="override_texture_render_target_gamma", value=component_desc["override_texture_render_target_gamma"])
+        if "texture_render_target_gamma" in component_desc:
+            sp_scene_capture_component_2d.set_editor_property(name="override_texture_render_target_gamma", value=True)
             sp_scene_capture_component_2d.set_editor_property(name="texture_render_target_gamma", value=component_desc["texture_render_target_gamma"])
 
         # SceneCaptureComponent2D properties (optional)
@@ -356,9 +341,10 @@ if __name__ == "__main__":
         # PostProcessingSettings properties (optional)
 
         if "post_process_settings" in component_desc:
-            post_process_settings = sp_scene_capture_component_2d.get_editor_property(name="post_process_settings")
-            for post_process_setting in component_desc["post_process_settings"]:
-                post_process_settings.set_editor_property(name=post_process_setting["property"], value=post_process_setting["value"])
+            post_process_settings = sp_scene_capture_component_2d.get_editor_property(name="post_process_settings") # returns a reference, so edits persist on the parent
+            for name, value in component_desc["post_process_settings"].items():
+                post_process_settings.set_editor_property(name="override_" + name, value=True)
+                post_process_settings.set_editor_property(name=name, value=value)
 
     # compile blueprint
     unreal.BlueprintEditorLibrary.compile_blueprint(blueprint=blueprint_asset)

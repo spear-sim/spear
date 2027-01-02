@@ -5,101 +5,42 @@
 
 #pragma once
 
-#include <stdint.h> // uint64_t
+#include <stdint.h> // int64_t
 
 #include <map>
-#include <ranges>  // std::views::transform
 #include <string>
-#include <utility> // std::make_pair
+#include <utility> // std::move
 #include <vector>
 
 #include <Delegates/IDelegateInstance.h> // FDelegateHandle
-#include <Engine/Engine.h>               // GEngine
-#include <Engine/World.h>                // UWorld::InitializationValues
 #include <HAL/Platform.h>                // SPSERVICES_API
 #include <Misc/CoreDelegates.h>
 
 #include "SpCore/Assert.h"
 #include "SpCore/Log.h"
 #include "SpCore/SpArray.h"
-#include "SpCore/Std.h"
-#include "SpCore/Unreal.h"
 
-class SPSERVICES_API Service // SPSERVICES_API is needed here because the SpServicesEditor module needs to link against this class 
+class SPSERVICES_API Service // SPSERVICES_API is needed here so other modules can implement their own services
 {
 public:
     Service()
     {
-        post_engine_init_handle_ = FCoreDelegates::GetOnPostEngineInit().AddRaw(this, &Service::postEngineInitHandler);
-        engine_pre_exit_handle_ = FCoreDelegates::OnEnginePreExit.AddRaw(this, &Service::enginePreExitHandler);
         begin_frame_handle_ = FCoreDelegates::OnBeginFrame.AddRaw(this, &Service::beginFrameHandler);
         end_frame_handle_ = FCoreDelegates::OnEndFrame.AddRaw(this, &Service::endFrameHandler);
     }
 
     virtual ~Service()
     {
-        FCoreDelegates::GetOnPostEngineInit().Remove(post_engine_init_handle_);
-        FCoreDelegates::OnEnginePreExit.Remove(engine_pre_exit_handle_);
         FCoreDelegates::OnBeginFrame.Remove(begin_frame_handle_);
         FCoreDelegates::OnEndFrame.Remove(end_frame_handle_);
 
-        post_engine_init_handle_.Reset();
-        engine_pre_exit_handle_.Reset();
         begin_frame_handle_.Reset();
         end_frame_handle_.Reset();
     }
 
 protected:
-    virtual void postEngineInit() {}
-    virtual void enginePreExit() {}
     virtual void beginFrame() {}
     virtual void endFrame() {}
-
-    template <typename TValue>
-    static uint64_t toUInt64(const TValue* src)
-    {
-        return reinterpret_cast<uint64_t>(src);
-    }
-
-    template <typename TValue>
-    static std::vector<uint64_t> toUInt64(std::vector<TValue>&& src)
-    {
-        return Std::reinterpretAsVectorOf<uint64_t>(std::move(src));
-    }
-
-    template <typename TKey, typename TValue>
-    static std::map<TKey, uint64_t> toUInt64(const std::map<TKey, TValue>& src)
-    {
-        return Std::toMap<TKey, uint64_t>(src | std::views::transform([](auto& pair) { auto& [key, value] = pair; return std::make_pair(key, toUInt64(value)); }));
-    }
-
-    template <typename TPtr>
-    static TPtr* toPtr(uint64_t src)
-    {
-        return reinterpret_cast<TPtr*>(src);
-    }
-
-    template <CObject TObject>
-    static TObject* toPtr(uint64_t src)
-    {
-        TObject* src_ptr = reinterpret_cast<TObject*>(src);
-        if (src_ptr) {
-            SP_ASSERT(Unreal::isValid(src_ptr));
-        }
-        return src_ptr;
-    }
-
-    template <typename TPtr>
-    static std::vector<TPtr*> toPtr(std::vector<uint64_t>&& src)
-    {
-        return Std::reinterpretAsVectorOf<TPtr*>(std::move(src));
-    }
-
-    template <typename TKey, typename TPtr>
-    static std::map<TKey, TPtr*> toPtr(const std::map<TKey, uint64_t>& src)
-    {
-        return Std::toMap<TKey, TPtr*>(src | std::views::transform([](auto& pair) { auto& [key, value] = pair; return std::make_pair(key, toPtr<TPtr>(value)); }));
-    }
 
     template <typename TValue>
     static SpPackedArray toPackedArray(
@@ -140,16 +81,6 @@ protected:
     }
 
 private:
-    void postEngineInitHandler()
-    {
-        postEngineInit();
-    }
-
-    void enginePreExitHandler()
-    {
-        enginePreExit();
-    }
-
     void beginFrameHandler()
     {
         beginFrame();
@@ -160,8 +91,6 @@ private:
         endFrame();
     }
 
-    FDelegateHandle post_engine_init_handle_;
-    FDelegateHandle engine_pre_exit_handle_;
     FDelegateHandle begin_frame_handle_;
     FDelegateHandle end_frame_handle_;
 };

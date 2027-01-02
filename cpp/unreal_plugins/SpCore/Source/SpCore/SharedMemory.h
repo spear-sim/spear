@@ -15,6 +15,7 @@
 #include <HAL/Platform.h> // SPCORE_API
 
 #include "SpCore/Boost.h"
+#include "SpCore/SpTypes.h"
 
 // Acquires exclusive ownership of id for the lifetime of this object, regardless of how the application
 // eventually shuts down. Throws SharedIdMutexError if id is already held by another process. The underlying
@@ -53,14 +54,6 @@ private:
     std::string id_string_;
 };
 
-struct SharedMemoryView
-{
-    std::string id_; // platform-dependent name used to access the shared memory resource from other processes
-    uint64_t num_bytes_ = 0;
-    uint16_t offset_bytes_ = 0;
-    void* data_ = nullptr;
-};
-
 class SPCORE_API SharedMemoryRegion
 {
 public:
@@ -69,7 +62,7 @@ public:
     SharedMemoryRegion(uint64_t num_bytes, uint64_t id); // useful if the caller wants to manage the allocation of uint64_t IDs to shared memory regions
     ~SharedMemoryRegion();
 
-    SharedMemoryView getView();
+    SpSharedMemoryView getView();
 
 private:
     inline static constexpr uint16_t s_alignment_bytes_ = 4096;
@@ -86,12 +79,14 @@ public:
     SharedMemoryFence();
     SharedMemoryFence(uint64_t id); // useful if the caller wants to manage the allocation of uint64_t IDs to shared memory regions
 
-    SharedMemoryView getView();
+    SpSharedMemoryView getView();
+    std::string getKey() const;
     void fence();
 
 private:
     SharedMemoryRegion shared_memory_region_;
     uint64_t* counter_ = nullptr;
+    std::string key_;
 };
 
 class SPCORE_API SharedMemory
@@ -103,7 +98,8 @@ public:
     static void initialize(uint64_t initial_unique_id);
     static void terminate();
 
-    static SharedMemoryView getFenceView();
+    static SpSharedMemoryView getFenceView();
+    static std::string getFenceKey();
     static void fence();
 
     static uint64_t getUniqueId();

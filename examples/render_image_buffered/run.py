@@ -16,7 +16,7 @@ import spear
 def initialize_camera(game, bp_camera_sensor_uclass, viewport_desc, buffering_mode):
 
     bp_camera_sensor = game.unreal_service.spawn_actor(uclass=bp_camera_sensor_uclass)
-    component = game.unreal_service.get_component_by_name(actor=bp_camera_sensor, component_name="DefaultSceneRoot.final_tone_curve_hdr_", uclass="USpSceneCaptureComponent2D")
+    component = game.unreal_service.get_component_by_name(actor=bp_camera_sensor, component_name="DefaultSceneRoot.final_tone_curve_hdr", uclass="USpSceneCaptureComponent2D")
     game.viewport_service.align_camera_with_viewport(camera_sensor=bp_camera_sensor, camera_components=component, viewport_desc=viewport_desc, widths=512, heights=512)
 
     if buffering_mode is not None:
@@ -36,7 +36,7 @@ def terminate_camera(game, bp_camera_sensor, component):
 
 if __name__ == "__main__":
 
-    config = spear.get_config(user_config_files=[os.path.realpath(os.path.join(os.path.dirname(__file__), "user_config.yaml"))])
+    config = spear.get_config(user_config_files=[spear.path.realpath(os.path.dirname(__file__), "user_config.yaml")])
     spear.configure_system(config=config)
     instance = spear.Instance(config=config)
     game = instance.get_game()
@@ -58,9 +58,7 @@ if __name__ == "__main__":
     with instance.end_frame(single_step=True):
         pass
 
-    # let temporal anti-aliasing etc accumulate additional information across multiple frames, and inserting
-    # an extra frame or two can fix occasional render-to-texture initialization issues (advances a minimum of
-    # 4 frames)
+    # waits for the engine to be completely idle and advances a minimum of 4 frames, recommended after spawning a camera sensor
     game.async_loading_service.wait_for_engine_idle()
 
     spawn_y_positions = [200.0, 260.0, 320.0]
@@ -183,6 +181,7 @@ if __name__ == "__main__":
 
     cv2.imshow(f"Triple-buffered frame: expecting {len(spawn_y_positions)} object(s)", data_bundle["arrays"]["data"])
     cv2.waitKey(0)
+    cv2.destroyAllWindows()
 
     with instance.begin_frame():
         for obj in tb_objects:
@@ -190,16 +189,12 @@ if __name__ == "__main__":
     with instance.end_frame(single_step=True):
         pass
 
-    cv2.destroyAllWindows()
-
     # terminate
     with instance.begin_frame():
         pass
-    with instance.end_frame(single_step=True):
+    with instance.end_frame():
         terminate_camera(game=game, bp_camera_sensor=sb_camera, component=sb_component)
         terminate_camera(game=game, bp_camera_sensor=db_camera, component=db_component)
         terminate_camera(game=game, bp_camera_sensor=tb_camera, component=tb_component)
-
-    instance.step() # needed after the last call to instance.end_frame(single_step=True)
 
     spear.log("Done.")

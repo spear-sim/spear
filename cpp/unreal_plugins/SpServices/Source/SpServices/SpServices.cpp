@@ -5,18 +5,15 @@
 
 #include "SpServices/SpServices.h"
 
-#include <exception>
 #include <memory> // std::make_unique
 
 #include <CoreGlobals.h>           // IsRunningCommandlet
 #include <Misc/CoreDelegates.h>    // FCoreDelegates
-#include <Modules/ModuleManager.h> // FDefaultGameModuleImpl, FDefaultModuleImpl, IMPLEMENT_GAME_MODULE, IMPLEMENT_MODULE
+#include <Modules/ModuleManager.h> // IMPLEMENT_MODULE
 
 #include "SpCore/Assert.h"
 #include "SpCore/AssertModuleLoaded.h"
 #include "SpCore/Log.h"
-
-#include "SpServices/MsgpackRpc.h"
 
 // RpcServer
 #include "SpServices/RpcServer.h"
@@ -28,6 +25,7 @@
 #include "SpServices/EngineService.h"
 
 // Services that don't require a reference to EngineService
+#include "SpServices/EditorSceneOutlinerService.h"
 #include "SpServices/InitializeEngineService.h"
 
 // Services that require a reference to EngineService
@@ -46,12 +44,15 @@
 #include "SpServices/UnrealService_0.h"
 #include "SpServices/UnrealService_1.h"
 
+SpServices::SpServices() = default;
+SpServices::~SpServices() = default;
+
 void SpServices::StartupModule()
 {
     SP_ASSERT_MODULE_LOADED("SpCore");
     SP_LOG_CURRENT_FUNCTION();
 
-    // If we're cooking, then return early. In this case, there is no need to launch our services, and if
+    // If we're cooking, then return early. In this case, there is no need to launch our services, and
     // if we attempt to launch the RPC server while cooking, and the editor or game is already open, then we
     // will get an error because the port is in use.
     #if WITH_EDITOR // defined in an auto-generated header
@@ -118,6 +119,7 @@ void SpServices::requestInitialize()
     engine_service_->startup();
 
     // Construct services that don't require a reference to EngineService.
+    editor_scene_outliner_service_ = EditorSceneOutlinerService::create();
     initialize_engine_service_ = InitializeEngineService::create();
 
     // Construct services that require a reference to EngineService.
@@ -145,10 +147,24 @@ void SpServices::terminate()
         return;
     }
 
-    // The logic in EngineService guarantees that no other RPC server functions can ever get called after the
-    // engine_service.terminate entry point gets called, which should have already happened at this point. So
-    // it is ok to terminate our other services before terminating RpcService. This guarantee is necessary to
-    // enable other plugins to implement their own services.
+    // Terminating RpcService (i.e., setting it to nullptr) stops the RPC server and waits for any in-flight RPC
+    // handlers to finish executing. But if an RPC handler is waiting on a future that will never be ready, then it is
+    // not possible to stop the RPC server gracefully. To avoid this situation, we call engine_service_->shutdown()
+    // before terminating RpcService, which ensures that any RPC handler that is waiting on one of EngineService's
+    // futures stops waiting.
+    //
+    // After RpcService has been terminated, there are no more RPC handlers that could access EngineService or our other
+    // services, so it is safe to terminate them. We terminate EngineService immediately after RpcService. Services are
+    // given a pointer to EngineService when they are constructed, but they are not allowed to cache it, because
+    // services in other modules might outlive EngineService.
+
+    SP_ASSERT(engine_service_);
+    engine_service_->shutdown();
+
+    SP_ASSERT(rpc_service_);
+    rpc_service_ = nullptr;
+
+    engine_service_ = nullptr;
 
     SP_ASSERT(sp_func_service_);
     SP_ASSERT(navigation_service_);
@@ -172,18 +188,10 @@ void SpServices::terminate()
     unreal_service_1_ = nullptr;
     world_registry_service_ = nullptr;
 
+    SP_ASSERT(editor_scene_outliner_service_);
     SP_ASSERT(initialize_engine_service_);
+    editor_scene_outliner_service_ = nullptr;
     initialize_engine_service_ = nullptr;
-
-    // We need to call engine_service_->shutdown() before shutting down the RPC server, so engine_service_
-    // has a chance to stop waiting on any futures that it might be waiting on. It will not be possible to
-    // shut down the RPC server gracefully if a live entry point is waiting on a future.
-    SP_ASSERT(engine_service_);
-    engine_service_->shutdown();
-    engine_service_ = nullptr;
-
-    SP_ASSERT(rpc_service_);
-    rpc_service_ = nullptr;
 
     initialized_ = false;
 }
@@ -193,5 +201,4 @@ bool SpServices::isInitialized() const
     return initialized_;
 }
 
-// use IMPLEMENT_GAME_MODULE if module implements Unreal classes, use IMPLEMENT_MODULE otherwise
-IMPLEMENT_GAME_MODULE(SpServices, SpServices);
+IMPLEMENT_MODULE(SpServices, SpServices);

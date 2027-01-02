@@ -31,22 +31,12 @@ class EngineGlobalsService(spear.Service):
             create_children_services=False)
 
     #
-    # Miscellaneous low-level entry points to support spear.Instance and do not interact with Unreal.
-    #
-
-    def ping(self):
-        return self.entry_point_caller.call_on_worker_thread("ping", None)
-
-    def get_current_process_id(self):
-        return self.entry_point_caller.call_on_worker_thread("get_current_process_id", None)
-
-    # The "get_byte_order" entry point is cached internally by EngineService and made available through
-    # EngineService.get_byte_order(), so we don't expose it here.
-
-    #
     # Miscellaneous low-level entry points that interact with Unreal globals and can be called from the
     # worker thread.
     #
+
+    def get_ue_build(self):
+        return self.entry_point_caller.call_on_worker_thread("get_ue_build", None)
 
     def is_editor(self):
         return self.entry_point_caller.call_on_worker_thread("is_editor", None)
@@ -54,14 +44,8 @@ class EngineGlobalsService(spear.Service):
     def is_with_editor(self):
         return self.entry_point_caller.call_on_worker_thread("is_with_editor", None)
 
-    def is_running_commandlet(self):
-        return self.entry_point_caller.call_on_worker_thread("is_running_commandlet", None)
-
     def is_running_game(self):
         return self.entry_point_caller.call_on_worker_thread("is_running_game", None)
-
-    def request_exit(self, force):
-        self.entry_point_caller.call_on_worker_thread("request_exit", None, force)
 
     #
     # Miscellaneous low-level entry points that potentially interact with Unreal globals and must be called
@@ -69,8 +53,8 @@ class EngineGlobalsService(spear.Service):
     #
 
     def get_engine(self, as_handle=None, as_unreal_object=None, with_sp_funcs=None):
-        result = self.entry_point_caller.call_on_worker_thread("get_engine", None)
-        return self.to_handle_or_unreal_object(obj=result, as_handle=as_handle, as_unreal_object=as_unreal_object, with_sp_funcs=with_sp_funcs) # must be called on game thread
+        convert_func = lambda result: self.to_unreal_object(obj=result, as_handle=as_handle, as_unreal_object=as_unreal_object, with_sp_funcs=with_sp_funcs)
+        return self.entry_point_caller.call_on_game_thread("get_engine", convert_func)
 
     def is_async_loading(self):
         return self.entry_point_caller.call_on_game_thread("is_async_loading", None)

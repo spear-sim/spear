@@ -11,10 +11,21 @@
 #include <string>
 #include <tuple>       // std::apply, std::tuple
 #include <type_traits> // std::is_void_v, std::remove_cvref_t
-#include <utility>     // std::forward
+#include <utility>     // std::forward, std::move
+
+#include <boost/predef.h> // BOOST_OS_LINUX, BOOST_OS_MACOS
+
+#if BOOST_OS_MACOS || BOOST_OS_LINUX
+    #include <fcntl.h>      // FD_CLOEXEC, F_GETFD, F_SETFD, fcntl
+    #include <netinet/in.h> // AF_INET, ntohs, sockaddr_in
+    #include <sys/socket.h> // getpeername, getsockname, sockaddr, socklen_t
+    #include <sys/stat.h>   // S_ISSOCK, fstat, stat
+    #include <unistd.h>     // _SC_OPEN_MAX, sysconf
+#endif
 
 #include "SpCore/Assert.h"
 #include "SpCore/FuncRegistry.h"
+#include "SpCore/Log.h"
 #include "SpCore/SharedMemory.h"
 
 #include "SpServices/FuncInfo.h"
@@ -34,10 +45,18 @@ class RpcServer
 public:
     RpcServer(uint16_t port) : server_(port)
     {
+        // By default, rpclib rethrows exceptions thrown by bound functions on its own worker thread, which would
+        // terminate the process. Suppressing exceptions instructs rpclib to catch them instead, and to send each
+        // exception's message back to the client as an error response, so the client can rethrow it (see
+        // Client::call(...) in python_ext/cpp/client.h).
+        server_.suppress_exceptions(true);
+
         server_.bind("rpc_server.call", [this](const std::string& func_name, const clmdep_msgpack::object& args) -> clmdep_msgpack::object {
             object_handle_ = funcs_.call(func_name, args);
             return object_handle_.get(); // need to keep the zone alive until rpclib serializes each response
         });
+
+        preventChildProcessFromInheritingPortFileDescriptor(port);
     }
 
     template <typename TFunc>
@@ -113,6 +132,7 @@ private:
                 TReturn return_value = std::apply(func, args_unpacked_tuple);
                 SharedMemory::fence();
                 std::unique_ptr<clmdep_msgpack::zone> return_value_zone = std::make_unique<clmdep_msgpack::zone>();
+                SP_ASSERT(return_value_zone);
                 clmdep_msgpack::object return_value_object(return_value, *return_value_zone);
                 return clmdep_msgpack::object_handle(return_value_object, std::move(return_value_zone));
             }
@@ -125,6 +145,64 @@ public:
     void closeSessions() { server_.close_sessions(); }
 
 private:
+    static void preventChildProcessFromInheritingPortFileDescriptor(uint16_t port)
+    {
+        // rpclib opens its listening socket without FD_CLOEXEC, so if this process later spawns a child via
+        // posix_spawn/fork+exec (e.g., Unreal Editor's "Switch Project" flow spawns a new editor process while this one
+        // is still alive), the child inherits a live duplicate of our socket, and the OS keeps the port bound even
+        // after we shut down cleanly. Find the fd bound to our port and mark only that one close-on-exec. If this
+        // process was itself spawned by such a process, then it might have inherited that process's accepted
+        // connections, whose local port is also our port, so we only match a listening socket.
+        #if BOOST_OS_MACOS || BOOST_OS_LINUX
+            long max_fd = sysconf(_SC_OPEN_MAX);
+            SP_LOG("sysconf reports the maximum file descriptor ID is ", max_fd, ".");
+            SP_ASSERT(max_fd > 0 && max_fd <= 2*1000*1000); // largest value observed on Linux was roughly 1,000,000
+            SP_LOG("Attempting to find file descriptor that matches port ", port, ", searching IDs [3, ", max_fd, "]...");
+
+            bool found = false;
+            for (int fd = 3; fd < max_fd; fd++) {
+                struct stat statbuf;
+                if (fstat(fd, &statbuf) != 0 || !S_ISSOCK(statbuf.st_mode)) {
+                    continue;
+                }
+
+                struct sockaddr_in addr;
+                socklen_t addr_len = sizeof(addr);
+                if (getsockname(fd, reinterpret_cast<struct sockaddr*>(&addr), &addr_len) != 0) {
+                    continue;
+                }
+
+                // getpeername(...) only succeeds for connected sockets, so it fails for our listening socket. We
+                // use it instead of SO_ACCEPTCONN, which getsockopt(...) doesn't support on macOS.
+                struct sockaddr_in peer_addr;
+                socklen_t peer_addr_len = sizeof(peer_addr);
+                if (getpeername(fd, reinterpret_cast<struct sockaddr*>(&peer_addr), &peer_addr_len) == 0) {
+                    continue;
+                }
+
+                if (addr.sin_family == AF_INET && ntohs(addr.sin_port) == port) {
+                    SP_LOG("Found file descriptor ", fd, ".");
+                    found = true;
+
+                    int flags = fcntl(fd, F_GETFD);
+                    if (flags != -1 && !(flags & FD_CLOEXEC)) {
+                        SP_LOG("Setting FD_CLOEXEC flag on file descriptor ", fd, ".");
+                        fcntl(fd, F_SETFD, flags | FD_CLOEXEC);
+                    } else {
+                        SP_LOG("File descriptor ", fd, " already has FD_CLOEXEC flag set.");
+                    }
+
+                    break; // found our listening socket; nothing else to check
+                }
+            }
+
+            if (!found) {
+                SP_LOG("ERROR: Couldn't find file descriptor.");
+                SP_ASSERT(false);
+            }
+        #endif
+    }
+
     rpc::server server_;
     FuncRegistry<clmdep_msgpack::object_handle, const clmdep_msgpack::object&> funcs_;
     clmdep_msgpack::object_handle object_handle_; // need to keep the zone alive until rpclib serializes each response

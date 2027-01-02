@@ -18,36 +18,13 @@ parser.add_argument("--num-indices", type=int)
 parser.add_argument("--skip-if-exists", action="store_true")
 args = parser.parse_args()
 
+assert os.path.exists(args.filesystem_base_dir)
+
 asset_tools = unreal.AssetToolsHelpers.get_asset_tools()
 editor_asset_subsystem = unreal.get_editor_subsystem(unreal.EditorAssetSubsystem)
 
-replace_chars_map = {
-    "-": "_",
-    " ": "_",
-    ".": "_",
-    ",": "_",
-    "'": "_"}
-
-content_path_extra_chars = 6                             # the Unreal Editor adds up to this many characters when reporting the length of paths
-max_content_path_length = 210 - content_path_extra_chars # Unreal's stated maximum path length is 210, but we need to account for the fact that the Unreal Editor adds a few chars when reporting path lengths
-num_content_dirs_after_base_dir = 2                      # assume we will be creating Unreal paths of the form /content_base_dir/sub_dir_1/sub_dir_2/fbx_name.fbx_name
-num_content_file_parts = 2
-
-
-def truncate_from_middle(string, max_length):
-    truncate_string = "__"
-    if len(string) <= max_length:
-        return string
-    elif max_length <= len(truncate_string):
-        return truncate_string[:max_length]
-    else:
-        return string[:max_length//2-1] + truncate_string + string[-max_length//2+1:]
-
-def replace_chars(string, replace_chars_map):
-    return_value = string
-    for k, v in replace_chars_map.items():
-        return_value = return_value.replace(k, v)
-    return return_value
+user_replace_chars_map = {"-": "_"}
+num_content_dirs_after_base_dir = 2 # assume we will be creating Unreal paths of the form /content_base_dir/sub_dir_1/sub_dir_2/fbx_name.fbx_name
 
 
 if __name__ == "__main__":
@@ -55,6 +32,7 @@ if __name__ == "__main__":
     # assume there is a top-level filesystem directory that contains subdirectories that contain FBX files
 
     filesystem_sub_dirs = [ d for d in sorted(os.listdir(args.filesystem_base_dir)) if d != ".DS_Store" ]
+    assert len(filesystem_sub_dirs) > 0
 
     # allow importing in batches because importing content leaks memory
 
@@ -66,6 +44,8 @@ if __name__ == "__main__":
     if args.num_indices is not None:
         end_index = min(end_index, begin_index + args.num_indices - 1)
 
+    assert begin_index <= end_index
+
     # import each directory
 
     spear.log("Processing top-level filesystem directory: ", args.filesystem_base_dir)
@@ -74,18 +54,18 @@ if __name__ == "__main__":
 
     for filesystem_sub_dir in filesystem_sub_dirs[begin_index: end_index+1]:
 
-        spear.log(f"    Processing filesystem subdirectory: ", filesystem_sub_dir)
+        spear.log("    Processing filesystem subdirectory: ", filesystem_sub_dir)
 
         # import each FBX file
 
-        fbx_files = [ f for f in sorted(os.listdir(os.path.join(args.filesystem_base_dir, filesystem_sub_dir))) if f.lower().endswith(".fbx") ]
+        fbx_files = [ f for f in sorted(os.listdir(spear.path.realpath(args.filesystem_base_dir, filesystem_sub_dir))) if f.lower().endswith(".fbx") ]
         for fbx_file in fbx_files:
 
-            max_content_dir_length = (max_content_path_length - content_path_extra_chars - len(args.content_base_dir) - 2*(len("BP_") + len(fbx_file) + len("_Anim") - len(".fbx"))) // num_content_file_parts
-            spear.log(f"    Truncating content dirs to {max_content_dir_length} chars to stay within Unreal's limits for content paths...")
+            max_content_dir_length = (spear.path.get_max_content_path_length() - len(args.content_base_dir) - 2*(len("BP_") + len(fbx_file) + len("_Anim") - len(".fbx"))) // num_content_dirs_after_base_dir
+            spear.log(f"        Truncating content dirs to {max_content_dir_length} chars to stay within Unreal's limits for content paths...")
 
-            fbx_content_dir = truncate_from_middle(string=replace_chars(string=filesystem_sub_dir, replace_chars_map=replace_chars_map), max_length=max_content_dir_length)
-            fbx_content_name = truncate_from_middle(string=replace_chars(string=os.path.splitext(fbx_file)[0], replace_chars_map=replace_chars_map), max_length=max_content_dir_length)
+            fbx_content_dir = spear.path.get_content_name_from_filesystem_name(filesystem_name=filesystem_sub_dir, user_replace_chars_map=user_replace_chars_map, max_length=max_content_dir_length)
+            fbx_content_name = spear.path.get_content_name_from_filesystem_name(filesystem_name=os.path.splitext(fbx_file)[0], user_replace_chars_map=user_replace_chars_map, max_length=max_content_dir_length)
             fbx_content_path = posixpath.join(args.content_base_dir, fbx_content_dir, fbx_content_name)
 
             if args.skip_if_exists and unreal.EditorAssetLibrary.does_directory_exist(directory_path=fbx_content_path):
@@ -101,7 +81,7 @@ if __name__ == "__main__":
             else:
                 spear.log("        Directory doesn't exist: ", fbx_content_path)
 
-            fbx_filesystem_path = os.path.join(args.filesystem_base_dir, filesystem_sub_dir, fbx_file)
+            fbx_filesystem_path = spear.path.realpath(args.filesystem_base_dir, filesystem_sub_dir, fbx_file)
 
             spear.log(f"        Importing {fbx_filesystem_path} to {fbx_content_path}...")
 
@@ -119,7 +99,7 @@ if __name__ == "__main__":
             assert unreal.EditorAssetLibrary.does_directory_exist(directory_path=fbx_content_path)
             asset_paths = unreal.EditorAssetLibrary.list_assets(directory_path=fbx_content_path)
 
-            spear.log(f"        Imported assets: ")
+            spear.log("        Imported assets: ")
             for asset_path in asset_paths:
                 spear.log("            ", asset_path)
 
@@ -134,7 +114,7 @@ if __name__ == "__main__":
                     anim_sequence_dir = str(asset_data.get_editor_property(name="package_path"))
                     anim_sequence_name = str(asset_data.get_editor_property(name="asset_name"))
                     anim_sequence_path = posixpath.join(anim_sequence_dir, f"{anim_sequence_name}.{anim_sequence_name}")
-                    spear.log(f"            Creating blueprint for AnimSequence: ", anim_sequence_path)
+                    spear.log("            Creating blueprint for AnimSequence: ", anim_sequence_path)
 
                     blueprint_dir = anim_sequence_dir
                     blueprint_name = f"BP_{anim_sequence_name}"

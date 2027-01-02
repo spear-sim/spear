@@ -17,6 +17,7 @@
 #include <GameFramework/Actor.h>
 #include <Templates/Casts.h>
 
+#include "SpCore/Assert.h"
 #include "SpCore/Unreal.h"
 #include "SpCore/UnrealUtils.h"
 
@@ -35,9 +36,7 @@ void ASpDebugCameraHUD::PostRender()
 
                 bool trace_complex = true;
                 #if !(UE_BUILD_SHIPPING || UE_BUILD_TEST) // defined by the Unreal Build Tool
-                    IConsoleVariable* cvar = IConsoleManager::Get().FindConsoleVariable(Unreal::toTCharPtr("g.DebugCameraTraceComplex"));
-                    SP_ASSERT(cvar);
-                    trace_complex = cvar->GetBool();
+                    trace_complex = Unreal::getConsoleVariableValueAsBool("g.DebugCameraTraceComplex");
                 #endif
 
                 FCollisionQueryParams collision_query_params = FCollisionQueryParams(NAME_None, FCollisionQueryParams::GetUnknownStatId(), trace_complex, this);
@@ -68,8 +67,8 @@ void ASpDebugCameraHUD::PostRender()
 
                     y += y_single_line;
 
-                    bool include_unreal_name = true;
-                    Canvas->DrawText(font, Unreal::toFString("Actor (stable Name): " + UnrealUtils::getStableName(actor, include_unreal_name)), x, y, 1.0f, 1.0f, font_render_info);
+                    bool include_unreal_id = true;
+                    Canvas->DrawText(font, Unreal::toFString("Actor (stable name): " + UnrealUtils::getStableName(actor, include_unreal_id)), x, y, 1.0f, 1.0f, font_render_info);
 
                     y += y_single_line;
                     Canvas->DrawText(font, Unreal::toFString("Component (stable name): " + UnrealUtils::getStableName(component)), x, y, 1.0f, 1.0f, font_render_info);

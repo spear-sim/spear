@@ -9,9 +9,15 @@ SP_SERVICES:
   # RpcService
   #
 
-  # Port for the RPC server.
   RPC_SERVICE:
+    # Port for the RPC server.
     RPC_SERVER_PORT: 30000
+
+    # If the port is already in use, we retry creating the RPC server every CREATE_RPC_SERVER_SLEEP_TIME_SECONDS
+    # for up to CREATE_RPC_SERVER_MAX_TIME_SECONDS. This is useful when switching projects in the Unreal Editor,
+    # because the editor launches the new project before the old project releases the port.
+    CREATE_RPC_SERVER_MAX_TIME_SECONDS: 30.0
+    CREATE_RPC_SERVER_SLEEP_TIME_SECONDS: 1.0
 
   #
   # EngineService
@@ -22,6 +28,21 @@ SP_SERVICES:
     # executing frame i. If set to false, we only allow the RPC worker thread to queue work for frame i+1
     # when the game thread is executing frame i.
     DOUBLE_BUFFERED_WORK_QUEUES: False
+
+    # The watchdog thread checks every WATCHDOG_SLEEP_TIME_SECONDS if the game thread has been waiting for work in
+    # a work queue for longer than WATCHDOG_MAX_TIME_SECONDS. If so, the watchdog thread prints an error, puts
+    # EngineService into an error state, and un-stalls the game thread by resetting the work queue. If the client
+    # has sent a heartbeat within the last WATCHDOG_MAX_TIME_SECONDS, then the watchdog thread assumes that the
+    # client is still alive, and doesn't treat the game thread as stalled.
+    WATCHDOG_SLEEP_TIME_SECONDS: 0.5
+    WATCHDOG_MAX_TIME_SECONDS: 2.0
+
+    # If more than WATCHDOG_DEBUGGER_TIME_SECONDS elapses between consecutive watchdog checks, then the watchdog
+    # thread assumes that the Unreal process was suspended, e.g., because all threads were stopped in a debugger
+    # or the computer was asleep, and restarts its timeouts rather than treating the game thread as stalled. This
+    # value should be comfortably larger than WATCHDOG_SLEEP_TIME_SECONDS, so normal scheduling delays aren't
+    # mistaken for the process being suspended.
+    WATCHDOG_DEBUGGER_TIME_SECONDS: 1.0
 
     # Print debug info in EngineService.
     PRINT_CALL_DEBUG_INFO: False
@@ -72,6 +93,12 @@ SP_SERVICES:
 
     OVERRIDE_GLOBAL_DEFAULT_GAME_MODE: False
     GLOBAL_DEFAULT_GAME_MODE: ""
+
+    # Override the "Rendering" show flag in all level editor viewports at startup, in case it was disabled by
+    # ViewportService.set_viewport_rendering_enabled(...) and then saved to EditorPerProjectUserSettings.ini.
+
+    OVERRIDE_EDITOR_VIEWPORT_RENDERING_SHOW_FLAG: True
+    EDITOR_VIEWPORT_RENDERING_SHOW_FLAG: True
 
     # Override benchmarking and fixed delta time.
 

@@ -4,7 +4,6 @@
 #
 
 import colorsys
-import cv2
 import numpy as np
 import os
 import shutil
@@ -17,23 +16,23 @@ component_descs = \
 [
     {
         "name": "final_tone_curve_hdr",
-        "long_name": "DefaultSceneRoot.final_tone_curve_hdr_",
-        "visualize_func": lambda data : data[:,:,[0,1,2]] # native BGR (drop alpha)
+        "long_name": "DefaultSceneRoot.final_tone_curve_hdr",
+        "visualize_func": lambda data : data
     },
     {
-        "name": "sp_object_ids_uint8",
-        "long_name": "DefaultSceneRoot.sp_object_ids_uint8_",
-        "visualize_func": lambda data : data[:,:,[0,1,2]] # native BGR (drop alpha)
+        "name": "sp_proxy_ids_uint8",
+        "long_name": "DefaultSceneRoot.sp_proxy_ids_uint8",
+        "visualize_func": lambda data : data
     },
     {
         "name": "sp_unlit_float16",
-        "long_name": "DefaultSceneRoot.sp_unlit_float16_",
-        "visualize_func": lambda data : (np.clip(data[:,:,[0,1,2]]/200.0, 0.0, 1.0)*255.0).astype(np.uint8)[:,:,[2,1,0]] # RGB [0,1] -> BGR uint8
+        "long_name": "DefaultSceneRoot.sp_unlit_float16",
+        "visualize_func": lambda data : spear.image.normalize(data=data, min=-200.0, max=200.0) # map [-200 cm, 200 cm] to [0, 1]
     },
     {
         "name": "sp_world_position",
-        "long_name": "DefaultSceneRoot.sp_world_position_",
-        "visualize_func": lambda data : (np.clip(data[:,:,[0,1,2]]/200.0, 0.0, 1.0)*255.0).astype(np.uint8)[:,:,[2,1,0]] # RGB [0,1] -> BGR uint8
+        "long_name": "DefaultSceneRoot.sp_world_position",
+        "visualize_func": lambda data : spear.image.normalize(data=data, min=-200.0, max=200.0) # map [-200 cm, 200 cm] to [0, 1]
     }
 ]
 
@@ -41,7 +40,7 @@ component_descs = \
 if __name__ == "__main__":
 
     # create output dir
-    images_dir = os.path.realpath(os.path.join(os.path.dirname(__file__), "images"))
+    images_dir = spear.path.realpath(os.path.dirname(__file__), "images")
     if os.path.exists(images_dir):
         spear.log("Directory exists, removing: ", images_dir)
         shutil.rmtree(images_dir, ignore_errors=True)
@@ -55,15 +54,11 @@ if __name__ == "__main__":
 
         game.segmentation_service.initialize()
 
-        sp_actor_component = game.get_unreal_object(uclass="USpActorComponent")
-        sp_scene_component = game.get_unreal_object(uclass="USpSceneComponent")
-        kismet_system_library = game.get_unreal_object(uclass="UKismetSystemLibrary")
-
         bounding_box_mesh = game.unreal_service.load_object(uclass="UStaticMesh", name="/Engine/BasicShapes/Cube.Cube")
         bounding_box_material = game.unreal_service.load_object(uclass="UMaterialInterface", name="/Game/SPEAR/Materials/M_LocalPositionMultipliedByObjectScale.M_LocalPositionMultipliedByObjectScale")
 
         # compute bounding boxes from scene actors
-        actors = [ actor for actor in game.unreal_service.find_actors() ]
+        actors = game.unreal_service.find_actors()
         actors = [ actor for actor in actors if not actor.is_a(uclass="ASpProxyComponentManager") ]
 
         spear.log("Computing bounding box extents...")
@@ -71,7 +66,7 @@ if __name__ == "__main__":
         bounding_box_descs = [None]
         for actor in actors:
 
-            static_mesh_components = [ component for component in game.unreal_service.get_components_by_class(actor=actor, uclass="UStaticMeshComponent") ]
+            static_mesh_components = game.unreal_service.get_components_by_class(actor=actor, uclass="UStaticMeshComponent")
             static_mesh_components = [ component for component in static_mesh_components if component.uclass == game.unreal_service.get_static_class(uclass="UStaticMeshComponent", as_handle=True) ]
 
             for static_mesh_component in static_mesh_components:
@@ -106,7 +101,7 @@ if __name__ == "__main__":
 
         # debug draw bounding boxes (skip index 0 which is the "none" entry)
         for desc, color in zip(bounding_box_descs[1:], bounding_box_colors[1:]):
-            kismet_system_library.DrawDebugBox(
+            game.cdo.UKismetSystemLibrary.DrawDebugBox(
                 Center=spear.math.to_spear_vector_from_numpy_array(numpy_array=desc["world_center"]),
                 Extent=spear.math.to_spear_vector_from_numpy_array(numpy_array=desc["world_extent"]),
                 LineColor={"R": float(color[0]), "G": float(color[1]), "B": float(color[2]), "A": 1.0},
@@ -138,15 +133,15 @@ if __name__ == "__main__":
             static_mesh_component.bAffectDistanceFieldLighting = False
             static_mesh_component.bAffectDynamicIndirectLighting = False
 
-            sp_actor_component.SetCanEverAffectNavigation(ActorComponent=static_mesh_component, bCanEverAffectNavigation=False)
+            game.cdo.USpActorComponent.SetCanEverAffectNavigation(ActorComponent=static_mesh_component, bCanEverAffectNavigation=False)
             static_mesh_component.SetCollisionEnabled(NewType="NoCollision")
             static_mesh_component.SetCollisionProfileName(InCollisionProfileName="NoCollision") # needed for editor worlds
             static_mesh_component.SetGenerateOverlapEvents(bInGenerateOverlapEvents=False)
 
             bounding_box_actor.SetActorScale3D(NewScale3D=spear.math.to_spear_vector_from_numpy_array(numpy_array=desc["world_extent"]/50.0))
 
-            sp_actor_component.MarkRenderStateDirty(ActorComponent=static_mesh_component)
-            sp_scene_component.MarkRenderTransformDirty(SceneComponent=static_mesh_component)
+            game.cdo.USpActorComponent.MarkRenderStateDirty(ActorComponent=static_mesh_component)
+            game.cdo.USpSceneComponent.MarkRenderTransformDirty(SceneComponent=static_mesh_component)
 
             desc["bounding_box_actor"] = bounding_box_actor
 
@@ -198,10 +193,7 @@ if __name__ == "__main__":
     with instance.end_frame():
         pass
 
-    # let temporal anti-aliasing etc accumulate additional information across multiple frames, and inserting
-    # an extra frame or two can fix occasional render-to-texture initialization issues, and we need to wait
-    # in case the segmentation service is still loading its materials or in case our custom material is still
-    # loading (advances a minimum of 4 frames)
+    # waits for the engine to be completely idle, advances a minimum of 4 frames, necessary after game.segmentation_service.initialize()
     game.async_loading_service.wait_for_engine_idle()
 
     spear.log("Getting segmentation data...")
@@ -214,28 +206,28 @@ if __name__ == "__main__":
             data_bundle = component_desc["component"].read_pixels()
             component_desc["data"] = data_bundle["arrays"]["data"]
 
-        object_ids_bgra_uint8_image = component_desc_map["sp_object_ids_uint8"]["data"]
-        proxy_id_image, proxy_id_descs = game.segmentation_service.get_segmentation_data(object_ids_bgra_uint8_image=object_ids_bgra_uint8_image)
+        sp_proxy_ids_bgra_uint8_image = component_desc_map["sp_proxy_ids_uint8"]["data"]
+        segmentation_data = game.segmentation_service.get_segmentation_data(sp_proxy_ids_bgra_uint8_image=sp_proxy_ids_bgra_uint8_image)
+        proxy_id_image = segmentation_data["id_image"]
+        proxy_id_descs = segmentation_data["id_descs"]
 
     spear.log("Finished getting segmentation data.")
 
     # save images
     for component_desc in component_descs:
         data = component_desc["data"]
-        image_file = os.path.realpath(os.path.join(images_dir, f"{component_desc['name']}.png"))
+        image_file = spear.path.realpath(images_dir, f"{component_desc['name']}.png")
         image = component_desc["visualize_func"](data=data)
-        spear.log("Saving image: ", image_file)
-        cv2.imwrite(image_file, image)
+        spear.image.save_image(image=image, image_file=image_file)
 
     # save segmentation image with colors matching debug draw
-    bounding_box_handles = [ 0 if actor is None else actor.uobject for actor in bounding_box_actors ]
-    assert all([ proxy_id_desc["actor"] in bounding_box_handles for proxy_id_desc in proxy_id_descs ])
-    proxy_bounding_box_ids = np.array([ bounding_box_handles.index(proxy_id_desc["actor"]) for proxy_id_desc in proxy_id_descs ])
+    bounding_box_ptrs = [ 0 if actor is None else actor.uobject.ptr for actor in bounding_box_actors ]
+    assert all([ proxy_id_desc["Actor"].ptr in bounding_box_ptrs for proxy_id_desc in proxy_id_descs ])
+    proxy_bounding_box_ids = np.array([ bounding_box_ptrs.index(proxy_id_desc["Actor"].ptr) for proxy_id_desc in proxy_id_descs ])
     bounding_box_colors_uint8 = np.round(bounding_box_colors*255.0).astype(np.uint8)
     segmentation_image = bounding_box_colors_uint8[proxy_bounding_box_ids[proxy_id_image]]
-    image_file = os.path.realpath(os.path.join(images_dir, "segmentation.png"))
-    spear.log("Saving image: ", image_file)
-    cv2.imwrite(image_file, segmentation_image[:,:,[2,1,0]]) # RGB -> BGR
+    image_file = spear.path.realpath(images_dir, "segmentation.png")
+    spear.image.save_image(image=segmentation_image[:,:,[2,1,0]], image_file=image_file) # RGB -> BGR
 
     # save planar depth image
 
@@ -253,12 +245,10 @@ if __name__ == "__main__":
     camera_position_image = camera_position.T.A.reshape(world_position_image.shape)
 
     planar_depth_image = -camera_position_image[:,:,2]
-    K = min(750.0, float(np.max(planar_depth_image)))
-    planar_depth_image = np.clip(planar_depth_image, 0.0, K)/K
+    planar_depth_image = spear.image.normalize(data=planar_depth_image, min=0.0, max=min(750.0, float(np.max(planar_depth_image))))
 
-    image_file = os.path.realpath(os.path.join(images_dir, "planar_depth.png"))
-    spear.log("Saving image: ", image_file)
-    cv2.imwrite(image_file, cv2.applyColorMap((planar_depth_image*255.0).astype(np.uint8), cv2.COLORMAP_VIRIDIS))
+    image_file = spear.path.realpath(images_dir, "planar_depth.png")
+    spear.image.save_image(image=planar_depth_image, image_file=image_file)
 
     # cleanup
     with instance.begin_frame():

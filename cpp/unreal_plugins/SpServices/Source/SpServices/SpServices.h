@@ -22,6 +22,7 @@ template <CEntryPointBinder TEntryPointBinder>
 class EngineService;
 
 // Services that don't require a reference to EngineService
+class EditorSceneOutlinerService;
 class InitializeEngineService;
 
 // Services that require a reference to EngineService
@@ -38,15 +39,21 @@ class WorldRegistryService;
 class NavigationService;
 class SpFuncService;
 
-class SPSERVICES_API SpServices : public IModuleInterface // SPSERVICES_API is needed here because the SpServicesEditor module needs to link against this class
+class SPSERVICES_API SpServices : public IModuleInterface // SPSERVICES_API is needed here so other modules can access our services
 {
 public:
+    // MSVC instantiates the implicit special member functions of a dllexport class in every translation unit that
+    // includes its header, which requires our services to be complete types. So we define these functions in the
+    // corresponding cpp file where our services are complete.
+    SpServices();
+    ~SpServices() override;
+
     void StartupModule() override;
     void ShutdownModule() override;
 
-    // SpServicesEditor also needs engine_service_ (and our other services) to be valid, but we can't guarantee
-    // whether SpServices's or SpServicesEditor's OnPostEngineInit handler will run first. So SpServicesEditor
-    // also calls requestInitialize() before accessing engine_service_, and whichever handler runs first is the
+    // Other modules that implement their own services also need engine_service_ (and our other services) to be
+    // valid, but we can't guarantee whether our OnPostEngineInit handler or theirs will run first. So other modules
+    // should also call requestInitialize() before accessing engine_service_, and whichever handler runs first is the
     // one that actually performs the initialization.
 
     void requestInitialize();
@@ -60,6 +67,7 @@ public:
     std::unique_ptr<EngineService<RpcServer>> engine_service_;
 
     // Services that don't require a reference to EngineService
+    std::unique_ptr<EditorSceneOutlinerService> editor_scene_outliner_service_;
     std::unique_ptr<InitializeEngineService> initialize_engine_service_;
 
     // Services that require a reference to EngineService
@@ -79,9 +87,6 @@ public:
 private:
     void postEngineInitHandler();
     void enginePreExitHandler();
-
-    void registerClasses() const;
-    void unregisterClasses() const;
 
     FDelegateHandle post_engine_init_handle_;
     FDelegateHandle engine_pre_exit_handle_;

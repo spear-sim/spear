@@ -8,7 +8,6 @@ import colorsys
 import json
 import numpy as np
 import os
-import pathlib
 import posixpath
 import spear
 import xml.dom.minidom
@@ -23,6 +22,7 @@ parser.add_argument("--ignore-actors", nargs="*")
 parser.add_argument("--color-mode", default="unique_color_per_geom")
 args = parser.parse_args()
 
+assert os.path.exists(args.pipeline_dir)
 assert args.color_mode in ["single_color", "unique_color_per_actor", "unique_color_per_body", "unique_color_per_merge_id", "unique_color_per_geom"]
 
 ignore_actors = []
@@ -57,14 +57,14 @@ main_mjcf_str = \
 
 def process_scene():
 
-    collision_geometry_dir = os.path.realpath(os.path.join(args.pipeline_dir, "collision_geometry"))
-    actors_json_file = os.path.realpath(os.path.join(collision_geometry_dir, "scene.json"))
+    collision_geometry_dir = spear.path.realpath(args.pipeline_dir, "collision_geometry")
+    actors_json_file = spear.path.realpath(collision_geometry_dir, "scene.json")
     spear.log("Reading JSON file: ", actors_json_file)
-    assert os.path.exists(collision_geometry_dir)
+    assert os.path.exists(actors_json_file)
     with open(actors_json_file, "r") as f:
         actors_json = json.load(f)
 
-    actors = { actor_name: actor_kinematic_tree for actor_name, actor_kinematic_tree in actors_json.items() if actor_name.split(":")[0] not in ignore_actors }
+    actors = { actor_name: actor_kinematic_tree for actor_name, actor_kinematic_tree in actors_json.items() if actor_kinematic_tree["stable_name"] not in ignore_actors }
 
     meshes_element = xml.etree.ElementTree.Element("meshes")
     bodies_element = xml.etree.ElementTree.Element("bodies")
@@ -72,21 +72,21 @@ def process_scene():
     for actor_name, actor_kinematic_tree in actors.items():
         add_mujoco_elements(actor_name=actor_name, kinematic_tree=actor_kinematic_tree, meshes_element=meshes_element, bodies_element=bodies_element, color=color)
 
-    mujoco_scene_dir = os.path.realpath(os.path.join(args.pipeline_dir, "mujoco_scene"))
+    mujoco_scene_dir = spear.path.realpath(args.pipeline_dir, "mujoco_scene")
     spear.log("Creating directory if it does not already exist: ", mujoco_scene_dir)
     os.makedirs(mujoco_scene_dir, exist_ok=True)
 
-    meshes_mjcf_file = os.path.realpath(os.path.join(mujoco_scene_dir, "meshes.mjcf"))
+    meshes_mjcf_file = spear.path.realpath(mujoco_scene_dir, "meshes.mjcf")
     spear.log("Writing MJCF file: ", meshes_mjcf_file)
     with open(meshes_mjcf_file, "w") as f:
         f.write(get_element_str(element=meshes_element))
 
-    bodies_mjcf_file = os.path.realpath(os.path.join(mujoco_scene_dir, "bodies.mjcf"))
+    bodies_mjcf_file = spear.path.realpath(mujoco_scene_dir, "bodies.mjcf")
     spear.log("Writing MJCF file: ", bodies_mjcf_file)
     with open(bodies_mjcf_file, "w") as f:
         f.write(get_element_str(element=bodies_element))
 
-    main_mjcf_file = os.path.realpath(os.path.join(mujoco_scene_dir, "main.mjcf"))
+    main_mjcf_file = spear.path.realpath(mujoco_scene_dir, "main.mjcf")
     spear.log("Writing MJCF file: ", main_mjcf_file)
     with open(main_mjcf_file, "w") as f:
         f.write(main_mjcf_str)
@@ -99,10 +99,11 @@ def add_mujoco_elements(actor_name, kinematic_tree, meshes_element, bodies_eleme
         color = colorsys.hsv_to_rgb(np.random.uniform(), 0.8, 1.0)
     add_mujoco_elements_for_kinematic_tree_node(
         actor_name=actor_name,
+        actor_stable_name=kinematic_tree["stable_name"],
         kinematic_tree_node=kinematic_tree["root_node"],
         meshes_element=meshes_element,
         parent_element=bodies_element,
-        transform_world_from_parent_node=spear.math.identity_transform,
+        transform_world_from_parent_node=spear.math.get_identity_transform(),
         root_node=True,
         color=color,
         log_prefix_str="    ")
@@ -121,7 +122,7 @@ def add_mujoco_elements(actor_name, kinematic_tree, meshes_element, bodies_eleme
 # projected through each tree's various reference frames. But, as we will see here, the projected vertices
 # can be made to match at a particular reference frame. In this derivation, we choose the world frame as our
 # target reference frame.
-# 
+#
 # Let v be a mesh vertex in object space, and let u_w be its corresponding location in world space, as
 # computed by Unreal. Given a hierarchy of transforms that map to world space from object space, Unreal
 # computes u_w as follows.
@@ -174,7 +175,7 @@ def add_mujoco_elements(actor_name, kinematic_tree, meshes_element, bodies_eleme
 #
 # Let m_w be the world-space position of v, as computed by MuJoCo. If we expand equation (5) for a tree of
 # depth 3, we get the following expression for m_w.
-# 
+#
 #     m_w = R_w3*R_32*R_21 * S              * v    +
 #           R_w3*R_32                       * t_21 +
 #           R_w3                            * t_32 +
@@ -196,16 +197,16 @@ def add_mujoco_elements(actor_name, kinematic_tree, meshes_element, bodies_eleme
 # t_pc that apply for all tree depths.
 #
 #        S := transform_world_from_current_node["scale"]
-#     t_pc := transform_world_from_parent_node["scale"]*transform_parent_node_from_current_node["location"] 
+#     t_pc := transform_world_from_parent_node["scale"]*transform_parent_node_from_current_node["location"]
 #
 # We store these variables in the "pos" and "scale" attributes below.
 #
 
 def add_mujoco_elements_for_kinematic_tree_node(
-    actor_name, kinematic_tree_node, meshes_element, parent_element, transform_world_from_parent_node, root_node, color, log_prefix_str):
+    actor_name, actor_stable_name, kinematic_tree_node, meshes_element, parent_element, transform_world_from_parent_node, root_node, color, log_prefix_str):
 
     kinematic_tree_node_name = kinematic_tree_node["name"]
-    spear.log(log_prefix_str, "Processing kinematic tree node: ", kinematic_tree_node_name)
+    spear.log(f"{log_prefix_str}Processing kinematic tree node: {kinematic_tree_node_name}")
 
     transform_parent_node_from_current_node = kinematic_tree_node["transform_parent_node_from_current_node"]
     transform_world_from_current_node = spear.math.compose_transforms(
@@ -219,7 +220,7 @@ def add_mujoco_elements_for_kinematic_tree_node(
 
     # HACK: get dynamic-vs-static flag from the JSON data
 
-    if actor_name.startswith("Meshes/05_chair"):
+    if actor_stable_name.startswith("Meshes/05_chair"):
         body_type = "dynamic"
     else:
         body_type = "static"
@@ -228,7 +229,6 @@ def add_mujoco_elements_for_kinematic_tree_node(
 
     pos_offset = np.matrix([0.0, 0.0, 0.0]).T
 
-    actor_stable_name = actor_name.split(":")[0]
     if actor_stable_name == "Meshes/02_floor/Floor":
         pos_offset = np.matrix([0.0, 0.0, -14.0]).T
     if actor_stable_name == "Meshes/05_chair/Round_Table_Chair_03":
@@ -264,7 +264,7 @@ def add_mujoco_elements_for_kinematic_tree_node(
         # TODO: retrieve desired decomposition strategy from the JSON data
         convex_decomposition_strategy = "coacd"
 
-        # we don't use os.path.realpath here because we don't want to convert to an absolute path
+        # we don't use spear.path.realpath(...) here because we don't want to convert to an absolute path
         merge_id_obj_dir = posixpath.join(
             "..",
             "collision_geometry",
@@ -276,7 +276,7 @@ def add_mujoco_elements_for_kinematic_tree_node(
         part_ids = kinematic_tree_node["pipeline_info"]["generate_collision_geometry"]["merge_ids"][merge_id][convex_decomposition_strategy]["part_ids"]
         for part_id in part_ids:
 
-            # we don't use os.path.realpath here because we don't want to convert to an absolute path
+            # we don't use spear.path.realpath(...) here because we don't want to convert to an absolute path
             part_id_obj_path = posixpath.join(merge_id_obj_dir, f"part_id_{part_id:04}.obj")
 
             if args.color_mode == "unique_color_per_geom":
@@ -286,16 +286,16 @@ def add_mujoco_elements_for_kinematic_tree_node(
 
             # negate y-axis to maintain visual parity with Unreal
             if args.visual_parity_with_unreal:
-                scale = np.diag([1,-1,1])*scale
+                scale = np.array([1.0, -1.0, 1.0])*scale
 
             part_name = f"{actor_name}:{kinematic_tree_node_name}:merge_id_{int(merge_id):04}:part_id_{part_id:04}"
             mesh_name = f"{part_name}:mesh"
             geom_name = f"{part_name}:geom"
-            mesh_element = xml.etree.ElementTree.SubElement(meshes_element, "mesh", attrib={
+            xml.etree.ElementTree.SubElement(meshes_element, "mesh", attrib={
                 "file": part_id_obj_path,
                 "name": mesh_name,
                 "scale": get_mujoco_scale_str(scale=scale)})
-            geom_element = xml.etree.ElementTree.SubElement(body_element, "geom", attrib={
+            xml.etree.ElementTree.SubElement(body_element, "geom", attrib={
                 "mesh": mesh_name,
                 "name": geom_name,
                 "rgba": get_mujoco_rgba_str(rgb=color),
@@ -305,6 +305,7 @@ def add_mujoco_elements_for_kinematic_tree_node(
     for child_kinematic_tree_node in kinematic_tree_node["children_nodes"].values():
         add_mujoco_elements_for_kinematic_tree_node(
             actor_name=actor_name,
+            actor_stable_name=actor_stable_name,
             kinematic_tree_node=child_kinematic_tree_node["node"],
             meshes_element=meshes_element,
             parent_element=body_element,
@@ -323,7 +324,7 @@ def get_mujoco_xyaxes_str(rotation):
     return f"{' '.join([ str(value) for value in rotation[:,0].A1 ])} {' '.join([ str(value) for value in rotation[:,1].A1 ])}"
 
 def get_mujoco_scale_str(scale):
-    return " ".join([ str(value) for value in np.diag(scale) ])
+    return " ".join([ str(value) for value in scale ])
 
 def get_mujoco_rgba_str(rgb):
     rgba = list(rgb) + [1.0]

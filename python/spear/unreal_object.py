@@ -7,11 +7,16 @@ import spear
 
 
 #
-# The UnrealObject class provides a Pythonic interface to UObjects.
+# The UnrealObject class provides a Pythonic interface to UObjects. UnrealObject is a thin layer on top of
+# UnrealService and SpFuncService, and is only responsible for resolving Python attribute names to UFUNCTIONs,
+# SpFuncs, and properties. UnrealObject doesn't perform any type conversions itself. Instead, it forwards args
+# and as_* args unchanged to UnrealService (e.g., UnrealService.call_function(...) and
+# UnrealService.get_property_value_for_object(...)) or SpFuncService, which perform all type conversions (see
+# the comment above the UnrealService class in python/spear/services/unreal_service.py).
 #
 
 class UnrealObject:
-    def __init__(self, unreal_service, sp_func_service, config, uobject=None, uclass=None, derived_state=None, property_name="", is_top_level=True, with_sp_funcs=False):
+    def __init__(self, unreal_service, sp_func_service, config, uobject=None, uclass=None, derived_info=None, property_name="", is_top_level=True, with_sp_funcs=False):
 
         assert unreal_service is not None
         assert sp_func_service is not None
@@ -40,34 +45,20 @@ class UnrealObject:
                 assert False
             elif uobject is None and uclass is not None:
                 self.uclass = self._unreal_service.to_uclass(uclass=uclass)
-                assert self.uclass != 0
+                assert self.uclass.ptr != 0
                 self.uobject = self._unreal_service.get_default_object(uclass=self.uclass, create_if_needed=False, as_handle=True)
             elif uobject is not None and uclass is None:
                 self.uobject = spear.to_handle(obj=uobject)
-                assert self.uobject != 0
+                assert self.uobject.ptr != 0
                 self.uclass = self._unreal_service.get_class(uobject=self.uobject, as_handle=True)
             else:
                 self.uobject = spear.to_handle(obj=uobject)
                 self.uclass = self._unreal_service.to_uclass(uclass=uclass)
 
-            assert self.uobject != 0
-            assert self.uclass != 0
+            assert self.uobject.ptr != 0
+            assert self.uclass.ptr != 0
 
-            self._static_class_desc = self._unreal_service.get_static_class_desc(uclass=self.uclass)
-
-            # build unqualified function name lookup; more-derived classes overwrite less-derived
-            unqualified_function_descs = {}
-            for class_id in self._static_class_desc.derived_classes[::-1]:
-                for function_desc in self._static_class_desc.function_descs.values():
-                    if function_desc.static_class == class_id:
-                        unqualified_function_descs[function_desc.function_name] = function_desc
-
-            self.derived_state = {
-                "class_name": self._static_class_desc.name,
-                "derived_classes": self._static_class_desc.derived_classes,
-                "derived_class_names": self._static_class_desc.derived_class_names,
-                "qualified_function_descs": self._static_class_desc.function_descs,
-                "unqualified_function_descs": unqualified_function_descs}
+            self.derived_info = self._unreal_service.get_static_class_derived_info(uclass=self.uclass)
 
             if self.property_name == "":
                 self.call_async = UnrealObject(
@@ -76,7 +67,7 @@ class UnrealObject:
                     config=self._config,
                     uobject=self.uobject,
                     uclass=self.uclass,
-                    derived_state=self.derived_state,
+                    derived_info=self.derived_info,
                     is_top_level=False)
 
                 self.send_async = UnrealObject(
@@ -85,13 +76,13 @@ class UnrealObject:
                     config=self._config,
                     uobject=self.uobject,
                     uclass=self.uclass,
-                    derived_state=self.derived_state,
+                    derived_info=self.derived_info,
                     is_top_level=False)
 
         else:
             self.uobject = uobject
             self.uclass = uclass
-            self.derived_state = derived_state
+            self.derived_info = derived_info
 
         if self._is_top_level:
             if with_sp_funcs:
@@ -108,8 +99,6 @@ class UnrealObject:
 
         if has_functions:
             self._sp_func_names = self._sp_func_service.get_function_names(uobject=self.uobject)
-
-        if has_functions:
             self._sp_func_shared_memory_handles = self._sp_func_service.create_shared_memory_handles_for_object(uobject=self.uobject)
 
         self.call_async._set_sp_funcs(sp_func_names=self._sp_func_names, sp_func_shared_memory_handles=self._sp_func_shared_memory_handles)
@@ -148,7 +137,7 @@ class UnrealObject:
 
     def call(self, function_name, args=None, world_context_object="WorldContextObject", as_raw_dict=None, as_dict=None, as_value=None, as_handle=None, as_unreal_struct=None, as_unreal_class=None, as_unreal_object=None, with_sp_funcs=None, arrays=None, unreal_objs=None, info=""):
         args = args if args is not None else {}
-        if function_name in self.derived_state["unqualified_function_descs"] or function_name in self.derived_state["qualified_function_descs"]:
+        if function_name in self.derived_info["unqualified_function_descs"] or function_name in self.derived_info["qualified_function_descs"]:
             return self._call_ufunction(
                 function_name=function_name,
                 world_context_object=world_context_object,
@@ -172,50 +161,39 @@ class UnrealObject:
 
     def _call_ufunction(self, function_name, world_context_object="WorldContextObject", as_raw_dict=None, as_dict=None, as_value=None, as_handle=None, as_unreal_struct=None, as_unreal_class=None, as_unreal_object=None, with_sp_funcs=None, **kwargs):
         if self._config.SPEAR.UNREAL_OBJECT.PRINT_CALL_DEBUG_INFO:
-            spear.log(f"Calling uclass={self.derived_state['class_name']}, function_name={function_name}, uobject={self.uobject}...")
+            spear.log(f"Calling uclass={self.derived_info['static_class_desc'].name}, function_name={function_name}, uobject={self.uobject}...")
             spear.log(f"    as_raw_dict:      {as_raw_dict}")
             spear.log(f"    as_dict:          {as_dict}")
             spear.log(f"    as_value:         {as_value}")
             spear.log(f"    as_handle:        {as_handle}")
+            spear.log(f"    as_unreal_struct: {as_unreal_struct}")
+            spear.log(f"    as_unreal_class:  {as_unreal_class}")
             spear.log(f"    as_unreal_object: {as_unreal_object}")
             spear.log(f"    with_sp_funcs:    {with_sp_funcs}")
             spear.log(f"    kwargs:           {kwargs}")
-        if function_name in self.derived_state["unqualified_function_descs"]:
-            ufunction = self.derived_state["unqualified_function_descs"][function_name].function
-        elif function_name in self.derived_state["qualified_function_descs"]:
-            ufunction = self.derived_state["qualified_function_descs"][function_name].function
+        if function_name in self.derived_info["unqualified_function_descs"]:
+            ufunction = self.derived_info["unqualified_function_descs"][function_name].function
+        elif function_name in self.derived_info["qualified_function_descs"]:
+            ufunction = self.derived_info["qualified_function_descs"][function_name].function
         else:
             assert False
-        result = self._unreal_service.call_function(
+        return self._unreal_service.call_function(
             uobject=self.uobject,
-            uclass=0,
             ufunction=ufunction,
             args=kwargs,
-            world_context_object=world_context_object)
-        if as_raw_dict is not None:
-            assert as_dict is None
-            assert as_value is None
-            assert as_handle is None
-            assert as_unreal_struct is None
-            assert as_unreal_class is None
-            assert as_unreal_object is None
-            assert with_sp_funcs is None
-            return result
-        elif as_dict is not None:
-            assert as_value is None
-            assert as_handle is None
-            assert as_unreal_struct is None
-            assert as_unreal_class is None
-            assert as_unreal_object is None
-            assert with_sp_funcs is None
-            return self._unpack_property_values(obj=result)
-        else:
-            return_value = self._try_to_return_value(obj=result) # don't unpack yet because we still need PropertyValue metadata
-            return self._try_to_handle_or_unreal_type(obj=return_value, as_value=as_value, as_handle=as_handle, as_unreal_object=as_unreal_object, with_sp_funcs=with_sp_funcs)
+            world_context_object=world_context_object,
+            as_raw_dict=as_raw_dict,
+            as_dict=as_dict,
+            as_value=as_value,
+            as_handle=as_handle,
+            as_unreal_struct=as_unreal_struct,
+            as_unreal_class=as_unreal_class,
+            as_unreal_object=as_unreal_object,
+            with_sp_funcs=with_sp_funcs)
 
     def _call_sp_func(self, function_name, arrays=None, unreal_objs=None, info=""):
         if self._config.SPEAR.UNREAL_OBJECT.PRINT_CALL_DEBUG_INFO:
-            spear.log(f"Calling uclass={self.derived_state['class_name']}, sp_func={function_name}, uobject={self.uobject}...")
+            spear.log(f"Calling uclass={self.derived_info['static_class_desc'].name}, sp_func={function_name}, uobject={self.uobject}...")
             spear.log(f"    arrays:      {arrays}")
             spear.log(f"    unreal_objs: {unreal_objs}")
             spear.log(f"    info:        {info}")
@@ -237,32 +215,33 @@ class UnrealObject:
 
     # interface for getting properties
 
-    def get_properties(self):
+    def get_properties(self, check_property_flags=None, skip_property_flags=None, force_no_skip=False):
         assert self.property_name == ""
-        return self._unreal_service.get_properties_for_object(uobject=self.uobject)
+        return self._unreal_service.get_properties_for_object(uobject=self.uobject, check_property_flags=check_property_flags, skip_property_flags=skip_property_flags, force_no_skip=force_no_skip)
 
-    def set_properties(self, properties, notify_editor=False):
+    def set_properties(self, properties, notify_editor=False, check_property_flags=None, skip_property_flags=None, force_no_skip=False):
         assert self.property_name == ""
-        return self._unreal_service.set_properties_for_object(uobject=self.uobject, properties=properties, notify_editor=notify_editor)
+        return self._unreal_service.set_properties_for_object(uobject=self.uobject, properties=properties, notify_editor=notify_editor, check_property_flags=check_property_flags, skip_property_flags=skip_property_flags, force_no_skip=force_no_skip)
 
-    def get(self, as_raw_value=None, as_value=None, as_handle=None, as_unreal_object=None, with_sp_funcs=None):
-        return self.get_property_value(property_name=self.property_name, as_raw_value=as_raw_value, as_value=as_value, as_handle=as_handle, as_unreal_object=as_unreal_object, with_sp_funcs=with_sp_funcs)
+    def get(self, as_raw_value=None, as_value=None, as_handle=None, as_unreal_struct=None, as_unreal_class=None, as_unreal_object=None, with_sp_funcs=None):
+        return self.get_property_value(property_name=self.property_name, as_raw_value=as_raw_value, as_value=as_value, as_handle=as_handle, as_unreal_struct=as_unreal_struct, as_unreal_class=as_unreal_class, as_unreal_object=as_unreal_object, with_sp_funcs=with_sp_funcs)
 
     # interface for getting and setting a specific property; this interface is not necessary most of the time
     # because properties with no spaces in their names can be accessed directly as Python attributes, but
     # this interface is useful when the property has spaces in its name
 
-    def get_property_value(self, property_name, as_raw_value=None, as_value=None, as_handle=None, as_unreal_object=None, with_sp_funcs=None):
+    def get_property_value(self, property_name, as_raw_value=None, as_value=None, as_handle=None, as_unreal_struct=None, as_unreal_class=None, as_unreal_object=None, with_sp_funcs=None):
         assert property_name != ""
-        result = self._unreal_service.get_property_value_for_object(uobject=self.uobject, property_name=property_name)
-        if as_raw_value is not None:
-            assert as_value is None
-            assert as_handle is None
-            assert as_unreal_object is None
-            assert with_sp_funcs is None
-            return result
-        else:
-            return self._try_to_handle_or_unreal_type(obj=result, as_value=as_value, as_handle=as_handle, as_unreal_object=as_unreal_object, with_sp_funcs=with_sp_funcs)
+        return self._unreal_service.get_property_value_for_object(
+            uobject=self.uobject,
+            property_name=property_name,
+            as_raw_value=as_raw_value,
+            as_value=as_value,
+            as_handle=as_handle,
+            as_unreal_struct=as_unreal_struct,
+            as_unreal_class=as_unreal_class,
+            as_unreal_object=as_unreal_object,
+            with_sp_funcs=with_sp_funcs)
 
     def set_property_value(self, property_name, property_value, notify_editor=False):
         assert property_name != ""
@@ -285,7 +264,11 @@ class UnrealObject:
     # type checking interface
 
     def is_a(self, uclass):
-        return self._unreal_service.to_uclass(uclass=uclass) in self.derived_state["derived_classes"]
+        return self._unreal_service.to_uclass(uclass=uclass) in self.derived_info["static_class_desc"].derived_to_base_classes
+
+    # Returns False for the call_async and send_async objects associated with an UnrealObject.
+    def is_top_level(self):
+        return self._is_top_level
 
     # interface for debug printing
 
@@ -337,53 +320,62 @@ class UnrealObject:
     # built-in function overrides
 
     def __getattr__(self, attr_name):
-        assert self.uclass != 0
-        assert self.uobject != 0
-        assert attr_name not in ["call_async", "send_async"]
-
-        # if self represents a UObject directly (i.e., it doesn't represent a possibly nested property), then we can call functions on it
-        if self.property_name == "":
-            # if attr_name is the name of a UFunction
-            if attr_name in self.derived_state["unqualified_function_descs"]:
-                def call_ufunction(*args, world_context_object="WorldContextObject", as_raw_dict=None, as_dict=None, as_value=None, as_handle=None, as_unreal_object=None, with_sp_funcs=None, **kwargs):
-                    return self._call_ufunction(
-                        function_name=attr_name,
-                        world_context_object=world_context_object,
-                        as_raw_dict=as_raw_dict,
-                        as_dict=as_dict,
-                        as_value=as_value,
-                        as_handle=as_handle,
-                        as_unreal_object=as_unreal_object,
-                        with_sp_funcs=with_sp_funcs,
-                        **kwargs)
-                return call_ufunction
-
-            # else if attr_name is the name of an SpFunc
-            elif self._sp_func_names is not None and attr_name in self._sp_func_names:
-                def call_sp_func(arrays=None, unreal_objs=None, info=""):
-                    return self._call_sp_func(
-                        function_name=attr_name,
-                        arrays=arrays,
-                        unreal_objs=unreal_objs,
-                        info=info)
-                return call_sp_func
-
-        # if attr_name isn't a UFunction or an SpFunc, then assume it is a property, and return a new UnrealObject
-
-        if self.property_name == "":
-            property_name = attr_name
+        # Python looks up __dunder__ names to probe for protocol support, e.g., copy.deepcopy(...) looks up
+        # __deepcopy__, and np.array(...) looks up __array_struct__. So we raise AttributeError for these names
+        # instead of treating them as properties. Properties with these names can still be accessed via
+        # get_property_value(...).
+        if attr_name.startswith("__") and attr_name.endswith("__"):
+            raise AttributeError(attr_name)
         else:
-            property_name = self.property_name + "." + attr_name
+            assert self.uclass.ptr != 0
+            assert self.uobject.ptr != 0
+            assert attr_name not in ["call_async", "send_async"]
 
-        return UnrealObject(
-            unreal_service=self._unreal_service,
-            sp_func_service=self._sp_func_service,
-            config=self._config,
-            uobject=self.uobject,
-            uclass=self.uclass,
-            derived_state=self.derived_state,
-            property_name=property_name,
-            is_top_level=self._is_top_level)
+            # if self represents a UObject directly (i.e., it doesn't represent a possibly nested property), then we can call functions on it
+            if self.property_name == "":
+                # if attr_name is the name of a UFunction
+                if attr_name in self.derived_info["unqualified_function_descs"]:
+                    def call_ufunction(world_context_object="WorldContextObject", as_raw_dict=None, as_dict=None, as_value=None, as_handle=None, as_unreal_struct=None, as_unreal_class=None, as_unreal_object=None, with_sp_funcs=None, **kwargs):
+                        return self._call_ufunction(
+                            function_name=attr_name,
+                            world_context_object=world_context_object,
+                            as_raw_dict=as_raw_dict,
+                            as_dict=as_dict,
+                            as_value=as_value,
+                            as_handle=as_handle,
+                            as_unreal_struct=as_unreal_struct,
+                            as_unreal_class=as_unreal_class,
+                            as_unreal_object=as_unreal_object,
+                            with_sp_funcs=with_sp_funcs,
+                            **kwargs)
+                    return call_ufunction
+
+                # else if attr_name is the name of an SpFunc
+                elif self._sp_func_names is not None and attr_name in self._sp_func_names:
+                    def call_sp_func(arrays=None, unreal_objs=None, info=""):
+                        return self._call_sp_func(
+                            function_name=attr_name,
+                            arrays=arrays,
+                            unreal_objs=unreal_objs,
+                            info=info)
+                    return call_sp_func
+
+            # if attr_name isn't a UFunction or an SpFunc, then assume it is a property, and return a new UnrealObject
+
+            if self.property_name == "":
+                property_name = attr_name
+            else:
+                property_name = self.property_name + "." + attr_name
+
+            return UnrealObject(
+                unreal_service=self._unreal_service,
+                sp_func_service=self._sp_func_service,
+                config=self._config,
+                uobject=self.uobject,
+                uclass=self.uclass,
+                derived_info=self.derived_info,
+                property_name=property_name,
+                is_top_level=self._is_top_level)
 
     def __getitem__(self, item_index):
         assert self.property_name != ""
@@ -399,15 +391,15 @@ class UnrealObject:
             config=self._config,
             uobject=self.uobject,
             uclass=self.uclass,
-            derived_state=self.derived_state,
+            derived_info=self.derived_info,
             property_name=property_name,
             is_top_level=self._is_top_level)
 
     def __setattr__(self, attr_name, attr_value):
-        if attr_name.startswith("_") or attr_name in ["uobject", "uclass", "property_name", "call_async", "send_async", "derived_state"]:
+        if attr_name.startswith("_") or attr_name in ["uobject", "uclass", "property_name", "call_async", "send_async", "derived_info"]:
             super().__setattr__(attr_name, attr_value)
         else:
-            assert self.uobject != 0
+            assert self.uobject.ptr != 0
             assert self._is_top_level
             assert self._unreal_service.is_top_level_service()
 
@@ -418,203 +410,26 @@ class UnrealObject:
 
             self._unreal_service.set_property_value_for_object(uobject=self.uobject, property_name=property_name, property_value=attr_value)
 
+    # If the user calls an attribute that isn't the name of a UFUNCTION or an SpFunc, then __getattr__(...) will have
+    # interpreted the attribute as a property, so we raise a more informative error than Python's default error.
+    def __call__(self, *args, **kwargs):
+        raise TypeError(f'Attempted to call "{self.property_name}", but it is not the name of a UFUNCTION or an SpFunc on this object.')
+
+    # Two UnrealObjects are equal if they refer to the same UObject (and the same property path, and are both top-level or
+    # both not top-level), regardless of whether they are distinct Python objects, so expressions like "actor in actors"
+    # behave as expected.
+    def __eq__(self, other):
+        if isinstance(other, UnrealObject):
+            return self.uobject == other.uobject and self.property_name == other.property_name and self._is_top_level == other._is_top_level
+        else:
+            return NotImplemented
+
+    def __hash__(self):
+        return hash((self.uobject, self.property_name, self._is_top_level))
+
     def __repr__(self):
-        class_name = self.derived_state["class_name"]
+        class_name = self.derived_info["static_class_desc"].name
         return f'UnrealObject(uobject={self.uobject}, uclass={self.uclass}, property_name="{self.property_name}", _is_top_level={self._is_top_level}, _class_name={class_name}, _initialized_sp_funcs={self._initialized_sp_funcs}, _sp_func_names={self._sp_func_names})'
-
-    # private helper functions
-
-    def _unpack_property_values(self, obj):
-        if obj is None:
-            return None # send_async discards the return value entirely, so obj can legitimately be None here
-        elif isinstance(obj, spear.PropertyValue):
-            return obj.value
-        elif isinstance(obj, list):
-            return [ self._unpack_property_values(obj=o) for o in obj ]
-        elif isinstance(obj, dict):
-            return { k: self._unpack_property_values(obj=v) for k, v in obj.items() }
-        elif isinstance(obj, spear.Future):
-            inner_convert_func = obj.convert_func
-            def convert_func(o):
-                if inner_convert_func is not None:
-                    o = inner_convert_func(o)
-                return self._unpack_property_values(obj=o)
-            obj.convert_func = convert_func
-            return obj
-        else:
-            assert False
-
-    def _try_to_return_value(self, obj):
-        if obj is None:
-            return None # send_async discards the return value entirely, so obj can legitimately be None here
-        elif isinstance(obj, dict):
-            if "ReturnValue" in obj:
-                return obj["ReturnValue"]
-            else:
-                return None
-        elif isinstance(obj, spear.Future):
-            inner_convert_func = obj.convert_func
-            def convert_func(o):
-                if inner_convert_func is not None:
-                    o = inner_convert_func(o)
-                return self._try_to_return_value(obj=o)
-            obj.convert_func = convert_func
-            return obj
-        else:
-            assert False
-
-    def _try_to_handle_or_unreal_type(self, obj, as_value=None, as_handle=None, as_unreal_struct=None, as_unreal_class=None, as_unreal_object=None, with_sp_funcs=None):
-        if obj is None:
-            assert as_value is None
-            assert as_handle is None
-            assert as_unreal_struct is None
-            assert as_unreal_class is None
-            assert as_unreal_object is None
-            assert with_sp_funcs is None
-            return None
-        elif isinstance(obj, spear.PropertyValue):
-            if as_value is not None:
-                assert as_handle is None
-                assert as_unreal_struct is None
-                assert as_unreal_class is None
-                assert as_unreal_object is None
-                assert with_sp_funcs is None
-                return obj.value
-            elif as_handle is not None:
-                assert as_unreal_struct is None
-                assert as_unreal_class is None
-                assert as_unreal_object is None
-                assert with_sp_funcs is None
-                return spear.to_handle(obj=obj.value)
-            elif as_unreal_struct is not None:
-                assert as_unreal_class is None
-                assert as_unreal_object is None
-                assert with_sp_funcs is None
-                handle = spear.to_handle(obj=obj.value)
-                return spear.to_unreal_struct(
-                    obj=handle,
-                    unreal_service=self._unreal_service.get_top_level_service())
-            elif as_unreal_class is not None:
-                assert as_unreal_object is None
-                assert with_sp_funcs is None
-                handle = spear.to_handle(obj=obj.value)
-                return spear.to_unreal_class(
-                    obj=handle,
-                    unreal_service=self._unreal_service.get_top_level_service())
-            elif as_unreal_object is not None:
-                handle = spear.to_handle(obj=obj.value)
-                return spear.to_unreal_object(
-                    obj=handle,
-                    unreal_service=self._unreal_service.get_top_level_service(),
-                    sp_func_service=self._sp_func_service.get_top_level_service(),
-                    config=self._config,
-                    as_unreal_object=as_unreal_object,
-                    with_sp_funcs=with_sp_funcs)
-            elif self._is_ustruct_pointer_or_container(type_id=obj.type_id):
-                handle = spear.to_handle(obj=obj.value)
-                return spear.to_unreal_struct(
-                    obj=handle,
-                    unreal_service=self._unreal_service.get_top_level_service())
-            elif self._is_uclass_pointer_or_container(type_id=obj.type_id):
-                handle = spear.to_handle(obj=obj.value)
-                return spear.to_unreal_class(
-                    obj=handle,
-                    unreal_service=self._unreal_service.get_top_level_service())
-            elif self._is_uobject_pointer_or_container(type_id=obj.type_id):
-                handle = spear.to_handle(obj=obj.value)
-                return spear.to_unreal_object(
-                    obj=handle,
-                    unreal_service=self._unreal_service.get_top_level_service(),
-                    sp_func_service=self._sp_func_service.get_top_level_service(),
-                    config=self._config,
-                    as_unreal_object=as_unreal_object,
-                    with_sp_funcs=with_sp_funcs)
-            else:
-                return obj.value
-        elif isinstance(obj, spear.Future):
-            inner_convert_func = obj.convert_func
-            def convert_func(o):
-                if inner_convert_func is not None:
-                    o = inner_convert_func(o)
-                return self._try_to_handle_or_unreal_type(
-                    obj=o,
-                    as_value=as_value,
-                    as_handle=as_handle,
-                    as_unreal_struct=as_unreal_struct,
-                    as_unreal_class=as_unreal_class,
-                    as_unreal_object=as_unreal_object,
-                    with_sp_funcs=with_sp_funcs)
-            obj.convert_func = convert_func
-            return obj
-        else:
-            assert False
-
-    def _is_ustruct_pointer_or_container(self, type_id):
-        assert not type_id.startswith(" ") and not type_id.endswith(" ")
-        assert type_id != "UStruct*" # unexpected
-        if type_id == "UScriptStruct*" or type_id == "UUserDefinedStruct*":
-            return True
-        elif type_id.startswith("TArray<") and type_id.endswith(">"):
-            value_type_id = type_id.removeprefix("TArray<").removesuffix(">")
-            return self._is_ustruct_pointer_or_container(type_id=value_type_id)
-        elif type_id.startswith("TMap<") and type_id.endswith(">"):
-            value_type_id = type_id.removeprefix("TMap<").removesuffix(">").split(",", 1)[1] # split on the first comma only
-            return self._is_ustruct_pointer_or_container(type_id=value_type_id)
-        elif type_id.startswith("TSet<") and type_id.endswith(">"):
-            value_type_id = type_id.removeprefix("TSet<").removesuffix(">")
-            return self._is_ustruct_pointer_or_container(type_id=value_type_id)
-        else:
-            return False
-
-    def _is_uclass_pointer_or_container(self, type_id):
-        assert not type_id.startswith(" ") and not type_id.endswith(" ")
-        assert type_id != "UStruct*" # unexpected
-        if type_id == "UClass*":
-            return True
-        elif type_id.startswith("TSubclassOf<") and type_id.endswith(">"):
-            return True
-        elif type_id.startswith("TSoftClassPtr<") and type_id.endswith(">"):
-            return True
-        elif type_id.startswith("TArray<") and type_id.endswith(">"):
-            value_type_id = type_id.removeprefix("TArray<").removesuffix(">")
-            return self._is_uclass_pointer_or_container(type_id=value_type_id)
-        elif type_id.startswith("TMap<") and type_id.endswith(">"):
-            value_type_id = type_id.removeprefix("TMap<").removesuffix(">").split(",", 1)[1] # split on the first comma only
-            return self._is_uclass_pointer_or_container(type_id=value_type_id)
-        elif type_id.startswith("TSet<") and type_id.endswith(">"):
-            value_type_id = type_id.removeprefix("TSet<").removesuffix(">")
-            return self._is_uclass_pointer_or_container(type_id=value_type_id)
-        else:
-            return False
-
-    def _is_uobject_pointer_or_container(self, type_id):
-        assert not type_id.startswith(" ") and not type_id.endswith(" ")
-        assert type_id != "UStruct*" # unexpected
-        if type_id != "UScriptStruct*" and type_id != "UUserDefinedStruct*" and type_id != "UClass*" and type_id.endswith("*"):
-            return True
-        elif type_id == "TScriptInterface":
-            return True
-        elif type_id.startswith("TObjectPtr<") and type_id.endswith(">"):
-            return True
-        elif type_id.startswith("TLazyObjectPtr<") and type_id.endswith(">"):
-            return True
-        elif type_id.startswith("TSoftObjectPtr<") and type_id.endswith(">"):
-            return True
-        elif type_id.startswith("TWeakObjectPtr<") and type_id.endswith(">"):
-            return True
-        elif type_id.startswith("TScriptInterface<") and type_id.endswith(">"):
-            return True
-        elif type_id.startswith("TArray<") and type_id.endswith(">"):
-            value_type_id = type_id.removeprefix("TArray<").removesuffix(">")
-            return self._is_uobject_pointer_or_container(type_id=value_type_id)
-        elif type_id.startswith("TMap<") and type_id.endswith(">"):
-            value_type_id = type_id.removeprefix("TMap<").removesuffix(">").split(",", 1)[1] # split on the first comma only
-            return self._is_uobject_pointer_or_container(type_id=value_type_id)
-        elif type_id.startswith("TSet<") and type_id.endswith(">"):
-            value_type_id = type_id.removeprefix("TSet<").removesuffix(">")
-            return self._is_uobject_pointer_or_container(type_id=value_type_id)
-        else:
-            return False
 
 
 #
@@ -626,7 +441,7 @@ class UnrealStruct:
         assert unreal_service is not None
         self._unreal_service = unreal_service
         self.ustruct = spear.to_handle(obj=ustruct)
-        assert self.ustruct != 0
+        assert self.ustruct.ptr != 0
 
     def print_debug_info(self, prefix=""):
         type_string = self._unreal_service.get_type_for_struct_as_string(ustruct=self.ustruct)
@@ -642,6 +457,16 @@ class UnrealStruct:
         for name, prop in props.items():
             spear.log(f"{prefix}        Property: {name} ({self._unreal_service.get_type_for_property_as_string(prop=prop)})")
 
+    # Two UnrealStructs are equal if they refer to the same UStruct, regardless of whether they are distinct Python objects.
+    def __eq__(self, other):
+        if isinstance(other, UnrealStruct):
+            return self.ustruct == other.ustruct
+        else:
+            return NotImplemented
+
+    def __hash__(self):
+        return hash(self.ustruct)
+
     def __repr__(self):
         return f"UnrealStruct(ustruct={self.ustruct})"
 
@@ -651,7 +476,7 @@ class UnrealClass:
         assert unreal_service is not None
         self._unreal_service = unreal_service
         self.uclass = spear.to_handle(obj=uclass)
-        assert self.uclass != 0
+        assert self.uclass.ptr != 0
 
     def print_debug_info(self, prefix=""):
         type_string = self._unreal_service.get_type_for_class_as_string(uclass=self.uclass)
@@ -664,13 +489,13 @@ class UnrealClass:
 
         spear.log(f"{prefix}    Class hierarchy:")
         current_uclass = self.uclass
-        while current_uclass != 0:
+        while current_uclass.ptr != 0:
             spear.log(f"{prefix}        {self._unreal_service.get_type_for_class_as_string(uclass=current_uclass)}")
             current_uclass = self._unreal_service.get_super_class(uclass=current_uclass, as_handle=True)
 
         spear.log(f"{prefix}    Functions:")
         current_uclass = self.uclass
-        while current_uclass != 0:
+        while current_uclass.ptr != 0:
             spear.log(f"{prefix}        Functions for class: {self._unreal_service.get_type_for_class_as_string(uclass=current_uclass)}")
             ufunctions = self._unreal_service.find_functions_as_dict(uclass=current_uclass, field_iteration_flags=["IncludeDeprecated"]) # exclude base classes
             for ufunction_name, ufunction in ufunctions.items():
@@ -696,12 +521,22 @@ class UnrealClass:
 
         spear.log(f"{prefix}    Properties:")
         current_uclass = self.uclass
-        while current_uclass != 0:
+        while current_uclass.ptr != 0:
             spear.log(f"{prefix}        Properties for type: {self._unreal_service.get_type_for_class_as_string(uclass=current_uclass)}")
             props = self._unreal_service.find_properties_as_dict(ustruct=current_uclass, field_iteration_flags=["IncludeDeprecated"]) # exclude base classes
             for name, prop in props.items():
                 spear.log(f"{prefix}            Property: {name} ({self._unreal_service.get_type_for_property_as_string(prop=prop)})")
             current_uclass = self._unreal_service.get_super_class(uclass=current_uclass, as_handle=True)
+
+    # Two UnrealClasses are equal if they refer to the same UClass, regardless of whether they are distinct Python objects.
+    def __eq__(self, other):
+        if isinstance(other, UnrealClass):
+            return self.uclass == other.uclass
+        else:
+            return NotImplemented
+
+    def __hash__(self):
+        return hash(self.uclass)
 
     def __repr__(self):
         return f"UnrealClass(uclass={self.uclass})"

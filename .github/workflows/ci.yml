@@ -43,10 +43,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # only check out rpclib on Windows and macOS
+      # only check out third-party submodules on Windows and macOS (boost is a superproject with nested
+      # submodules for each of its libraries, so we check it out recursively, without its full history,
+      # and in parallel)
       - if: runner.os != 'Linux'
-        name: "Check out rpclib"
-        run: git submodule update --init third_party/rpclib
+        name: "Check out third-party submodules: boost, rpclib"
+        run: git submodule update --init --recursive --depth 1 --jobs 8 third_party/boost third_party/rpclib
 
       - uses: conda-incubator/setup-miniconda@v3
         with:
@@ -98,7 +100,7 @@ jobs:
       # only install Python extension on Windows and macOS
       - if: runner.os != 'Linux'
         name: "Install the spear_ext Python extension module"
-        run: python tools/install_python_extension.py --conda-script "$CONDA/etc/profile.d/conda.sh"
+        run: python tools/install_python_extension.py
 
       # only import spear_ext on Windows and macOS
       - if: runner.os != 'Linux'

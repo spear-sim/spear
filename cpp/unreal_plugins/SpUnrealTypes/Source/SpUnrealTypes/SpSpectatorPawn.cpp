@@ -18,11 +18,14 @@
 
 #include "SpCore/Assert.h"
 #include "SpCore/Boost.h"
+#include "SpCore/Log.h"
 #include "SpCore/SpStableNameManager.h"
 #include "SpCore/UnrealUtils.h"
 
 ASpSpectatorPawn::ASpSpectatorPawn()
 {
+    SP_LOG_CURRENT_FUNCTION();
+
     // Disable collision so the user can fly through walls by default.
     SetActorEnableCollision(false);
 
@@ -48,15 +51,21 @@ ASpSpectatorPawn::ASpSpectatorPawn()
     SpectatorPawnMovement->bIgnoreTimeDilation = true;
 }
 
+ASpSpectatorPawn::~ASpSpectatorPawn()
+{
+    SP_LOG_CURRENT_FUNCTION();
+}
+
 void ASpSpectatorPawn::BeginPlay()
 {
+    SP_LOG_CURRENT_FUNCTION();
+
     ASpectatorPawn::BeginPlay();
 
     int num_samples = 200;
     previous_time_deltas_.set_capacity(num_samples);
-    previous_time_deltas_.resize(num_samples, 0.0);
     previous_time_point_ = std::chrono::high_resolution_clock::now();
-    previous_is_benchmarking_ = false;
+    previous_benchmarking_ = false;
     previous_max_speed_ = SpectatorPawnMovement->MaxSpeed;
 }
 
@@ -75,17 +84,17 @@ void ASpSpectatorPawn::Tick(float delta_time)
     previous_time_deltas_.push_back(time_delta_seconds);
     previous_time_point_ = current_time_point;
 
-    bool current_is_benchmarking = FApp::IsBenchmarking();
-    if (current_is_benchmarking) {
-        if (current_is_benchmarking != previous_is_benchmarking_) {
+    bool current_benchmarking = FApp::IsBenchmarking();
+    if (current_benchmarking) {
+        if (current_benchmarking != previous_benchmarking_) {
             previous_max_speed_ = SpectatorPawnMovement->MaxSpeed;
         }
         double time_delta_average_seconds = std::accumulate(previous_time_deltas_.begin(), previous_time_deltas_.end(), 0.0) / previous_time_deltas_.size();
         SpectatorPawnMovement->MaxSpeed = previous_max_speed_*(time_delta_average_seconds/FApp::GetFixedDeltaTime());
     } else {
-        if (current_is_benchmarking != previous_is_benchmarking_) {
+        if (current_benchmarking != previous_benchmarking_) {
             SpectatorPawnMovement->MaxSpeed = previous_max_speed_;
         }
     }
-    previous_is_benchmarking_ = current_is_benchmarking;
+    previous_benchmarking_ = current_benchmarking;
 }

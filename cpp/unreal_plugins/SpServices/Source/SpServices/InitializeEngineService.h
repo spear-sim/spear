@@ -17,7 +17,12 @@
 #include <Misc/CoreDelegates.h>
 #include <NavMesh/RecastNavMesh.h>
 #include <PhysicsEngine/PhysicsSettings.h>
+#include <ShowFlags.h>                           // EShowFlagInitMode, FEngineShowFlags
 #include <UObject/UObjectGlobals.h>              // GetMutableDefault
+
+#if WITH_EDITOR // defined in an auto-generated header
+    #include <Settings/LevelEditorViewportSettings.h>
+#endif
 
 #include "SpCore/Config.h"
 #include "SpCore/Log.h"
@@ -31,6 +36,8 @@ class InitializeEngineService : public Service
 public:
     InitializeEngineService()
     {
+        SP_LOG_CURRENT_FUNCTION();
+
         // Mount PAK files. PAK files in default locations are mounted before SpCore::StartupModule(), so
         // there is no danger of attempting to mount PAK files too early. See the function below for guidance
         // on how to set pak_order in Engine/Source/Runtime/PakFile/Private/IPlatformFilePak.cpp.
@@ -48,7 +55,7 @@ public:
         //         return 0;
         //     }
 
-        if (Config::isInitialized() && Config::get<bool>("SP_SERVICES.INITIALIZE_ENGINE_SERVICE.MOUNT_PAK_FILES") && FCoreDelegates::MountPak.IsBound()) {
+        if (Config::get<bool>("SP_SERVICES.INITIALIZE_ENGINE_SERVICE.MOUNT_PAK_FILES") && FCoreDelegates::MountPak.IsBound()) {
             std::vector<std::string> pak_files = Config::get<std::vector<std::string>>("SP_SERVICES.INITIALIZE_ENGINE_SERVICE.PAK_FILES");
             int32 pak_order = 0;
 
@@ -61,10 +68,10 @@ public:
         }
 
         // Override default game map settings. We want to do this early enough to avoid loading the default map
-        // specified in Unreal's config system, but late enough that that the UGameMapSettings default object
-        // has already been initialized.
+        // specified in Unreal's config system, but late enough that the UGameMapSettings default object has
+        // already been initialized.
 
-        if (Config::isInitialized() && Config::get<bool>("SP_SERVICES.INITIALIZE_ENGINE_SERVICE.OVERRIDE_GAME_DEFAULT_MAP")) {
+        if (Config::get<bool>("SP_SERVICES.INITIALIZE_ENGINE_SERVICE.OVERRIDE_GAME_DEFAULT_MAP")) {
             std::string game_default_map = Config::get<std::string>("SP_SERVICES.INITIALIZE_ENGINE_SERVICE.GAME_DEFAULT_MAP");
 
             SP_LOG("    Overriding game default map...");
@@ -75,7 +82,7 @@ public:
             SP_LOG("    New game default map: ", Unreal::toStdString(UGameMapsSettings::GetGameDefaultMap()));
         }
 
-        if (Config::isInitialized() && Config::get<bool>("SP_SERVICES.INITIALIZE_ENGINE_SERVICE.OVERRIDE_GLOBAL_DEFAULT_GAME_MODE")) {
+        if (Config::get<bool>("SP_SERVICES.INITIALIZE_ENGINE_SERVICE.OVERRIDE_GLOBAL_DEFAULT_GAME_MODE")) {
             std::string global_default_game_mode = Config::get<std::string>("SP_SERVICES.INITIALIZE_ENGINE_SERVICE.GLOBAL_DEFAULT_GAME_MODE");
 
             SP_LOG("    Overriding global default game mode...");
@@ -87,7 +94,7 @@ public:
         }
 
         #if WITH_EDITORONLY_DATA // defined in an auto-generated header
-            if (Config::isInitialized() && Config::get<bool>("SP_SERVICES.INITIALIZE_ENGINE_SERVICE.OVERRIDE_EDITOR_STARTUP_MAP")) {
+            if (Config::get<bool>("SP_SERVICES.INITIALIZE_ENGINE_SERVICE.OVERRIDE_EDITOR_STARTUP_MAP")) {
                 std::string editor_startup_map = Config::get<std::string>("SP_SERVICES.INITIALIZE_ENGINE_SERVICE.EDITOR_STARTUP_MAP");
 
                 UGameMapsSettings* game_maps_settings = GetMutableDefault<UGameMapsSettings>();
@@ -103,10 +110,67 @@ public:
         #endif
 
         //
+        // Override the "Rendering" show flag in all level editor viewports. ViewportService.set_viewport_rendering_enabled(...)
+        // disables this show flag in the editor, and the level editor saves each viewport's show flags to
+        // EditorPerProjectUserSettings.ini (see SLevelViewport::SaveConfig(...)). So if a user forgets to re-enable
+        // rendering before exiting the editor, the viewport would be blank in all subsequent editor sessions. We can do
+        // this here because services are constructed in an OnPostEngineInit handler, which runs before the level editor
+        // creates its viewports and applies each viewport's saved show flags (see SLevelViewport::ConstructLevelEditorViewportClient(...)).
+        // We default to enabling the show flag if the config system is uninitialized.
+        //
+
+        #if WITH_EDITOR // defined in an auto-generated header
+            bool override_editor_viewport_rendering_show_flag = true;
+            bool editor_viewport_rendering_show_flag = true;
+
+            if (Config::isInitialized()) {
+                override_editor_viewport_rendering_show_flag = Config::get<bool>("SP_SERVICES.INITIALIZE_ENGINE_SERVICE.OVERRIDE_EDITOR_VIEWPORT_RENDERING_SHOW_FLAG");
+                editor_viewport_rendering_show_flag = Config::get<bool>("SP_SERVICES.INITIALIZE_ENGINE_SERVICE.EDITOR_VIEWPORT_RENDERING_SHOW_FLAG");
+            }
+
+            if (override_editor_viewport_rendering_show_flag) {
+                ULevelEditorViewportSettings* level_editor_viewport_settings = GetMutableDefault<ULevelEditorViewportSettings>();
+                SP_ASSERT(level_editor_viewport_settings);
+
+                // PerInstanceSettings is a private member variable on ULevelEditorViewportSettings, but it
+                // is accessible through Unreal's property system, so we can still get and set it.
+                SpPropertyDesc property_desc = UnrealUtils::resolveProperty(level_editor_viewport_settings, "PerInstanceSettings");
+                TArray<FLevelEditorViewportInstanceSettingsKeyValuePair>* per_instance_settings = static_cast<TArray<FLevelEditorViewportInstanceSettingsKeyValuePair>*>(property_desc.value_ptr_);
+                SP_ASSERT(per_instance_settings);
+
+                // Mimic SLevelViewport::ConstructLevelEditorViewportClient(...), which leaves the default
+                // show flags unmodified if the saved string is empty.
+                auto set_rendering_show_flag = [](const FString& config_name, const std::string& show_flags_name, FString& show_flags_string, EShowFlagInitMode show_flag_init_mode, bool new_rendering) -> void {
+                    if (!show_flags_string.IsEmpty()) {
+                        FEngineShowFlags show_flags(show_flag_init_mode);
+                        show_flags.SetFromString(*show_flags_string);
+
+                        bool old_rendering = show_flags.Rendering;
+
+                        if (new_rendering != old_rendering) {
+                            SP_LOG("    Overriding Rendering show flag for viewport: ", Unreal::toStdString(config_name), " (", show_flags_name, ")");
+                            SP_LOG("    Old Rendering show flag:                     ", old_rendering);
+
+                            show_flags.SetRendering(new_rendering);
+                            show_flags_string = show_flags.ToString();
+
+                            SP_LOG("    New Rendering show flag:                     ", new_rendering);
+                        }
+                    }
+                };
+
+                for (auto& per_instance_setting : *per_instance_settings) {
+                    set_rendering_show_flag(per_instance_setting.ConfigName, "EditorShowFlagsString", per_instance_setting.ConfigSettings.EditorShowFlagsString, ESFIM_Editor, editor_viewport_rendering_show_flag);
+                    set_rendering_show_flag(per_instance_setting.ConfigName, "GameShowFlagsString", per_instance_setting.ConfigSettings.GameShowFlagsString, ESFIM_Game, editor_viewport_rendering_show_flag);
+                }
+            }
+        #endif
+
+        //
         // Override benchmarking and fixed delta time
         //
 
-        if (Config::isInitialized() && Config::get<bool>("SP_SERVICES.INITIALIZE_ENGINE_SERVICE.OVERRIDE_BENCHMARKING")) {
+        if (Config::get<bool>("SP_SERVICES.INITIALIZE_ENGINE_SERVICE.OVERRIDE_BENCHMARKING")) {
             bool benchmarking = Config::get<bool>("SP_SERVICES.INITIALIZE_ENGINE_SERVICE.BENCHMARKING");
 
             SP_LOG("    Overriding benchmarking...");
@@ -117,7 +181,7 @@ public:
             SP_LOG("    New benchmarking: ", FApp::IsBenchmarking());
         }
 
-        if (Config::isInitialized() && Config::get<bool>("SP_SERVICES.INITIALIZE_ENGINE_SERVICE.OVERRIDE_FIXED_DELTA_TIME")) {
+        if (Config::get<bool>("SP_SERVICES.INITIALIZE_ENGINE_SERVICE.OVERRIDE_FIXED_DELTA_TIME")) {
             float fixed_delta_time = Config::get<float>("SP_SERVICES.INITIALIZE_ENGINE_SERVICE.FIXED_DELTA_TIME");
 
             SP_LOG("    Overriding fixed delta time...");
@@ -132,7 +196,7 @@ public:
         // Override physics settings
         //
 
-        if (Config::isInitialized() && Config::get<bool>("SP_SERVICES.INITIALIZE_ENGINE_SERVICE.OVERRIDE_PHYSICS_SETTINGS")) {
+        if (Config::get<bool>("SP_SERVICES.INITIALIZE_ENGINE_SERVICE.OVERRIDE_PHYSICS_SETTINGS")) {
             std::string physics_settings_str = Config::get<std::string>("SP_SERVICES.INITIALIZE_ENGINE_SERVICE.PHYSICS_SETTINGS_STRING");
 
             UPhysicsSettings* physics_settings = UPhysicsSettings::Get();
@@ -158,38 +222,13 @@ public:
                 SP_ASSERT(FApp::GetFixedDeltaTime() <= max_fixed_delta_time);
             }
         }
-    }
-
-    ~InitializeEngineService()
-    {
-        if (Config::isInitialized() && Config::get<bool>("SP_SERVICES.INITIALIZE_ENGINE_SERVICE.MOUNT_PAK_FILES") && FCoreDelegates::OnUnmountPak.IsBound()) {
-            std::vector<std::string> pak_files = Config::get<std::vector<std::string>>("SP_SERVICES.INITIALIZE_ENGINE_SERVICE.PAK_FILES");
-            int32 pak_order = 0;
-
-            SP_LOG("    Unmounting PAK files...");
-            for (auto& pak_file : pak_files) {
-                SP_LOG("    Unmounting PAK file: ", pak_file);
-                bool success = FCoreDelegates::OnUnmountPak.Execute(Unreal::toFString(pak_file));
-                SP_ASSERT(success);
-            }
-        }
-    }
-
-    static std::unique_ptr<InitializeEngineService> create();
-
-protected:
-    void postEngineInit()
-    {
-        SP_LOG_CURRENT_FUNCTION();
-
-        Service::postEngineInit();
 
         //
-        // Override navigation settings. We do this in postEngineInit() because we need GEngine to be
-        // initialized.
+        // Override navigation settings. We need GEngine to be initialized, which is guaranteed because
+        // services are constructed in an OnPostEngineInit handler (see SpServices::postEngineInitHandler()).
         //
 
-        if (Config::isInitialized() && Config::get<bool>("SP_SERVICES.INITIALIZE_ENGINE_SERVICE.OVERRIDE_NAVIGATION_SYSTEM_DEFAULT_OBJECT")) {
+        if (Config::get<bool>("SP_SERVICES.INITIALIZE_ENGINE_SERVICE.OVERRIDE_NAVIGATION_SYSTEM_DEFAULT_OBJECT")) {
             std::string navigation_system_default_object_str = Config::get<std::string>("SP_SERVICES.INITIALIZE_ENGINE_SERVICE.NAVIGATION_SYSTEM_DEFAULT_OBJECT_STRING");
 
             SP_ASSERT(GEngine);
@@ -212,7 +251,7 @@ protected:
             SP_LOG_NO_PREFIX(UnrealUtils::getObjectPropertiesAsString(navigation_system_default_object));
         }
 
-        if (Config::isInitialized() && Config::get<bool>("SP_SERVICES.INITIALIZE_ENGINE_SERVICE.OVERRIDE_RECAST_NAV_MESH_DEFAULT_OBJECT")) {
+        if (Config::get<bool>("SP_SERVICES.INITIALIZE_ENGINE_SERVICE.OVERRIDE_RECAST_NAV_MESH_DEFAULT_OBJECT")) {
             std::string recast_nav_mesh_default_object_str = Config::get<std::string>("SP_SERVICES.INITIALIZE_ENGINE_SERVICE.RECAST_NAV_MESH_DEFAULT_OBJECT_STRING");
 
             ARecastNavMesh* recast_nav_mesh_default_object = GetMutableDefault<ARecastNavMesh>();
@@ -227,4 +266,22 @@ protected:
             SP_LOG_NO_PREFIX(UnrealUtils::getObjectPropertiesAsString(recast_nav_mesh_default_object));
         }
     }
+
+    ~InitializeEngineService() override
+    {
+        SP_LOG_CURRENT_FUNCTION();
+
+        if (Config::get<bool>("SP_SERVICES.INITIALIZE_ENGINE_SERVICE.MOUNT_PAK_FILES") && FCoreDelegates::OnUnmountPak.IsBound()) {
+            std::vector<std::string> pak_files = Config::get<std::vector<std::string>>("SP_SERVICES.INITIALIZE_ENGINE_SERVICE.PAK_FILES");
+
+            SP_LOG("    Unmounting PAK files...");
+            for (auto& pak_file : pak_files) {
+                SP_LOG("    Unmounting PAK file: ", pak_file);
+                bool success = FCoreDelegates::OnUnmountPak.Execute(Unreal::toFString(pak_file));
+                SP_ASSERT(success);
+            }
+        }
+    }
+
+    static std::unique_ptr<InitializeEngineService> create();
 };

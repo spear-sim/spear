@@ -6,16 +6,14 @@
 # Before running this file, rename user_config.yaml.example -> user_config.yaml and modify it with appropriate paths for your system.
 
 import argparse
-import cv2
-import numpy as np
 import os
 import shutil
 import spear
 
 
 parser = argparse.ArgumentParser()
-parser.add_argument("--skip-save-images", action="store_true")
 parser.add_argument("--skip-read-pixels", action="store_true")
+parser.add_argument("--skip-save-images", action="store_true")
 args = parser.parse_args()
 
 num_frames_per_trajectory_segment = 50
@@ -24,50 +22,34 @@ component_descs = \
 [
     {
         "name": "final_tone_curve_hdr",
-        "long_name": "DefaultSceneRoot.final_tone_curve_hdr_",
-        "visualize_func": lambda data : data[:,:,[0,1,2]] # native BGR (drop alpha)
+        "long_name": "DefaultSceneRoot.final_tone_curve_hdr",
+        "visualize_func": lambda data : data
     }
 ]
-
-# save an image for each component using the component's visualizer function
-def save_images(images_dir, frame_index):
-    assert not args.skip_save_images
-    for component_desc in component_descs:
-        data = component_desc["data"]
-        image_file = os.path.realpath(os.path.join(images_dir, component_desc["name"], f"{frame_index:04d}.png"))
-        image = component_desc["visualize_func"](data=data)
-        spear.log("Saving image: ", image_file)
-        cv2.imwrite(image_file, image)
 
 
 if __name__ == "__main__":
 
     # create output dirs
     if not args.skip_read_pixels and not args.skip_save_images:
-        images_dir = os.path.realpath(os.path.join(os.path.dirname(__file__), "images", "car"))
+        images_dir = spear.path.realpath(os.path.dirname(__file__), "images", "car")
         if os.path.exists(images_dir):
             spear.log("Directory exists, removing: ", images_dir)
             shutil.rmtree(images_dir, ignore_errors=True)
         os.makedirs(images_dir, exist_ok=True)
         for component_desc in component_descs:
-            os.makedirs(os.path.realpath(os.path.join(images_dir, component_desc["name"])), exist_ok=True)
+            os.makedirs(spear.path.realpath(images_dir, component_desc["name"]), exist_ok=True)
 
     # create instance
-    config = spear.get_config(user_config_files=[os.path.realpath(os.path.join(os.path.dirname(__file__), "user_config.yaml"))])
+    config = spear.get_config(user_config_files=[spear.path.realpath(os.path.dirname(__file__), "user_config.yaml")])
     spear.configure_system(config=config)
     instance = spear.Instance(config=config)
     game = instance.get_game()
 
     with instance.begin_frame():
 
-        # get UGameplayStatics
-        gameplay_statics = game.get_unreal_object(uclass="UGameplayStatics")
-
-        # get UCitySampleBlueprintLibrary
-        city_sample_blueprint_library = game.get_unreal_object(uclass="UCitySampleBlueprintLibrary")
-
         # get player controller
-        player_controller = gameplay_statics.GetPlayerController(PlayerIndex=0)
+        player_controller = game.cdo.UGameplayStatics.GetPlayerController(PlayerIndex=0)
 
         # get character
         character = player_controller.K2_GetPawn()
@@ -75,7 +57,7 @@ if __name__ == "__main__":
 
         # spawn car and possess
 
-        return_values = city_sample_blueprint_library.FindNearestLaneLocationByName(InPoint=character_transform, LaneName="Vehicle", Radius=10000.0, as_dict=True)
+        return_values = game.cdo.UCitySampleBlueprintLibrary.FindNearestLaneLocationByName(InPoint=character_transform, LaneName="Vehicle", Radius=10000.0, as_dict=True)
         success = return_values["ReturnValue"]
         car_transform = return_values["OutPoint"]
         assert success
@@ -83,8 +65,8 @@ if __name__ == "__main__":
         car_uclass = game.unreal_service.load_class(uclass="AActor", name="/Game/Vehicle/vehCar_vehicle03/BP_vehCar_vehicle03_Sandbox.BP_vehCar_vehicle03_Sandbox_C")
         car = game.unreal_service.spawn_actor(
             uclass=car_uclass,
-            location=car_transform["translation"],
-            rotation=car_transform["rotation"],
+            location=car_transform["Translation"],
+            rotation=car_transform["Rotation"],
             spawn_parameters={"SpawnCollisionHandlingOverride": "AlwaysSpawn"})
 
         player_controller.Possess(InPawn=car)
@@ -106,7 +88,7 @@ if __name__ == "__main__":
 
         assert final_tone_curve_hdr_component is not None
 
-        # configure components to match the viewport (width, height, FOV, post-processing settings, etc)
+        # configure components to match the viewport (width, height, FOV, etc)
         viewport_desc = game.viewport_service.get_current_viewport_desc()
         components = [ desc["component"] for desc in component_descs ]
         game.viewport_service.align_camera_with_viewport(camera_sensor=bp_camera_sensor, camera_components=components, viewport_desc=viewport_desc, widths=1280, heights=720)
@@ -138,12 +120,12 @@ if __name__ == "__main__":
     #
 
     with instance.begin_frame():
-        gameplay_statics.SetGamePaused(bPaused=False)
+        game.cdo.UGameplayStatics.SetGamePaused(bPaused=False)
 
         action_name = "IA_VH_Throttle"
         action_trigger_event = "Triggered"
         action_value_type = "Axis1D"
-        action_value = {"X": 10.0, "Y": 0.0, "Z": 0.0}
+        action_value = {"X": 1.0, "Y": 0.0, "Z": 0.0}
 
         spear.log(f'Injecting action: "{action_name}" ({action_value_type}, {action_trigger_event}, {action_value})')
 
@@ -155,6 +137,10 @@ if __name__ == "__main__":
             input_action_value={"ValueType": action_value_type, "Value": action_value},
             input_action_instance={"TriggerEvent": action_trigger_event, "LastTriggeredWorldTime": 0.0, "ElapsedProcessedTime": 0.01, "ElapsedTriggeredTime": 0.01})
 
+        # set camera pose
+        viewport_desc = game.viewport_service.get_current_viewport_desc(only_get_pose=True)
+        game.viewport_service.align_camera_with_viewport(camera_sensor=bp_camera_sensor, camera_components=components, viewport_desc=viewport_desc, only_align_pose=True)
+
     with instance.end_frame():
 
         # read pixels from camera sensor
@@ -163,10 +149,10 @@ if __name__ == "__main__":
                 data_bundle = component_desc["component"].read_pixels()
                 component_desc["data"] = data_bundle["arrays"]["data"]
 
-        gameplay_statics.SetGamePaused(bPaused=True)
+        game.cdo.UGameplayStatics.SetGamePaused(bPaused=True)
 
     if not args.skip_read_pixels and not args.skip_save_images:
-        save_images(images_dir=images_dir, frame_index=frame_index)
+        spear.image.save_images(component_descs=component_descs, images_dir=images_dir, frame_index=frame_index)
         frame_index = frame_index + 1
 
     #
@@ -175,7 +161,7 @@ if __name__ == "__main__":
 
     for i in range(num_frames_per_trajectory_segment):
         with instance.begin_frame():
-            gameplay_statics.SetGamePaused(bPaused=False)
+            game.cdo.UGameplayStatics.SetGamePaused(bPaused=False)
 
             # set camera pose
             viewport_desc = game.viewport_service.get_current_viewport_desc(only_get_pose=True)
@@ -189,10 +175,10 @@ if __name__ == "__main__":
                     data_bundle = component_desc["component"].read_pixels()
                     component_desc["data"] = data_bundle["arrays"]["data"]
 
-            gameplay_statics.SetGamePaused(bPaused=True)
+            game.cdo.UGameplayStatics.SetGamePaused(bPaused=True)
 
         if not args.skip_read_pixels and not args.skip_save_images:
-            save_images(images_dir=images_dir, frame_index=frame_index)
+            spear.image.save_images(component_descs=component_descs, images_dir=images_dir, frame_index=frame_index)
             frame_index = frame_index + 1
 
     #
@@ -200,7 +186,7 @@ if __name__ == "__main__":
     #
 
     with instance.begin_frame():
-        gameplay_statics.SetGamePaused(bPaused=False)
+        game.cdo.UGameplayStatics.SetGamePaused(bPaused=False)
 
         action_name = "IA_VH_Throttle"
         action_trigger_event = "Triggered"
@@ -229,10 +215,10 @@ if __name__ == "__main__":
                 data_bundle = component_desc["component"].read_pixels()
                 component_desc["data"] = data_bundle["arrays"]["data"]
 
-        gameplay_statics.SetGamePaused(bPaused=True)
+        game.cdo.UGameplayStatics.SetGamePaused(bPaused=True)
 
     if not args.skip_read_pixels and not args.skip_save_images:
-        save_images(images_dir=images_dir, frame_index=frame_index)
+        spear.image.save_images(component_descs=component_descs, images_dir=images_dir, frame_index=frame_index)
         frame_index = frame_index + 1
 
     #
@@ -241,7 +227,7 @@ if __name__ == "__main__":
 
     for i in range(20):
         with instance.begin_frame():
-            gameplay_statics.SetGamePaused(bPaused=False)
+            game.cdo.UGameplayStatics.SetGamePaused(bPaused=False)
 
             action_name = "IA_VH_Brake"
             action_trigger_event = "Triggered"
@@ -270,10 +256,10 @@ if __name__ == "__main__":
                     data_bundle = component_desc["component"].read_pixels()
                     component_desc["data"] = data_bundle["arrays"]["data"]
 
-            gameplay_statics.SetGamePaused(bPaused=True)
+            game.cdo.UGameplayStatics.SetGamePaused(bPaused=True)
 
         if not args.skip_read_pixels and not args.skip_save_images:
-            save_images(images_dir=images_dir, frame_index=frame_index)
+            spear.image.save_images(component_descs=component_descs, images_dir=images_dir, frame_index=frame_index)
             frame_index = frame_index + 1
 
     #
@@ -281,7 +267,7 @@ if __name__ == "__main__":
     #
 
     with instance.begin_frame():
-        gameplay_statics.SetGamePaused(bPaused=False)
+        game.cdo.UGameplayStatics.SetGamePaused(bPaused=False)
 
         action_name = "IA_VH_Brake"
         action_trigger_event = "Triggered"
@@ -310,18 +296,18 @@ if __name__ == "__main__":
                 data_bundle = component_desc["component"].read_pixels()
                 component_desc["data"] = data_bundle["arrays"]["data"]
 
-        gameplay_statics.SetGamePaused(bPaused=True)
+        game.cdo.UGameplayStatics.SetGamePaused(bPaused=True)
 
     if not args.skip_read_pixels and not args.skip_save_images:
-        save_images(images_dir=images_dir, frame_index=frame_index)
+        spear.image.save_images(component_descs=component_descs, images_dir=images_dir, frame_index=frame_index)
         frame_index = frame_index + 1
 
     #
-    # unpause now that we're finished controlling the character
+    # unpause now that we're finished controlling the car
     #
 
     with instance.begin_frame():
-        gameplay_statics.SetGamePaused(bPaused=False)
+        game.cdo.UGameplayStatics.SetGamePaused(bPaused=False)
     with instance.end_frame():
         pass
 

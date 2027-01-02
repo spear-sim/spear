@@ -5,25 +5,21 @@
 
 #pragma once
 
-#include <stdint.h> // uint32_t
+#include <stdint.h> // uint32_t, uint64_t
 
 #include <map>
-#include <ranges> // std::views::filter, std::views::transform
+#include <ranges>  // std::views::filter, std::views::transform
 #include <set>
 #include <string>
+#include <utility> // std::make_pair, std::move
 #include <vector>
 
-#include <boost/predef.h> // BOOST_COMP_CLANG, BOOST_COMP_MSVC
-
-#if BOOST_COMP_MSVC
-    #include <format>
-#endif
-
+#include <Components/ActorComponent.h>
 #include <Engine/World.h>
 #include <GameFramework/Actor.h>
+#include <UObject/WeakObjectPtrTemplates.h> // TWeakObjectPtr
 
 #include "SpCore/Assert.h"
-#include "SpCore/Boost.h"
 #include "SpCore/Config.h"
 #include "SpCore/Log.h"
 #include "SpCore/Std.h"
@@ -32,177 +28,253 @@
 
 class AActor;
 class UActorComponent;
+class UClass;
 class UWorld;
 
+//
+// The proxy component system creates a "proxy" component for each eligible "non-proxy" component in a world (e.g.,
+// each visible static mesh component), and keeps the proxy components in sync as non-proxy components are created,
+// destroyed, shown, and hidden. Each proxy component can be rendered differently from its non-proxy component, e.g.,
+// ASpProxyIdsComponentManager renders each proxy component with materials whose colors encode IDs, so a scene
+// capture can render a segmentation image.
+//
+// The system is split into two layers. The UE layer consists of the following actors:
+//
+//     ASpProxyComponentManager
+//         Handles the actor lifecycle (Initialize(), Terminate(), Update(), Rebuild(), ticking, and PIE transitions).
+//
+//     ASpProxyMeshComponentManager
+//         Exposes mesh-specific functionality (e.g., segmentation ID descs, allow and ignore lists) to Python.
+//
+//     ASpProxyIdsComponentManager, ASpProxyIdsComponentManagerVisualizer
+//         Choose a proxy strategy by owning a concrete ProxyMeshComponentManager subclass.
+//
+// The plain C++ layer consists of the following classes:
+//
+//     ProxyComponentManager<...>
+//         Keeps track of which non-proxy components have proxy components, allocates non-proxy component IDs, and
+//         delays unregistering non-proxy components until rendered images no longer refer to their proxy components.
+//         This bookkeeping is independent of the component type, so it is written once here.
+//
+//     ProxyMeshComponentManager
+//         Chooses which component types get proxies (e.g., UStaticMeshComponent, USplineMeshComponent,
+//         USkeletalMeshComponent), decides which mesh components are eligible, and creates and configures proxy mesh
+//         components.
+//
+//     ProxyIdsComponentManager, ProxyIdsComponentManagerVisualizer
+//         Choose the material for each proxy component material slot.
+//
+// Keeping UE plumbing (UCLASS, UFUNCTION, ticking, PIE) in the actors and proxy logic in plain C++ classes keeps
+// each layer focused, and lets the proxy logic use templates, which UCLASSes can't. ProxyComponentManager<...> uses
+// CRTP rather than virtual functions so it can call derived class functions that are templated on the component type.
 //
 // ProxyComponentManager<TDerivedProxyComponentManager, TDerivedProxyComponentData> is a CRTP base class that
 // manages the lifecycle of proxy components. It is not possible to enforce this contract using a concept in
 // our current CRTP design, so we can only enforce using a comment.
 //
 // TDerivedProxyComponentManager must provide:
-//   TDerivedProxyComponentData* registerProxyComponent(TComponent* proxy_component, TComponent* component)
-//   void invalidateProxyComponent(TDerivedProxyComponentData* derived_proxy_component_data)
-//   void unregisterProxyComponent(TDerivedProxyComponentData* derived_proxy_component_data)
-//   bool shouldRegisterProxyForComponent(TComponent* component)
-//   bool shouldUnregisterProxyForComponent(TComponent* component, TDerivedProxyComponentData* derived_proxy_component_data)
-//   UWorld* getWorld()
-//   AActor* getOwner()
+//     static void forEachNonProxyComponentType(const TFunc& func)
+//     bool shouldCreateProxyIdsForComponent(TComponent* non_proxy_component)
+//     bool shouldDestroyProxyIdsForComponent(TComponent* non_proxy_component)
+//     TDerivedProxyComponentData createProxyIds(uint32_t non_proxy_component_id, TComponent* non_proxy_component)
+//     void destroyProxyIds<TComponent>(uint32_t non_proxy_component_id, TDerivedProxyComponentData* proxy_component_data)
+//     void flushProxyIds(TDerivedProxyComponentData* proxy_component_data)
+//     UWorld* getWorld()
+//     AActor* getOwner()
+//
+// ProxyComponentManager<...> only tracks the lifecycle of non-proxy components. TDerivedProxyComponentManager is
+// responsible for everything to do with proxy components, and stores whatever it needs (e.g., pointers to proxy
+// components, proxy IDs) in TDerivedProxyComponentData. So TDerivedProxyComponentManager can create one or more
+// proxy components for each non-proxy component, without ProxyComponentManager<...> needing to know.
+//
+// createProxyIds(...) allocates proxy IDs for a non-proxy component, and creates and configures any proxy components
+// that are needed to render them. Each proxy component must be owned by getOwner(), and must have a name that contains getProxyComponentNamePrefix(),
+// so it can be distinguished from non-proxy components (getProxyComponentLongNamePrefix(...) returns a suitable
+// prefix). Each proxy component must also be transient, so it isn't saved into a map, and isn't duplicated from the
+// editor world into a PIE world, see AActor::Serialize(...) in Engine/Source/Runtime/Engine/Private/Actor.cpp.
+//
+// destroyProxyIds(...) destroys any proxy components and invalidates proxy IDs, but doesn't free proxy IDs, because
+// rendered images might still contain them. flushProxyIds(...) is called later, after unregister_delay_frames_ updates,
+// and frees proxy IDs.
+//
+// ProxyComponentManagerBase is a non-template interface for ProxyComponentManager<...>, so that
+// ASpProxyComponentManager::getProxyComponentManager() can return a common type, and ASpProxyComponentManager can call
+// initialize(), terminate(), update(), and rebuild() through it.
 //
 
-template <typename TDerivedProxyComponentManager, typename TDerivedProxyComponentData>
-class ProxyComponentManager
+class ProxyComponentManagerBase
 {
 public:
+    virtual ~ProxyComponentManagerBase() = default;
 
-    struct ProxyComponentDesc
+    // Called from ASpProxyComponentManager::initializeImpl() and ASpProxyComponentManager::terminateImpl().
+    virtual void initialize() = 0;
+    virtual void terminate() = 0;
+
+    // Called from ASpProxyComponentManager::Tick(...) and ASpProxyComponentManager::Update(). Incrementally creates
+    // proxy IDs for new non-proxy components, and destroys proxy IDs whose non-proxy components have been destroyed or
+    // are no longer eligible.
+    virtual void update() = 0;
+
+    // Called from ASpProxyComponentManager::Rebuild(). Destroys and recreates all proxy IDs.
+    virtual void rebuild() = 0;
+};
+
+template <typename TDerivedProxyComponentManager, typename TDerivedProxyComponentData>
+class ProxyComponentManager : public ProxyComponentManagerBase
+{
+private:
+
+    // Only TDerivedProxyComponentManager can construct this class. This guarantees that the static_cast in getPtr() is
+    // valid, e.g., it prevents class B from mistakenly deriving from ProxyComponentManager<A, ...>.
+    friend TDerivedProxyComponentManager;
+    ProxyComponentManager() = default;
+
+public:
+    struct NonProxyComponentDesc
     {
         uint32_t id_ = 0;
         std::string name_;
-        UActorComponent* proxy_component_ = nullptr;
-        UActorComponent* component_ = nullptr;
-        TDerivedProxyComponentData* derived_proxy_component_data_ = nullptr;
-        bool mark_as_unregistered_ = false;
+        TWeakObjectPtr<UActorComponent> component_;
+        TDerivedProxyComponentData proxy_component_data_;
         int unregister_frame_counter_ = -1;
     };
 
-    int getUnregisterDelayFrames() const { return unregister_delay_frames_; }
-    void setUnregisterDelayFrames(int value) { unregister_delay_frames_ = value; }
-
     //
-    // Request-based functions
+    // ProxyComponentManagerBase interface. Called from ASpProxyComponentManager.
     //
 
-    // Called from ASpProxyComponentManager::requestCreateAndRegisterProxyComponentsForAllTypes(...)
-    template <CComponent TComponent>
-    void requestCreateAndRegisterProxyComponents(const std::vector<AActor*>& actors)
+    void initialize() override
     {
-        // Find all non-proxy components of type TComponent.
-        std::map<std::string, TComponent*> non_proxy_components = Std::toMap<std::string, TComponent*>(
-            getComponents<TComponent>(actors) |
-            std::views::filter([](auto component) { return !Std::contains(Unreal::toStdString(component->GetName()), "SP_PROXY_COMPONENT"); }) |
-            std::views::transform([this](auto component) { return std::make_pair(getLongComponentName(getPtr()->getWorld(), component), component); }));
+        SP_ASSERT(!isInitialized());
+        SP_ASSERT(valid_non_proxy_component_descs_.empty());
+        SP_ASSERT(invalid_non_proxy_component_descs_.empty());
+        SP_ASSERT(non_proxy_component_ids_.empty());
+        SP_ASSERT(non_proxy_component_id_initial_guess_ == 1);
+        SP_ASSERT(unregister_delay_frames_ == s_default_unregister_delay_frames_);
 
-        // Find components to create and register: present in the world, of type TComponent, TDerivedProxyComponentManager thinks it should be registered, and not yet registered.
-        std::map<std::string, TComponent*> components_to_create_and_register = Std::toMap<std::string, TComponent*>(
-            non_proxy_components |
-            std::views::filter([this](auto& pair) { auto& [name, component] = pair; return getPtr()->shouldRegisterProxyForComponent(component); }) |
-            std::views::filter([this](auto& pair) { auto& [name, component] = pair; return !Std::containsKey(name_to_proxy_component_desc_map_, name); }));
+        // We set initialized_ before calling into TDerivedProxyComponentManager, because derived classes assert that
+        // we're initialized in all of their functions, including the ones we call while initializing.
+        initialized_ = true;
 
-        // Create and register proxy components.
-        createAndRegisterProxyComponentsImpl(components_to_create_and_register);
+        std::map<UClass*, std::vector<UActorComponent*>> non_proxy_components = getNonProxyComponentsForAllTypes();
+
+        initializeImpl();
+        initializeNonProxyComponentClassesForAllTypes();
+        requestCreateProxyIdsAndRegisterNonProxyComponentsForAllTypes(non_proxy_components);
     }
 
-    // Called from ASpProxyComponentManager::requestUnregisterAndDestroyProxyComponentsForAllTypes(...)
-    void requestDecrementAndUnregisterProxyComponents()
+    void terminate() override
     {
-        // Find marked proxy components.
-        std::vector<std::string> marked_proxy_components = Std::toVector<std::string>(
-            name_to_proxy_component_desc_map_ |
-            std::views::filter([](auto& pair) { auto& [name, proxy_component_desc] = pair; return proxy_component_desc.mark_as_unregistered_; }) |
-            std::views::transform([](auto& pair) { auto& [name, proxy_component_desc] = pair; return name; }));
+        SP_ASSERT(isInitialized());
 
-        // Decrement counters for marked proxy components.
-        decrementFrameCountersForMarkedProxyComponentsImpl(marked_proxy_components);
+        unregisterNonProxyComponentsAndDestroyProxyIdsForAllTypes();
+        terminateNonProxyComponentClassesForAllTypes();
+        terminateImpl();
 
-        // Find marked proxy components whose countdown has reached zero.
-        std::vector<std::string> proxy_components_to_unregister = Std::toVector<std::string>(
-            name_to_proxy_component_desc_map_ |
-            std::views::filter([](auto& pair) { auto& [name, proxy_component_desc] = pair; return proxy_component_desc.mark_as_unregistered_ && proxy_component_desc.unregister_frame_counter_ == 0; }) |
-            std::views::transform([](auto& pair) { auto& [name, proxy_component_desc] = pair; return name; }));
+        SP_ASSERT(valid_non_proxy_component_descs_.empty());
+        SP_ASSERT(invalid_non_proxy_component_descs_.empty());
+        SP_ASSERT(non_proxy_component_ids_.empty());
 
-        // Unregister proxy components.
-        unregisterProxyComponentsImpl(proxy_components_to_unregister);
+        non_proxy_component_id_initial_guess_ = 1;
+        unregister_delay_frames_ = s_default_unregister_delay_frames_;
+
+        initialized_ = false;
     }
 
-    // Called from ASpProxyComponentManager::requestUnregisterAndDestroyProxyComponentsForAllTypes(...)
-    template <CComponent TComponent>
-    void requestUnregisterAndDestroyProxyComponents(const std::vector<AActor*>& actors)
+    void update() override
     {
-        // In this function it is only safe to call proxy_component_desc.proxy_component_->IsA(TComponent::StaticClass())
-        // once we know a proxy_component_desc hasn't been marked as unregistered. If it has been marked as
-        // unregistered, then proxy_component_desc.proxy_component_ will be nullptr. So we always check
-        // mark_as_unregistered_ first, and then check proxy_component_->IsA(...) afterwards.
+        SP_ASSERT(isInitialized());
 
-        // Find all non-proxy components of type TComponent.
-        std::map<std::string, TComponent*> non_proxy_components = Std::toMap<std::string, TComponent*>(
-            getComponents<TComponent>(actors) |
-            std::views::filter([](auto component) { return !Std::contains(Unreal::toStdString(component->GetName()), "SP_PROXY_COMPONENT"); }) |
-            std::views::transform([this](auto component) { return std::make_pair(getLongComponentName(getPtr()->getWorld(), component), component); }));
+        std::map<UClass*, std::vector<UActorComponent*>> non_proxy_components = getNonProxyComponentsForAllTypes();
 
-        // Find proxy components to mark as unregistered and destroy: registered, not already marked, of type TComponent, and not present in the world.
-        std::vector<std::string> proxy_components_to_mark_as_unregistered_and_destroy = Std::toVector<std::string>(
-            name_to_proxy_component_desc_map_ |
-            std::views::filter([](auto& pair) { auto& [name, proxy_component_desc] = pair; return !proxy_component_desc.mark_as_unregistered_; }) |
-            std::views::filter([](auto& pair) { auto& [name, proxy_component_desc] = pair; return proxy_component_desc.proxy_component_->IsA(TComponent::StaticClass()); }) |
-            std::views::filter([&non_proxy_components](auto& pair) { auto& [name, proxy_component_desc] = pair; return !Std::containsKey(non_proxy_components, name); }) |
-            std::views::transform([](auto& pair) { auto& [name, proxy_component_desc] = pair; return name; }));
-
-        // Mark as unregistered and destroy proxy components.
-        markAsUnregisteredAndDestroyProxyComponentsImpl(proxy_components_to_mark_as_unregistered_and_destroy);
-
-        // Find proxy components to mark as unregistered and destroy: registered, not already marked, of type TComponent, and TDerivedProxyComponentManager thinks it should be unregistered.
-        proxy_components_to_mark_as_unregistered_and_destroy = Std::toVector<std::string>(
-            name_to_proxy_component_desc_map_ |
-            std::views::filter([](auto& pair) { auto& [name, proxy_component_desc] = pair; return !proxy_component_desc.mark_as_unregistered_; }) |
-            std::views::filter([](auto& pair) { auto& [name, proxy_component_desc] = pair; return proxy_component_desc.proxy_component_->IsA(TComponent::StaticClass()); }) |
-            std::views::filter([this](auto& pair) {
-                auto& [name, proxy_component_desc] = pair;
-                SP_ASSERT(proxy_component_desc.component_->IsA(TComponent::StaticClass()));
-                return getPtr()->shouldUnregisterProxyForComponent(static_cast<TComponent*>(proxy_component_desc.component_), proxy_component_desc.derived_proxy_component_data_); }) |
-            std::views::transform([](auto& pair) { auto& [name, proxy_component_desc] = pair; return name; }));
-
-        // Mark as unregistered and destroy proxy components.
-        markAsUnregisteredAndDestroyProxyComponentsImpl(proxy_components_to_mark_as_unregistered_and_destroy);
+        requestUnregisterNonProxyComponentsAndDestroyProxyIdsForAllTypes(non_proxy_components); // incremental update
+        requestCreateProxyIdsAndRegisterNonProxyComponentsForAllTypes(non_proxy_components);
     }
 
-    // Called from ASpProxyComponentManager::unregisterAndDestroyProxyComponentsForAllTypes(...)
-    void unregisterAndDestroyProxyComponents()
+    void rebuild() override
     {
-        // Find proxy components to mark as unregistered and destroy: registered, not already marked.
-        std::vector<std::string> proxy_components_to_mark_as_unregistered_and_destroy = Std::toVector<std::string>(
-            name_to_proxy_component_desc_map_ |
-            std::views::filter([](auto& pair) { auto& [name, proxy_component_desc] = pair; return !proxy_component_desc.mark_as_unregistered_; }) |
-            std::views::transform([](auto& pair) { auto& [name, proxy_component_desc] = pair; return name; }));
+        SP_ASSERT(isInitialized());
 
-        // Mark as unregistered and destroy components.
-        markAsUnregisteredAndDestroyProxyComponentsImpl(proxy_components_to_mark_as_unregistered_and_destroy);
+        std::map<UClass*, std::vector<UActorComponent*>> non_proxy_components = getNonProxyComponentsForAllTypes();
 
-        // All proxy components should be marked as unregistered at this point.
-        SP_ASSERT(Std::all(name_to_proxy_component_desc_map_ | std::views::transform([](auto& pair) { auto& [name, proxy_component_desc] = pair; return proxy_component_desc.mark_as_unregistered_; })));
-
-        // Find proxy components to unregister: registered, already marked
-        std::vector<std::string> proxy_components_to_unregister = Std::toVector<std::string>(
-            name_to_proxy_component_desc_map_ |
-            std::views::transform([](auto& pair) { auto& [name, proxy_component_desc] = pair; return name; }));
-
-        // Unregister proxy components.
-        unregisterProxyComponentsImpl(proxy_components_to_unregister);
+        unregisterNonProxyComponentsAndDestroyProxyIdsForAllTypes(); // full update
+        requestCreateProxyIdsAndRegisterNonProxyComponentsForAllTypes(non_proxy_components);
     }
 
     //
-    // Accessors
+    // Rendering can be buffered, so a rendered image might contain proxy IDs from proxy components that have already
+    // been destroyed. So we delay unregistering non-proxy components for unregister_delay_frames_ updates, so the proxy
+    // IDs of their proxy components remain valid for the images rendered while they were alive. If rendering is
+    // single-buffered, this can be set to 0. Called from derived actor classes (e.g., ASpProxyMeshComponentManager::GetUnregisterDelayFrames()
+    // and ASpProxyMeshComponentManager::SetUnregisterDelayFrames(...)).
     //
 
-    const std::map<std::string, ProxyComponentDesc>& getProxyComponentDescs() const { return name_to_proxy_component_desc_map_; }
+    int getUnregisterDelayFrames() const { SP_ASSERT(isInitialized()); return unregister_delay_frames_; }
+    void setUnregisterDelayFrames(int value) { SP_ASSERT(isInitialized()); SP_ASSERT(value >= 0); unregister_delay_frames_ = value; }
+
+protected:
+
+    // Called from derived classes, which assert that we're initialized in all of their public and protected functions.
+    bool isInitialized() const { return initialized_; }
 
     //
-    // Static helpers
+    // Called from initialize() and terminate(). Derived classes override these functions to set up and tear down their
+    // own state. initializeImpl() is called before any proxy components are created, and terminateImpl() is called
+    // after all proxy components have been destroyed.
+    //
+
+    virtual void initializeImpl() { SP_ASSERT(isInitialized()); }
+    virtual void terminateImpl() { SP_ASSERT(isInitialized()); }
+
+    //
+    // Called from createProxyIds(...) to get a unique proxy component name for a
+    // non-proxy component. If TDerivedProxyComponentManager creates multiple proxy components for a non-proxy
+    // component, then it must make each name unique, e.g., by appending a suffix.
+    //
+
+    std::string getProxyComponentLongNamePrefix(UActorComponent* non_proxy_component) const
+    {
+        SP_ASSERT(isInitialized());
+        return getProxyComponentNamePrefix() + getManagerName() + "_" + Std::toStringFromPtr(non_proxy_component) + "__";
+    }
+
+    //
+    // Called from getNonProxyComponentId() to allocate non-proxy component IDs, and from derived classes to allocate
+    // their own IDs (e.g., ProxyMeshComponentManager allocates an ID for each proxy component material slot).
     //
 
     static uint32_t getId(uint32_t initial_guess_id = 1, const std::set<uint32_t>& already_allocated_ids = {}, uint32_t max_id = 0x00ffffff)
     {
+        return getContiguousIds(1, initial_guess_id, already_allocated_ids, max_id);
+    }
+
+    // Returns the initial ID in a block of num_ids contiguous IDs that are not in already_allocated_ids. Searches from
+    // initial_guess_id to max_id, and then wraps around and searches from 1. Called from getId(...), and from derived
+    // classes that need contiguous IDs (e.g., ProxyMeshComponentManager allocates a contiguous block of IDs for the
+    // instances in each instanced static mesh material slot).
+    static uint32_t getContiguousIds(uint32_t num_ids, uint32_t initial_guess_id = 1, const std::set<uint32_t>& already_allocated_ids = {}, uint32_t max_id = 0x00ffffff)
+    {
+        SP_ASSERT(num_ids >= 1);
         SP_ASSERT(initial_guess_id >= 1);
         SP_ASSERT(max_id >= 1);
 
-        for (uint32_t i = initial_guess_id; i <= max_id; i++) {
-            if (!already_allocated_ids.contains(i)) {
-                return i;
-            }
-        }
-
-        for (uint32_t i = 1; i < initial_guess_id; i++) {
-            if (!already_allocated_ids.contains(i)) {
-                return i;
+        // We use 64-bit integers for candidate IDs so we don't need to worry about overflow when computing the final ID
+        // in a candidate block.
+        std::vector<uint64_t> search_start_ids = {initial_guess_id, 1};
+        for (auto search_start_id : search_start_ids) {
+            uint64_t candidate_block_initial_id = search_start_id;
+            uint64_t candidate_block_final_id   = candidate_block_initial_id + num_ids - 1;
+            while (candidate_block_final_id <= max_id) {
+                // std::set is sorted, so lower_bound(...) efficiently returns the smallest allocated ID that is >= candidate_block_initial_id.
+                // If there is no such ID, or if it is beyond the end of the candidate block, then the candidate block
+                // is free. Otherwise, the next candidate block starts just after the allocated ID.
+                auto itr = already_allocated_ids.lower_bound(static_cast<uint32_t>(candidate_block_initial_id));
+                if (itr == already_allocated_ids.end() || *itr > candidate_block_final_id) {
+                    return static_cast<uint32_t>(candidate_block_initial_id);
+                }
+                candidate_block_initial_id = static_cast<uint64_t>(*itr) + 1;
+                candidate_block_final_id   = candidate_block_initial_id + num_ids - 1;
             }
         }
 
@@ -211,117 +283,377 @@ public:
     }
 
 private:
-    TDerivedProxyComponentManager* getPtr() { return static_cast<TDerivedProxyComponentManager*>(this); }
+
+    //
+    // Called from initialize(), terminate(), update(), and rebuild(). Each *ForAllTypes() function calls the
+    // corresponding lifecycle function below for each non-proxy component type, see TDerivedProxyComponentManager::forEachNonProxyComponentType(...).
+    //
+
+    // Called from initialize(), update(), and rebuild()
+    std::map<UClass*, std::vector<UActorComponent*>> getNonProxyComponentsForAllTypes() const
+    {
+        // We only support exact class matches, because derived classes (e.g., instanced foliage) can store their
+        // geometry in derived-only data structures that aren't visible to the base class, so creating a proxy for them
+        // using the base class interface isn't meaningful.
+        std::map<UClass*, std::vector<UActorComponent*>> non_proxy_components;
+        TDerivedProxyComponentManager::forEachNonProxyComponentType([&non_proxy_components]<CComponent TComponent>() {
+            Std::insert(non_proxy_components, TComponent::StaticClass(), std::vector<UActorComponent*>());
+        });
+
+        std::vector<AActor*> actors = UnrealUtils::findActors(getPtr()->getWorld());
+        for (auto actor : actors) {
+            for (auto component : UnrealUtils::getComponents(actor)) {
+                if (!Std::contains(Unreal::getUnrealName(component), getProxyComponentNamePrefix())) {
+                    if (Std::containsKey(non_proxy_components, component->GetClass())) {
+                        non_proxy_components.at(component->GetClass()).push_back(component);
+                    }
+                }
+            }
+        }
+
+        return non_proxy_components;
+    }
+
+    // Called from initialize()
+    void initializeNonProxyComponentClassesForAllTypes()
+    {
+        TDerivedProxyComponentManager::forEachNonProxyComponentType([this]<CComponent TComponent>() {
+            initializeNonProxyComponentClass<TComponent>();
+        });
+    }
+
+    // Called from terminate()
+    void terminateNonProxyComponentClassesForAllTypes()
+    {
+        TDerivedProxyComponentManager::forEachNonProxyComponentType([this]<CComponent TComponent>() {
+            terminateNonProxyComponentClass<TComponent>();
+        });
+    }
+
+    // Called from initialize(), update(), and rebuild()
+    void requestCreateProxyIdsAndRegisterNonProxyComponentsForAllTypes(const std::map<UClass*, std::vector<UActorComponent*>>& non_proxy_components)
+    {
+        TDerivedProxyComponentManager::forEachNonProxyComponentType([this, &non_proxy_components]<CComponent TComponent>() {
+            requestCreateProxyIdsAndRegisterNonProxyComponents<TComponent>(non_proxy_components.at(TComponent::StaticClass()));
+        });
+    }
+
+    // Called from update()
+    void requestUnregisterNonProxyComponentsAndDestroyProxyIdsForAllTypes(const std::map<UClass*, std::vector<UActorComponent*>>& non_proxy_components)
+    {
+        TDerivedProxyComponentManager::forEachNonProxyComponentType([this, &non_proxy_components]<CComponent TComponent>() {
+            requestUnregisterNonProxyComponentsAndDestroyProxyIds<TComponent>(non_proxy_components.at(TComponent::StaticClass()));
+        });
+    }
+
+    // Called from terminate() and rebuild()
+    void unregisterNonProxyComponentsAndDestroyProxyIdsForAllTypes()
+    {
+        TDerivedProxyComponentManager::forEachNonProxyComponentType([this]<CComponent TComponent>() {
+            unregisterNonProxyComponentsAndDestroyProxyIds<TComponent>();
+        });
+    }
+
+    //
+    // Lifecycle functions. Called from the *ForAllTypes() functions above for each non-proxy component type. initializeNonProxyComponentClass<TComponent>()
+    // and terminateNonProxyComponentClass<TComponent>() add and remove bookkeeping for a non-proxy component type. The
+    // request*() functions incrementally register and unregister non-proxy components, and create and destroy their
+    // proxy IDs, to keep them in sync with the non-proxy components in the world. unregisterNonProxyComponentsAndDestroyProxyIds<TComponent>()
+    // unregisters all non-proxy components and destroys all proxy IDs immediately.
+    //
+
+    // Called from initializeNonProxyComponentClassesForAllTypes()
+    template <CComponent TComponent>
+    void initializeNonProxyComponentClass()
+    {
+        SP_ASSERT(!Std::containsKey(valid_non_proxy_component_descs_, TComponent::StaticClass()));
+        SP_ASSERT(!Std::containsKey(invalid_non_proxy_component_descs_, TComponent::StaticClass()));
+        Std::insert(valid_non_proxy_component_descs_, TComponent::StaticClass(), std::map<std::string, NonProxyComponentDesc>());
+        Std::insert(invalid_non_proxy_component_descs_, TComponent::StaticClass(), std::map<uint32_t, NonProxyComponentDesc>());
+    }
+
+    // Called from terminateNonProxyComponentClassesForAllTypes()
+    template <CComponent TComponent>
+    void terminateNonProxyComponentClass()
+    {
+        SP_ASSERT(Std::containsKey(valid_non_proxy_component_descs_, TComponent::StaticClass()));
+        SP_ASSERT(Std::containsKey(invalid_non_proxy_component_descs_, TComponent::StaticClass()));
+        SP_ASSERT(valid_non_proxy_component_descs_.at(TComponent::StaticClass()).empty());
+        SP_ASSERT(invalid_non_proxy_component_descs_.at(TComponent::StaticClass()).empty());
+        Std::remove(valid_non_proxy_component_descs_, TComponent::StaticClass());
+        Std::remove(invalid_non_proxy_component_descs_, TComponent::StaticClass());
+    }
+
+    // Called from requestCreateProxyIdsAndRegisterNonProxyComponentsForAllTypes(...)
+    template <CComponent TComponent>
+    void requestCreateProxyIdsAndRegisterNonProxyComponents(const std::vector<UActorComponent*>& non_proxy_components)
+    {
+        // We know from the call site that all non-proxy components are valid, of type TComponent (not a derived type), and are not proxy components.
+        SP_ASSERT(Std::all(
+            non_proxy_components |
+            std::views::transform([this](auto non_proxy_component) {
+                return
+                    Unreal::isValid(non_proxy_component) &&
+                    non_proxy_component->GetClass() == TComponent::StaticClass() &&
+                    !Std::contains(Unreal::getUnrealName(non_proxy_component), getProxyComponentNamePrefix()); })));
+
+        // We know from the call site that we have valid NonProxyComponentDescs for the type TComponent.
+        SP_ASSERT(Std::containsKey(valid_non_proxy_component_descs_, TComponent::StaticClass()));
+
+        // Get valid NonProxyComponentDescs for the type TComponent.
+        std::map<std::string, NonProxyComponentDesc>& valid_non_proxy_component_descs = valid_non_proxy_component_descs_.at(TComponent::StaticClass());
+
+        // Find non-proxy components to create proxy IDs for: present in the world, TDerivedProxyComponentManager thinks proxy IDs should be created, not yet registered.
+        auto non_proxy_components_to_create_proxy_ids_for = Std::toMap<std::string, TComponent*>(
+            non_proxy_components |
+            std::views::transform([](auto non_proxy_component) { return static_cast<TComponent*>(non_proxy_component); }) |
+            std::views::filter([this](auto non_proxy_component) { return getPtr()->shouldCreateProxyIdsForComponent(non_proxy_component); }) |
+            std::views::transform([this](auto non_proxy_component) { return std::make_pair(getLongComponentName(getPtr()->getWorld(), non_proxy_component), non_proxy_component); }) |
+            std::views::filter([&valid_non_proxy_component_descs](const auto& pair) {
+                const auto& [non_proxy_component_name, non_proxy_component] = pair; return !Std::containsKey(valid_non_proxy_component_descs, non_proxy_component_name); }));
+
+        // Create proxy IDs and register non-proxy components. This adds their descs to valid_non_proxy_component_descs_.
+        createProxyIdsAndRegisterNonProxyComponentsImpl(non_proxy_components_to_create_proxy_ids_for);
+    }
+
+    // Called from requestUnregisterNonProxyComponentsAndDestroyProxyIdsForAllTypes(...)
+    template <CComponent TComponent>
+    void requestUnregisterNonProxyComponentsAndDestroyProxyIds(const std::vector<UActorComponent*>& non_proxy_components)
+    {
+        // We know from the call site that all non-proxy components are valid, of type TComponent (not a derived type), and are not proxy components.
+        SP_ASSERT(Std::all(
+            non_proxy_components |
+            std::views::transform([this](auto non_proxy_component) {
+                return
+                    Unreal::isValid(non_proxy_component) &&
+                    non_proxy_component->GetClass() == TComponent::StaticClass() &&
+                    !Std::contains(Unreal::getUnrealName(non_proxy_component), getProxyComponentNamePrefix()); })));
+
+        // We know from the call site that we have valid and invalid NonProxyComponentDescs for the type TComponent.
+        SP_ASSERT(Std::containsKey(valid_non_proxy_component_descs_, TComponent::StaticClass()));
+        SP_ASSERT(Std::containsKey(invalid_non_proxy_component_descs_, TComponent::StaticClass()));
+
+        // Get valid and invalid NonProxyComponentDescs for the type TComponent.
+        std::map<std::string, NonProxyComponentDesc>& valid_non_proxy_component_descs = valid_non_proxy_component_descs_.at(TComponent::StaticClass());
+        std::map<uint32_t, NonProxyComponentDesc>& invalid_non_proxy_component_descs  = invalid_non_proxy_component_descs_.at(TComponent::StaticClass());
+
+        // Decrement frame counters for invalid non-proxy components.
+        decrementFrameCountersForInvalidNonProxyComponentsImpl<TComponent>();
+
+        // Find invalid non-proxy components to unregister: frame counter has reached zero.
+        auto non_proxy_component_ids_to_unregister = Std::toVector<uint32_t>(
+            invalid_non_proxy_component_descs |
+            std::views::filter([](const auto& pair) {
+                const auto& [invalid_non_proxy_component_id, invalid_non_proxy_component_desc] = pair; return invalid_non_proxy_component_desc.unregister_frame_counter_ == 0; }) |
+            std::views::transform([](const auto& pair) {
+                const auto& [invalid_non_proxy_component_id, invalid_non_proxy_component_desc] = pair; return invalid_non_proxy_component_id; }));
+
+        // Unregister non-proxy components. This removes their descs from invalid_non_proxy_component_descs_.
+        unregisterNonProxyComponentsImpl<TComponent>(non_proxy_component_ids_to_unregister);
+
+        // Find all non-proxy components present in the world.
+        auto non_proxy_components_in_world = Std::toMap<std::string, TComponent*>(
+            non_proxy_components |
+            std::views::transform([](auto non_proxy_component) { return static_cast<TComponent*>(non_proxy_component); }) |
+            std::views::transform([this](auto non_proxy_component) { return std::make_pair(getLongComponentName(getPtr()->getWorld(), non_proxy_component), non_proxy_component); }));
+
+        // Find valid non-proxy components to destroy proxy IDs for.
+        std::vector<std::string> non_proxy_component_names_to_destroy_proxy_ids_for;
+        for (auto& [valid_non_proxy_component_name, valid_non_proxy_component_desc] : valid_non_proxy_component_descs) {
+            if (!Std::containsKey(non_proxy_components_in_world, valid_non_proxy_component_name)) {
+                non_proxy_component_names_to_destroy_proxy_ids_for.push_back(valid_non_proxy_component_name);         // if the non-proxy component is missing from the world, then destroy
+            } else {
+                UActorComponent* non_proxy_component = Unreal::toPtr(valid_non_proxy_component_desc.component_);
+                if (!non_proxy_component) {
+                    non_proxy_component_names_to_destroy_proxy_ids_for.push_back(valid_non_proxy_component_name);     // if the non-proxy component is invalid, then destroy
+                } else {
+                    SP_ASSERT(non_proxy_component->GetClass() == TComponent::StaticClass());                        // if the non-proxy component is valid, then it must be of type TComponent because we static_cast below
+                    if (getPtr()->shouldDestroyProxyIdsForComponent(static_cast<TComponent*>(non_proxy_component))) {
+                        non_proxy_component_names_to_destroy_proxy_ids_for.push_back(valid_non_proxy_component_name); // if TDerivedProxyComponentManager thinks proxy IDs should be destroyed, then destroy
+                    }
+                }
+            }
+        }
+
+        // Destroy proxy IDs and invalidate non-proxy components. This moves their descs from valid_non_proxy_component_descs_ to invalid_non_proxy_component_descs_.
+        destroyProxyIdsAndInvalidateNonProxyComponentsImpl<TComponent>(non_proxy_component_names_to_destroy_proxy_ids_for);
+    }
+
+    // Called from unregisterNonProxyComponentsAndDestroyProxyIdsForAllTypes()
+    template <CComponent TComponent>
+    void unregisterNonProxyComponentsAndDestroyProxyIds()
+    {
+        // Despite the name, we destroy proxy IDs first and unregister non-proxy components second. This way, we can
+        // reuse destroyProxyIdsAndInvalidateNonProxyComponentsImpl<TComponent>(...) to move every desc into invalid_non_proxy_component_descs_,
+        // and then reuse unregisterNonProxyComponentsImpl<TComponent>(...) to unregister every invalid non-proxy
+        // component immediately, without waiting for unregister_delay_frames_ updates. Unregistering first wouldn't
+        // make sense, because unregistering calls TDerivedProxyComponentManager::flushProxyIds(...), which frees proxy
+        // IDs, and proxy IDs must remain allocated until their proxy components have been destroyed.
+
+        // We know from the call site that we have valid and invalid NonProxyComponentDescs for the type TComponent.
+        SP_ASSERT(Std::containsKey(valid_non_proxy_component_descs_, TComponent::StaticClass()));
+        SP_ASSERT(Std::containsKey(invalid_non_proxy_component_descs_, TComponent::StaticClass()));
+
+        // Get valid and invalid NonProxyComponentDescs for the type TComponent.
+        std::map<std::string, NonProxyComponentDesc>& valid_non_proxy_component_descs = valid_non_proxy_component_descs_.at(TComponent::StaticClass());
+        std::map<uint32_t, NonProxyComponentDesc>& invalid_non_proxy_component_descs  = invalid_non_proxy_component_descs_.at(TComponent::StaticClass());
+
+        // Find valid non-proxy components to destroy proxy IDs for: all.
+        auto non_proxy_component_names_to_destroy_proxy_ids_for = Std::toVector<std::string>(
+            valid_non_proxy_component_descs |
+            std::views::transform([](const auto& pair) { const auto& [valid_non_proxy_component_name, valid_non_proxy_component_desc] = pair; return valid_non_proxy_component_name; }));
+
+        // Destroy proxy IDs and invalidate non-proxy components. This moves their descs from valid_non_proxy_component_descs_ to invalid_non_proxy_component_descs_.
+        destroyProxyIdsAndInvalidateNonProxyComponentsImpl<TComponent>(non_proxy_component_names_to_destroy_proxy_ids_for);
+
+        // All non-proxy components should be invalid at this point.
+        SP_ASSERT(valid_non_proxy_component_descs.empty());
+
+        // Find invalid non-proxy components to unregister: all.
+        auto non_proxy_component_ids_to_unregister = Std::toVector<uint32_t>(
+            invalid_non_proxy_component_descs |
+            std::views::transform([](const auto& pair) { const auto& [invalid_non_proxy_component_id, invalid_non_proxy_component_desc] = pair; return invalid_non_proxy_component_id; }));
+
+        // Unregister non-proxy components. This removes their descs from invalid_non_proxy_component_descs_.
+        unregisterNonProxyComponentsImpl<TComponent>(non_proxy_component_ids_to_unregister);
+
+        // All non-proxy components should be unregistered at this point.
+        SP_ASSERT(invalid_non_proxy_component_descs.empty());
+    }
+
+    //
+    // Helper functions for the lifecycle functions above. Each function takes non-proxy components or non-proxy
+    // component IDs that have already been selected by the caller, performs one lifecycle step on each of them by
+    // calling into TDerivedProxyComponentManager through getPtr(), and updates our bookkeeping. The exception is decrementFrameCountersForInvalidNonProxyComponentsImpl<TComponent>(),
+    // which decrements the frame counter of every invalid non-proxy component, and doesn't call into TDerivedProxyComponentManager.
+    //
 
     template <CComponent TComponent>
-    void createAndRegisterProxyComponentsImpl(const std::map<std::string, TComponent*>& components)
+    void createProxyIdsAndRegisterNonProxyComponentsImpl(const std::map<std::string, TComponent*>& non_proxy_components)
     {
-        for (auto& [name, component] : components) {
-            if (Config::isInitialized() && Config::get<bool>("SP_CORE.MESH_PROXY_COMPONENT_MANAGER.VERBOSE")) {
-                SP_LOG("Creating component: ", name);
+        std::map<std::string, NonProxyComponentDesc>& valid_non_proxy_component_descs = valid_non_proxy_component_descs_.at(TComponent::StaticClass());
+
+        for (auto& [non_proxy_component_name, non_proxy_component] : non_proxy_components) {
+            if (Config::get<bool>("SP_CORE.PROXY_COMPONENT_MANAGER.VERBOSE")) {
+                SP_LOG("Creating proxy IDs for non-proxy component:");
+                for (auto& token : Std::tokenize(non_proxy_component_name, ":")) {
+                    SP_LOG("    ", token);
+                }
             }
 
-            uint32_t proxy_component_desc_id = getId(proxy_component_desc_id_initial_guess_, proxy_component_desc_ids_);
-            proxy_component_desc_id_initial_guess_ = proxy_component_desc_id + 1;
+            SP_ASSERT(!Std::containsKey(valid_non_proxy_component_descs, non_proxy_component_name));
 
-            std::string proxy_component_name = getProxyComponentName(proxy_component_desc_id);
+            uint32_t non_proxy_component_id = getNonProxyComponentId();
+            SP_ASSERT(!non_proxy_component_ids_.contains(non_proxy_component_id));
 
-            SP_ASSERT(!proxy_component_desc_ids_.contains(proxy_component_desc_id));
-            SP_ASSERT(!Std::containsKey(name_to_proxy_component_desc_map_, name));
+            NonProxyComponentDesc non_proxy_component_desc;
+            non_proxy_component_desc.id_                   = non_proxy_component_id;
+            non_proxy_component_desc.name_                 = non_proxy_component_name;
+            non_proxy_component_desc.component_            = non_proxy_component;
+            non_proxy_component_desc.proxy_component_data_ = getPtr()->createProxyIds(non_proxy_component_id, non_proxy_component);
 
-            TComponent* proxy_component = createComponent<TComponent>(getPtr()->getOwner(), component, proxy_component_name);
-            SP_ASSERT(proxy_component);
-
-            if (Config::isInitialized() && Config::get<bool>("SP_CORE.MESH_PROXY_COMPONENT_MANAGER.VERBOSE")) {
-                SP_LOG("Registering component: ", name);
-            }
-
-            TDerivedProxyComponentData* derived_proxy_component_data = getPtr()->registerProxyComponent(proxy_component, component);
-
-            ProxyComponentDesc proxy_component_desc;
-            proxy_component_desc.id_ = proxy_component_desc_id;
-            proxy_component_desc.name_ = name;
-            proxy_component_desc.proxy_component_ = proxy_component;
-            proxy_component_desc.component_ = component;
-            proxy_component_desc.derived_proxy_component_data_ = derived_proxy_component_data;
-
-            Std::insert(proxy_component_desc_ids_, proxy_component_desc_id);
-            Std::insert(name_to_proxy_component_desc_map_, name, std::move(proxy_component_desc));
+            Std::insert(non_proxy_component_ids_, non_proxy_component_id);
+            Std::insert(valid_non_proxy_component_descs, non_proxy_component_name, std::move(non_proxy_component_desc));
         }
     }
 
-    void decrementFrameCountersForMarkedProxyComponentsImpl(const std::vector<std::string>& component_names)
+    template <CComponent TComponent>
+    void decrementFrameCountersForInvalidNonProxyComponentsImpl()
     {
-        for (auto& name : component_names) {
-            ProxyComponentDesc& proxy_component_desc = name_to_proxy_component_desc_map_.at(name);
-            SP_ASSERT(proxy_component_desc.mark_as_unregistered_);
-            SP_ASSERT(proxy_component_desc.unregister_frame_counter_ >= 1);
-            proxy_component_desc.unregister_frame_counter_--;
+        std::map<uint32_t, NonProxyComponentDesc>& invalid_non_proxy_component_descs = invalid_non_proxy_component_descs_.at(TComponent::StaticClass());
+
+        for (auto& [invalid_non_proxy_component_id, invalid_non_proxy_component_desc] : invalid_non_proxy_component_descs) {
+            SP_ASSERT(invalid_non_proxy_component_desc.unregister_frame_counter_ >= 1);
+            invalid_non_proxy_component_desc.unregister_frame_counter_--;
         }
     }
 
-    void markAsUnregisteredAndDestroyProxyComponentsImpl(const std::vector<std::string>& component_names)
+    template <CComponent TComponent>
+    void destroyProxyIdsAndInvalidateNonProxyComponentsImpl(const std::vector<std::string>& non_proxy_component_names)
     {
-        for (auto& name : component_names) {
-            SP_ASSERT(Std::containsKey(name_to_proxy_component_desc_map_, name));
+        std::map<std::string, NonProxyComponentDesc>& valid_non_proxy_component_descs = valid_non_proxy_component_descs_.at(TComponent::StaticClass());
+        std::map<uint32_t, NonProxyComponentDesc>& invalid_non_proxy_component_descs  = invalid_non_proxy_component_descs_.at(TComponent::StaticClass());
 
-            ProxyComponentDesc& proxy_component_desc = name_to_proxy_component_desc_map_.at(name);
-            SP_ASSERT(!proxy_component_desc.mark_as_unregistered_);
-
-            if (Config::isInitialized() && Config::get<bool>("SP_CORE.PROXY_COMPONENT_MANAGER.VERBOSE")) {
-                SP_LOG("Marking component as unregistered and invalidating: ", name);
+        for (auto& non_proxy_component_name : non_proxy_component_names) {
+            if (Config::get<bool>("SP_CORE.PROXY_COMPONENT_MANAGER.VERBOSE")) {
+                SP_LOG("Destroying proxy IDs for non-proxy component:");
+                for (auto& token : Std::tokenize(non_proxy_component_name, ":")) {
+                    SP_LOG("    ", token);
+                }
             }
-            proxy_component_desc.mark_as_unregistered_ = true;
-            proxy_component_desc.unregister_frame_counter_ = unregister_delay_frames_;
-            proxy_component_desc.component_ = nullptr;
 
-            getPtr()->invalidateProxyComponent(proxy_component_desc.derived_proxy_component_data_);
+            SP_ASSERT(Std::containsKey(valid_non_proxy_component_descs, non_proxy_component_name));
 
-            if (Config::isInitialized() && Config::get<bool>("SP_CORE.PROXY_COMPONENT_MANAGER.VERBOSE")) {
-                SP_LOG("Destroying component: ", name);
+            // We move the non-proxy component desc out of valid_non_proxy_component_descs_ and into invalid_non_proxy_component_descs_.
+            // This way, if a non-proxy component is removed and then re-added (e.g., if it is hidden and then shown
+            // again), new proxy components can be created for it immediately, without needing to wait for it to be
+            // unregistered.
+            NonProxyComponentDesc non_proxy_component_desc = std::move(valid_non_proxy_component_descs.at(non_proxy_component_name));
+            Std::remove(valid_non_proxy_component_descs, non_proxy_component_name);
+
+            non_proxy_component_desc.unregister_frame_counter_ = unregister_delay_frames_;
+            non_proxy_component_desc.component_                = nullptr;
+
+            // TComponent can't be deduced from the arguments, because the non-proxy component might already be destroyed.
+            getPtr()->template destroyProxyIds<TComponent>(non_proxy_component_desc.id_, &non_proxy_component_desc.proxy_component_data_);
+
+            uint32_t non_proxy_component_id = non_proxy_component_desc.id_;
+            Std::insert(invalid_non_proxy_component_descs, non_proxy_component_id, std::move(non_proxy_component_desc));
+
+            // If unregister_delay_frames_ is 0, then there is no need to delay unregistering, e.g., because rendering
+            // is single-buffered, so we unregister immediately.
+            if (unregister_delay_frames_ == 0) {
+                unregisterNonProxyComponentsImpl<TComponent>({non_proxy_component_id});
             }
-            destroyComponent(proxy_component_desc.proxy_component_);
-            proxy_component_desc.proxy_component_ = nullptr;
         }
     }
 
-    void unregisterProxyComponentsImpl(const std::vector<std::string>& component_names)
+    template <CComponent TComponent>
+    void unregisterNonProxyComponentsImpl(const std::vector<uint32_t>& invalid_non_proxy_component_ids)
     {
-        for (auto& name : component_names) {
-            if (Config::isInitialized() && Config::get<bool>("SP_CORE.PROXY_COMPONENT_MANAGER.VERBOSE")) {
-                SP_LOG("Unregistering component: ", name);
+        std::map<uint32_t, NonProxyComponentDesc>& invalid_non_proxy_component_descs = invalid_non_proxy_component_descs_.at(TComponent::StaticClass());
+
+        for (auto invalid_non_proxy_component_id : invalid_non_proxy_component_ids) {
+            SP_ASSERT(non_proxy_component_ids_.contains(invalid_non_proxy_component_id));
+            SP_ASSERT(Std::containsKey(invalid_non_proxy_component_descs, invalid_non_proxy_component_id));
+
+            NonProxyComponentDesc invalid_non_proxy_component_desc = std::move(invalid_non_proxy_component_descs.at(invalid_non_proxy_component_id));
+
+            if (Config::get<bool>("SP_CORE.PROXY_COMPONENT_MANAGER.VERBOSE")) {
+                SP_LOG("Unregistering non-proxy component:");
+                for (auto& token : Std::tokenize(invalid_non_proxy_component_desc.name_, ":")) {
+                    SP_LOG("    ", token);
+                }
             }
 
-            ProxyComponentDesc proxy_component_desc = name_to_proxy_component_desc_map_.at(name);
-            uint32_t proxy_component_desc_id = proxy_component_desc.id_;
+            getPtr()->flushProxyIds(&invalid_non_proxy_component_desc.proxy_component_data_);
 
-            SP_ASSERT(proxy_component_desc_ids_.contains(proxy_component_desc_id));
-            SP_ASSERT(Std::containsKey(name_to_proxy_component_desc_map_, name));
-
-            getPtr()->unregisterProxyComponent(proxy_component_desc.derived_proxy_component_data_);
-
-            Std::remove(proxy_component_desc_ids_, proxy_component_desc_id);
-            Std::remove(name_to_proxy_component_desc_map_, name);
+            Std::remove(non_proxy_component_ids_, invalid_non_proxy_component_id);
+            Std::remove(invalid_non_proxy_component_descs, invalid_non_proxy_component_id);
         }
     }
 
-    std::string getManagerName()
+    std::string getManagerName() const
     {
         AActor* actor = getPtr()->getOwner();
         SP_ASSERT(actor);
-        return Unreal::toStdString(actor->GetName());
+        return Unreal::getUnrealName(actor);
     }
 
-    std::string getProxyComponentName(uint32_t id)
+    uint32_t getNonProxyComponentId()
     {
-        #if BOOST_COMP_MSVC
-            return "__SP_PROXY_COMPONENT_" + getManagerName() + "_" + std::format("{:#018x}", id) + "__";
-        #elif BOOST_COMP_CLANG
-            return "__SP_PROXY_COMPONENT_" + getManagerName() + "_" + (boost::format("0x%016x")%id).str() + "__";
-        #else
-            #error
-        #endif
+        uint32_t non_proxy_component_id = getId(non_proxy_component_id_initial_guess_, non_proxy_component_ids_);
+        non_proxy_component_id_initial_guess_ = non_proxy_component_id + 1;
+        return non_proxy_component_id;
     }
+
+    TDerivedProxyComponentManager* getPtr() { return static_cast<TDerivedProxyComponentManager*>(this); }
+    const TDerivedProxyComponentManager* getPtr() const { return static_cast<const TDerivedProxyComponentManager*>(this); }
+
+    // Proxy component names begin with this prefix, so they can be distinguished from non-proxy components. Called from
+    // getNonProxyComponentsForAllTypes(), requestCreateProxyIdsAndRegisterNonProxyComponents<TComponent>(...),
+    // requestUnregisterNonProxyComponentsAndDestroyProxyIds<TComponent>(...), and getProxyComponentLongNamePrefix(...).
+    static std::string getProxyComponentNamePrefix() { return "__SP_PROXY_COMPONENT__"; }
 
     static std::string getLongComponentName(const UWorld* world, const UActorComponent* component)
     {
@@ -329,53 +661,24 @@ private:
         SP_ASSERT(component);
 
         bool include_actor_stable_name = true;
-        bool include_actor_unreal_name = true;
-        std::string actor_and_component_name = UnrealUtils::getStableName(component, include_actor_stable_name, include_actor_unreal_name);
+        bool include_actor_unreal_id = true;
+        std::string actor_and_component_name = UnrealUtils::getStableName(component, include_actor_stable_name, include_actor_unreal_id);
 
         return Unreal::toStdString(world->GetPathName()) + ":" + actor_and_component_name + ":" + Std::toString(component->GetUniqueID()) + ":" + Std::toStringFromPtr(component);
     }
 
-    template <CComponent TComponent>
-    static std::vector<TComponent*> getComponents(const std::vector<AActor*>& actors)
-    {
-        std::vector<TComponent*> components;
-        for (auto actor : actors) {
-            std::vector<TComponent*> components_for_actor = UnrealUtils::getComponentsByType<TComponent>(actor);
-            components.insert(components.end(), components_for_actor.begin(), components_for_actor.end());
-        }
-        return components;
-    }
+    // Valid descs are keyed by non-proxy component name, because we need to query them by name when comparing against
+    // the non-proxy components in the world. Invalid descs are keyed by non-proxy component ID, because names aren't
+    // unique among invalid descs, e.g., if a non-proxy component is hidden, shown, and hidden again within unregister_delay_frames_
+    // updates, and any invalid desc has already been assigned an ID which we can use for querying.
+    std::map<UClass*, std::map<std::string, NonProxyComponentDesc>> valid_non_proxy_component_descs_;
+    std::map<UClass*, std::map<uint32_t, NonProxyComponentDesc>> invalid_non_proxy_component_descs_;
+    std::set<uint32_t> non_proxy_component_ids_;
 
-    template <CNonSceneComponent TNonSceneComponent>
-    static TNonSceneComponent* createComponent(UObject* owner, TNonSceneComponent* component, const std::string& name)
-    {
-        return UnrealUtils::createComponentOutsideOwnerConstructor<TNonSceneComponent>(owner, name);
-    }
+    uint32_t non_proxy_component_id_initial_guess_ = 1;
 
-    template <CSceneComponent TSceneComponent>
-    static TSceneComponent* createComponent(UObject* owner, TSceneComponent* component, const std::string& name)
-    {
-        return UnrealUtils::createSceneComponentOutsideOwnerConstructor<TSceneComponent>(owner, component, name);
-    }
+    inline static constexpr int s_default_unregister_delay_frames_ = 3;
+    int unregister_delay_frames_ = s_default_unregister_delay_frames_;
 
-    template <CComponent TComponent>
-    void destroyProxyComponentsImpl(const std::vector<TComponent*>& components)
-    {
-        for (auto component : components) {
-            if (Config::isInitialized() && Config::get<bool>("SP_CORE.PROXY_COMPONENT_MANAGER.VERBOSE")) {
-                SP_LOG("Destroying component: ", getLongComponentName(getPtr()->getWorld(), component));
-            }
-            destroyComponent(component);
-        }
-    }
-
-    static void destroyComponent(UActorComponent* component)
-    {
-        UnrealUtils::destroyComponentOutsideOwnerConstructor(component);
-    }
-
-    std::map<std::string, ProxyComponentDesc> name_to_proxy_component_desc_map_;
-    std::set<uint32_t> proxy_component_desc_ids_;
-    uint32_t proxy_component_desc_id_initial_guess_ = 1;
-    int unregister_delay_frames_ = 3;
+    bool initialized_ = false;
 };

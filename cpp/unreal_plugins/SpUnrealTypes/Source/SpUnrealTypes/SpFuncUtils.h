@@ -9,7 +9,7 @@
 
 #include <Containers/UnrealString.h> // FString
 #include <CoreGlobals.h>             // GWarn
-#include <HAL/Platform.h>            // int64, TCHAR, uint32
+#include <HAL/Platform.h>            // TCHAR, uint32
 #include <Kismet/BlueprintFunctionLibrary.h>
 #include <Misc/FeedbackContext.h>    // FFeedbackContext
 #include <UObject/Class.h>           // UScriptStruct
@@ -24,37 +24,26 @@
 
 #include "SpFuncUtils.generated.h"
 
+//
+// USpFuncUtils mimics python/spear/utils/func_utils.py and is unrelated to SpFuncs. It provides conversion helpers for
+// func_utils.py and editor_utils.py when they run inside the editor's Python environment.
+//
+
 UCLASS()
 class USpFuncUtils : public UBlueprintFunctionLibrary
 {
     GENERATED_BODY()
 public:
     UFUNCTION(BlueprintCallable, Category="SPEAR")
-    static int64 ToHandleFromObject(UObject* Object) // uint64 not supported for BlueprintCallable
-    {
-        return reinterpret_cast<int64>(Object);
-    }
-
-    UFUNCTION(BlueprintCallable, Category="SPEAR")
-    static UObject* ToObjectFromHandle(int64 Handle) // uint64 not supported for BlueprintCallable
-    {
-        UObject* uobject = reinterpret_cast<UObject*>(Handle);
-        if (uobject) {
-            SP_ASSERT(Unreal::isValid(uobject));
-        }
-        return uobject;
-    }
-
-    UFUNCTION(BlueprintCallable, Category="SPEAR")
     static FString ToStringFromObject(UObject* Object)
     {
-        return Unreal::toFString(Unreal::toStringFromPtr(Object));
+        return Unreal::toFString(UnrealUtils::toStringFromPtr(Object));
     }
 
     UFUNCTION(BlueprintCallable, Category="SPEAR")
     static UObject* ToObjectFromString(FString String)
     {
-        UObject* uobject = Unreal::toPtrFromString<UObject>(Unreal::toStdString(String));
+        UObject* uobject = UnrealUtils::toPtrFromString<UObject>(Unreal::toStdString(String));
         return uobject;
     }
 
@@ -77,7 +66,7 @@ public:
             nullptr,                        // OwnerObject
             EPropertyPortFlags::PPF_None,   // PortFlags
             GWarn,                          // ErrorText (GWarn is an FFeedbackContext*, so <Misc/FeedbackContext.h> is needed for the implicit conversion to FOutputDevice*)
-            ScriptStruct->GetName());       // StructName
+            ScriptStruct->GetName());       // StructName (passed to UE, so use GetName() instead of Unreal::getUnrealName(...))
         SP_ASSERT(result);
 
         FString json_string = Unreal::toFString(UnrealUtils::getObjectPropertiesAsString(struct_data.data(), ScriptStruct));

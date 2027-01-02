@@ -9,6 +9,7 @@
 #include <Engine/EngineTypes.h>          // EEndPlayReason
 #include <GameFramework/PlayerController.h>
 #include <UObject/ObjectMacros.h>        // GENERATED_BODY, UCLASS, UPROPERTY
+#include <UObject/ObjectPtr.h>           // TObjectPtr
 
 #include "SpPlayerController.generated.h"
 
@@ -29,8 +30,8 @@ public:
 private:
     void applicationActivationStateChangedHandler(bool active);
 
-    UPROPERTY(VisibleAnywhere, Category="SPEAR")
-    USpUserInputComponent* SpUserInputComponent = nullptr;
+    UPROPERTY(Transient, VisibleAnywhere, Category="SPEAR")
+    TObjectPtr<USpUserInputComponent> SpUserInputComponent = nullptr;
 
     FDelegateHandle application_activation_state_changed_handle_;
 };

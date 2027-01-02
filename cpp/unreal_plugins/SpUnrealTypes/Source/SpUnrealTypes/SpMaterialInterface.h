@@ -8,11 +8,11 @@
 #include <Engine/World.h>
 #include <HAL/Platform.h>                 // uint8
 #include <Kismet/BlueprintFunctionLibrary.h>
-#include <MaterialShaderPrecompileMode.h> // EMaterialShaderPrecompileMode
 #include <Materials/MaterialInterface.h>  // UMaterialInterface
+#include <MaterialShaderPrecompileMode.h> // EMaterialShaderPrecompileMode
+#include <UObject/Object.h>
 #include <UObject/ObjectMacros.h>         // GENERATED_BODY, UCLASS, UENUM, UFUNCTION
 
-#include "SpCore/Assert.h"
 #include "SpCore/Unreal.h"
 
 #include "SpMaterialInterface.generated.h"
@@ -36,10 +36,10 @@ class USpMaterialInterface : public UBlueprintFunctionLibrary
     GENERATED_BODY()
 public:
 
-    UFUNCTION(BlueprintCallable, Category="SPEAR")
-    static void SubmitRemainingJobsForWorld(UWorld* World, ESpMaterialShaderPrecompileMode CompileMode)
+    UFUNCTION(BlueprintCallable, Category="SPEAR", meta=(WorldContext="WorldContextObject"))
+    static void SubmitRemainingJobsForWorld(UObject* WorldContextObject, ESpMaterialShaderPrecompileMode CompileMode)
     {
-        SP_ASSERT(World);
-        UMaterialInterface::SubmitRemainingJobsForWorld(World, Unreal::getEnumValueAs<EMaterialShaderPrecompileMode>(CompileMode));
+        UWorld* world = Unreal::getWorld(WorldContextObject);
+        UMaterialInterface::SubmitRemainingJobsForWorld(world, Unreal::getEnumValueAs<EMaterialShaderPrecompileMode>(CompileMode));
     }
 };

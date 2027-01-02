@@ -17,7 +17,7 @@ parser.add_argument("--unreal-engine-dir", required=True)
 parser.add_argument("--skip-cook-default-maps", action="store_true")
 parser.add_argument("--cook-dirs", nargs="*")
 parser.add_argument("--cook-maps", nargs="*")
-parser.add_argument("--build-dir", default=os.path.realpath(os.path.join(os.path.dirname(__file__), "BUILD")))
+parser.add_argument("--build-dir", default=spear.path.realpath(os.path.dirname(__file__), "BUILD"))
 args, unknown_args = parser.parse_known_args() # get unknown args to pass to RunUAT
 
 assert args.build_config in ["Debug", "DebugGame", "Development", "Shipping", "Test"]
@@ -26,9 +26,9 @@ assert os.path.exists(args.unreal_engine_dir)
 
 if __name__ == "__main__":
 
-    repo_dir           = os.path.realpath(os.path.join(args.build_dir, "spear"))
-    unreal_project_dir = os.path.realpath(os.path.join(repo_dir, "cpp", "unreal_projects", "SpearSim"))
-    uproject           = os.path.realpath(os.path.join(unreal_project_dir, "SpearSim.uproject"))
+    repo_dir           = spear.path.realpath(args.build_dir, "spear")
+    unreal_project_dir = spear.path.realpath(repo_dir, "cpp", "unreal_projects", "SpearSim")
+    uproject           = spear.path.realpath(unreal_project_dir, "SpearSim.uproject")
 
     spear.tools.validate_build_environment()
 
@@ -36,22 +36,25 @@ if __name__ == "__main__":
 
     # set various platform-specific variables that we use throughout our build procedure
     if sys.platform == "win32":
-        archive_dir           = os.path.realpath(os.path.join(args.build_dir, f"SpearSim-{target_platform}-{args.build_config}-Unsigned"))
-        run_uat_platform_args = ""
-        unreal_tmp_dir        = ""
+        archive_dir           = spear.path.realpath(args.build_dir, f"SpearSim-{target_platform}-{args.build_config}-Unsigned")
+        run_uat_platform_args = []
+        unreal_tmp_dir        = None
 
     elif sys.platform == "darwin":
-        archive_dir           = os.path.realpath(os.path.join(args.build_dir, f"SpearSim-{target_platform}-{args.build_config}-Unsigned"))
-        run_uat_platform_args = "-specifiedarchitecture=arm64+x86_64"
+        archive_dir           = spear.path.realpath(args.build_dir, f"SpearSim-{target_platform}-{args.build_config}-Unsigned")
+        run_uat_platform_args = ["-specifiedarchitecture=arm64+x86_64"]
+        # We don't use spear.path.realpath(...) here, because we want to remove the directory at this path, not
+        # the directory it points to if it is a symlink.
         unreal_tmp_dir        = os.path.expanduser(os.path.join("~", "Library", "Preferences", "Unreal Engine", "SpearSimEditor"))
 
     elif sys.platform == "linux":
-        archive_dir           = os.path.realpath(os.path.join(args.build_dir, f"SpearSim-{target_platform}-{args.build_config}"))
-        run_uat_platform_args = ""
-        unreal_tmp_dir        = ""
+        archive_dir           = spear.path.realpath(args.build_dir, f"SpearSim-{target_platform}-{args.build_config}")
+        run_uat_platform_args = []
+        unreal_tmp_dir        = None
 
     else:
         assert False
+
 
     if os.path.exists(archive_dir):
         spear.log("Archive directory exists, removing: ", archive_dir)
@@ -63,7 +66,7 @@ if __name__ == "__main__":
     #     'path/to/previous/build/Some.uasset'. Attempt result was '../../../../../../path/to/previous/build/path/to/previous/build/Some', but the
     #     path contains illegal characters '.'
 
-    if os.path.exists(unreal_tmp_dir):
+    if unreal_tmp_dir is not None and os.path.exists(unreal_tmp_dir):
         spear.log("Unreal Engine cache directory exists, removing: ", unreal_tmp_dir)
         shutil.rmtree(unreal_tmp_dir, ignore_errors=True)
 
@@ -72,16 +75,16 @@ if __name__ == "__main__":
 
     if sys.platform == "win32":
 
-        bootstrap_bin = os.path.realpath(os.path.join(args.unreal_engine_dir, "Engine", "Binaries", "Win64", "BootstrapPackagedGame-Win64-Shipping.exe"))
-        bootstrap_backup_bin = os.path.realpath(os.path.join(args.unreal_engine_dir, "Engine", "Binaries", "Win64", "BootstrapPackagedGame-Win64-Shipping.backup.exe"))
+        bootstrap_bin = spear.path.realpath(args.unreal_engine_dir, "Engine", "Binaries", "Win64", "BootstrapPackagedGame-Win64-Shipping.exe")
+        bootstrap_backup_bin = spear.path.realpath(args.unreal_engine_dir, "Engine", "Binaries", "Win64", "BootstrapPackagedGame-Win64-Shipping.backup.exe")
 
         spear.log("Determining if file has any signatures: ", bootstrap_bin)
 
         # verify
         cmd = ["signtool", "verify", "/a", "/pa", "/all", "/v", bootstrap_bin]
-        spear.log("Executing: ", " ".join(cmd))
-        ps = subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True)
+        ps = spear.tools.popen_cmd(cmd=cmd, stdout=subprocess.PIPE, text=True)
 
+        # we don't check the return code, because signtool returns a non-zero return code if the file isn't signed
         num_signatures = None
         for line in ps.stdout:
             spear.log_no_prefix(line)
@@ -92,20 +95,19 @@ if __name__ == "__main__":
         assert num_signatures is not None
 
         if num_signatures > 0:
-            spear.log("File already has one ore more signatures, creating backup: ", bootstrap_backup_bin)
+            spear.log("File already has one or more signatures, creating backup: ", bootstrap_backup_bin)
             shutil.copy(bootstrap_bin, bootstrap_backup_bin)
 
             spear.log("Removing all signatures from file: ", bootstrap_bin)
             cmd = ["signtool", "remove", "/s", "/v", bootstrap_bin]
-            spear.log("Executing: ", " ".join(cmd))
-            subprocess.run(cmd, check=True)
+            spear.tools.run_cmd(cmd=cmd)
             spear.log("Removed all signatures, proceeding...")
         else:
             spear.log("File has no signatures, proceeding...")
 
     # assemble dirs to cook
     cook_dirs = args.cook_dirs if args.cook_dirs is not None else []
-    cook_dir_args = [ f"-cookdir={os.path.join(unreal_project_dir, cook_dir)}" for cook_dir in cook_dirs ]
+    cook_dir_args = [ f"-cookdir={spear.tools.normalize_unreal_cmd_path(path=os.path.join(unreal_project_dir, cook_dir))}" for cook_dir in cook_dirs ]
 
     # assemble maps to cook
     cook_maps = []
@@ -121,7 +123,7 @@ if __name__ == "__main__":
 
     run_uat_args = [
         "BuildCookRun",
-        f"-project={uproject}",
+        f"-project={spear.tools.normalize_unreal_cmd_path(path=uproject)}",
         "-target=SpearSim",
         "-build",   # build C++ executable
         "-cook",    # prepare cross-platform content for a specific platform (e.g., compile shaders)
@@ -131,8 +133,8 @@ if __name__ == "__main__":
         "-pak",     # generate a pak file for cooked content and configure executable so it can load pak files
         f"-targetplatform={target_platform}",
         f"-clientconfig={args.build_config}",
-        f"-archivedirectory={archive_dir}",
-        run_uat_platform_args] + \
+        f"-archivedirectory={spear.tools.normalize_unreal_cmd_path(path=archive_dir)}"] + \
+        run_uat_platform_args + \
         unknown_args + \
         cook_args
 
@@ -143,7 +145,7 @@ if __name__ == "__main__":
     #     Warning: Unable to generate long package name for path/to/previous/build/Some.uasset because FilenameToLongPackageName failed to convert
     #     'path/to/previous/build/Some.uasset'. Attempt result was '../../../../../../path/to/previous/build/path/to/previous/build/Some', but the
     #     path contains illegal characters '.'
-    if os.path.exists(unreal_tmp_dir):
+    if unreal_tmp_dir is not None and os.path.exists(unreal_tmp_dir):
         spear.log("Unreal Engine cache directory exists, removing: ", unreal_tmp_dir)
         shutil.rmtree(unreal_tmp_dir, ignore_errors=True)
 

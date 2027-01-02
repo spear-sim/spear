@@ -5,39 +5,14 @@
 
 #pragma once
 
-#include <string>
-#include <vector>
-
-#include <boost/predef.h> // BOOST_OS_LINUX, BOOST_OS_WINDOWS
-
-#include <Containers/Array.h>        // TArray
 #include <Containers/UnrealString.h> // FString
-#include <DynamicRHI.h>              // GDynamicRHI, RHIGetInterfaceType
-#include <HAL/IConsoleManager.h>     // IConsoleManager, IConsoleVariable
-#include <HAL/Platform.h>            // int32, uint32, uint64
+#include <DynamicRHI.h>              // GDynamicRHI, RHIGetMemoryStats
+#include <HAL/Platform.h>            // uint64
 #include <Kismet/BlueprintFunctionLibrary.h>
-#include <RHIDefinitions.h>          // ERHIInterfaceType
-#include <RHIStats.h>                // FD3DMemoryStats
-#include <Templates/RefCounting.h>   // TRefCountPtr
+#include <RHIStats.h>                // FRHIMemoryStats
 #include <UObject/ObjectMacros.h>    // GENERATED_BODY, UCLASS, UFUNCTION, UPROPERTY, USTRUCT
 
 #include "SpCore/Assert.h"
-#include "SpCore/Std.h"
-#include "SpCore/Unreal.h"
-
-#if BOOST_OS_WINDOWS
-    #include <ID3D11DynamicRHI.h> // ID3D11DynamicRHI, GetID3D11DynamicRHI
-    #include <ID3D12DynamicRHI.h> // ID3D12DynamicRHI, GetID3D12DynamicRHI, FD3D12MinimalAdapterDesc
-    #include <DXGIUtilities.h>    // UE::DXGIUtilities::GetD3DMemoryStats, FD3DMemoryStats
-#endif
-
-#if BOOST_OS_WINDOWS || BOOST_OS_LINUX
-    #include <ranges> // std::views::transform
-
-    #include <IVulkanDynamicRHI.h> // GetIVulkanDynamicRHI, IVulkanDynamicRHI, VkExtensionProperties, VkPhysicalDevice,
-                                   // VkPhysicalDeviceMemoryBudgetPropertiesEXT, VkPhysicalDeviceMemoryProperties2,
-                                   // VK_EXT_MEMORY_BUDGET_EXTENSION_NAME, VK_MEMORY_HEAP_DEVICE_LOCAL_BIT
-#endif
 
 #include "SpDynamicRHI.generated.h"
 
@@ -94,7 +69,7 @@ public:
     static FString GetName()
     {
         SP_ASSERT(GDynamicRHI);
-        return GDynamicRHI->GetName();
+        return GDynamicRHI->GetName(); // returns const TCHAR* (e.g., "D3D12"), not an FName, so there is no need to use Unreal::getUnrealName(...)
     }
 
     UFUNCTION()

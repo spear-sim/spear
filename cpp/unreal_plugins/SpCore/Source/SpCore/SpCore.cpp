@@ -11,24 +11,32 @@
 #include <map>
 #include <string>
 
-#include <CoreGlobals.h>                 // GConfig, GEditorIni, GEngineIni, GGameIni, GGameUserSettingsIni, GInputIni
+#include <CoreGlobals.h>                 // GConfig, GEngineIni, GGameIni, GInputIni, GScalabilityIni, etc
 #include <Delegates/IDelegateInstance.h> // FDelegateHandle
+#include <HAL/Platform.h>                // PLATFORM_DESKTOP
 #include <HAL/PlatformMisc.h>            // FPlatformMisc
+#include <Interfaces/IPluginManager.h>   // IPlugin
 #include <Misc/ConfigCacheIni.h>         // GConfig
 #include <Misc/CoreDelegates.h>          // FCoreDelegates
-#include <Modules/ModuleManager.h>       // FDefaultGameModuleImpl, FDefaultModuleImpl, IMPLEMENT_GAME_MODULE, IMPLEMENT_MODULE
+#include <Misc/Paths.h>
+#include <Modules/ModuleManager.h>       // IMPLEMENT_MODULE
+#include <ShaderCore.h>                  // AddShaderSourceDirectoryMapping, AddShaderSourceSharedVirtualDirectory, AllShaderSourceDirectoryMappings
+#include <Templates/SharedPointer.h>     // TSharedPtr
 
 // Unreal classes to register
 #include <AssetRegistry/IAssetRegistry.h>
 #include <Engine/LocalPlayer.h>
 #include <Engine/World.h>
 
+#include "SpCore/Assert.h"
 #include "SpCore/Config.h"
 #include "SpCore/Log.h"
 #include "SpCore/OutputLog.h"
+#include "SpCore/Platform.h"
 #include "SpCore/SharedMemory.h"
 #include "SpCore/Unreal.h"
 #include "SpCore/UnrealClassRegistry.h"
+#include "SpCore/UnrealUtils.h"
 
 void SpCore::StartupModule()
 {
@@ -38,6 +46,7 @@ void SpCore::StartupModule()
 
     requestWaitForKeyboardInput(); // no need to undo in ShutdownModule()
     requestInitializeIniConfigs(); // no need to undo in ShutdownModule()
+    requestInitializeShaderSourceDirectoryMapping(); // no need to undo in ShutdownModule()
 
     registerClasses();
     OutputLog::requestInitialize();
@@ -69,23 +78,30 @@ void SpCore::postEngineInitHandler()
 {
     SP_LOG_CURRENT_FUNCTION();
 
-    // This can't happen in StartupModule() because if we re-open a SPEAR project in the editor, then
-    // StartupModule() will get called again before the first ShutdownModule() gets called.
-    initializeSharedMemory(); 
+    // These can't happen in StartupModule() because if we re-open a SPEAR project in the editor, then
+    // StartupModule() will get called again before the first ShutdownModule() gets called. Platform must be
+    // initialized before shared memory, because the shared memory fence uses Platform::getApplicationInstanceKey().
+    Platform::initialize();
+    initializeSharedMemory();
+
+    // This must happen after engine initialization so all UStructs from modules in the Default loading phase
+    // (or earlier) are loaded.
+    UnrealUtils::initialize();
 }
 
 void SpCore::enginePreExitHandler()
 {
     SP_LOG_CURRENT_FUNCTION();
 
-    // See above.
+    UnrealUtils::terminate();
     terminateSharedMemory();
+    Platform::terminate();
 }
 
 void SpCore::requestWaitForKeyboardInput() const
 {
     // Wait for keyboard input, which is useful when attempting to attach a debugger to the running executable.
-    if (Config::isInitialized() && Config::get<bool>("SP_CORE.WAIT_FOR_KEYBOARD_INPUT_DURING_INITIALIZATION")) {
+    if (Config::get<bool>("SP_CORE.WAIT_FOR_KEYBOARD_INPUT_DURING_INITIALIZATION")) {
         SP_LOG("    Press any key to continue...");
         std::cin.get();
         SP_LOG("    Received keyboard input, continuing...");
@@ -94,12 +110,35 @@ void SpCore::requestWaitForKeyboardInput() const
 
 void SpCore::requestInitializeIniConfigs() const
 {
+    // See Engine/Source/Runtime/Core/Public/CoreGlobals.h for an exhaustive list of global INI filenames.
     if (Config::isInitialized()) {
-        requestInitializeIniConfig(GEditorIni,           "GEditorIni",           "SP_CORE.OVERRIDE_CONFIG_EDITOR_INI",             "SP_CORE.CONFIG_EDITOR_INI_STRING");
-        requestInitializeIniConfig(GEngineIni,           "GEngineIni",           "SP_CORE.OVERRIDE_CONFIG_ENGINE_INI",             "SP_CORE.CONFIG_ENGINE_INI_STRING");
-        requestInitializeIniConfig(GGameIni,             "GGameIni",             "SP_CORE.OVERRIDE_CONFIG_GAME_INI",               "SP_CORE.CONFIG_GAME_INI_STRING");
-        requestInitializeIniConfig(GGameUserSettingsIni, "GGameUserSettingsIni", "SP_CORE.OVERRIDE_CONFIG_GAME_USER_SETTINGS_INI", "SP_CORE.CONFIG_GAME_USER_SETTINGS_INI_STRING");
-        requestInitializeIniConfig(GInputIni,            "GInputIni",            "SP_CORE.OVERRIDE_CONFIG_INPUT_INI",              "SP_CORE.CONFIG_INPUT_INI_STRING");
+        requestInitializeIniConfig(GDeviceProfilesIni,   "GDeviceProfilesIni",    "SP_CORE.OVERRIDE_CONFIG_DEVICE_PROFILES_INI",     "SP_CORE.CONFIG_DEVICE_PROFILES_INI_STRING");
+        requestInitializeIniConfig(GEngineIni,           "GEngineIni",            "SP_CORE.OVERRIDE_CONFIG_ENGINE_INI",              "SP_CORE.CONFIG_ENGINE_INI_STRING");
+        requestInitializeIniConfig(GGameIni,             "GGameIni",              "SP_CORE.OVERRIDE_CONFIG_GAME_INI",                "SP_CORE.CONFIG_GAME_INI_STRING");
+        requestInitializeIniConfig(GGameplayTagsIni,     "GGameplayTagsIni",      "SP_CORE.OVERRIDE_CONFIG_GAMEPLAY_TAGS_INI",       "SP_CORE.CONFIG_GAMEPLAY_TAGS_INI_STRING");
+        requestInitializeIniConfig(GGameUserSettingsIni, "GGameUserSettingsIni",  "SP_CORE.OVERRIDE_CONFIG_GAME_USER_SETTINGS_INI",  "SP_CORE.CONFIG_GAME_USER_SETTINGS_INI_STRING");
+        requestInitializeIniConfig(GHardwareIni,         "GHardwareIni",          "SP_CORE.OVERRIDE_CONFIG_HARDWARE_INI",            "SP_CORE.CONFIG_HARDWARE_INI_STRING");
+        requestInitializeIniConfig(GInputIni,            "GInputIni",             "SP_CORE.OVERRIDE_CONFIG_INPUT_INI",               "SP_CORE.CONFIG_INPUT_INI_STRING");
+        requestInitializeIniConfig(GInstallBundleIni,    "GInstallBundleIni",     "SP_CORE.OVERRIDE_CONFIG_INSTALL_BUNDLE_INI",      "SP_CORE.CONFIG_INSTALL_BUNDLE_INI_STRING");
+        requestInitializeIniConfig(GRuntimeOptionsIni,   "GRuntimeOptionsIni",    "SP_CORE.OVERRIDE_CONFIG_RUNTIME_OPTIONS_INI",     "SP_CORE.CONFIG_RUNTIME_OPTIONS_INI_STRING");
+        requestInitializeIniConfig(GScalabilityIni,      "GScalabilityIni",       "SP_CORE.OVERRIDE_CONFIG_SCALABILITY_INI",         "SP_CORE.CONFIG_SCALABILITY_INI_STRING");
+
+        // These INI files are only loaded in desktop builds, see LoadRemainingConfigFiles(...) in
+        // Engine/Source/Runtime/Core/Private/Misc/ConfigCacheIni.cpp.
+        #if PLATFORM_DESKTOP
+            requestInitializeIniConfig(GCompatIni,    "GCompatIni",    "SP_CORE.OVERRIDE_CONFIG_COMPAT_INI",    "SP_CORE.CONFIG_COMPAT_INI_STRING");
+            requestInitializeIniConfig(GLightmassIni, "GLightmassIni", "SP_CORE.OVERRIDE_CONFIG_LIGHTMASS_INI", "SP_CORE.CONFIG_LIGHTMASS_INI_STRING");
+        #endif
+
+        // These INI files are only loaded in editor builds, see LoadRemainingConfigFiles(...) in
+        // Engine/Source/Runtime/Core/Private/Misc/ConfigCacheIni.cpp.
+        #if WITH_EDITOR // defined in an auto-generated header
+            requestInitializeIniConfig(GEditorIni,            "GEditorIni",            "SP_CORE.OVERRIDE_CONFIG_EDITOR_INI",              "SP_CORE.CONFIG_EDITOR_INI_STRING");
+            requestInitializeIniConfig(GEditorKeyBindingsIni, "GEditorKeyBindingsIni", "SP_CORE.OVERRIDE_CONFIG_EDITOR_KEY_BINDINGS_INI", "SP_CORE.CONFIG_EDITOR_KEY_BINDINGS_INI_STRING");
+            requestInitializeIniConfig(GEditorLayoutIni,      "GEditorLayoutIni",      "SP_CORE.OVERRIDE_CONFIG_EDITOR_LAYOUT_INI",       "SP_CORE.CONFIG_EDITOR_LAYOUT_INI_STRING");
+            requestInitializeIniConfig(GEditorPerProjectIni,  "GEditorPerProjectIni",  "SP_CORE.OVERRIDE_CONFIG_EDITOR_PER_PROJECT_INI",  "SP_CORE.CONFIG_EDITOR_PER_PROJECT_INI_STRING");
+            requestInitializeIniConfig(GEditorSettingsIni,    "GEditorSettingsIni",    "SP_CORE.OVERRIDE_CONFIG_EDITOR_SETTINGS_INI",     "SP_CORE.CONFIG_EDITOR_SETTINGS_INI_STRING");
+        #endif
     }
 }
 
@@ -123,6 +162,25 @@ void SpCore::requestInitializeIniConfig(const FString& ini_config_filename, cons
     }
 }
 
+void SpCore::requestInitializeShaderSourceDirectoryMapping() const
+{
+    // If we re-open a SPEAR project in the editor, then StartupModule() will get called again, but the mapping will
+    // already exist, and AddShaderSourceDirectoryMapping(...) asserts that the mapping doesn't already exist. Likewise,
+    // AddShaderSourceSharedVirtualDirectory(...) asserts that the shared directory doesn't already exist, and there is
+    // no way to query the shared directories, so we only add our shared directory when we add our mapping.
+    FString virtual_shader_dir = Unreal::toFString("/Plugin/SpCore");
+    if (!AllShaderSourceDirectoryMappings().Contains(virtual_shader_dir)) {
+        TSharedPtr<IPlugin> plugin = IPluginManager::Get().FindPlugin(Unreal::toFString("SpCore"));
+        SP_ASSERT(plugin);
+        FString shader_dir = FPaths::Combine(plugin->GetBaseDir(), Unreal::toFString("Shaders"));
+        AddShaderSourceDirectoryMapping(virtual_shader_dir, shader_dir);
+
+        // Shaders can only include .h files from shared directories, i.e., directories that contain headers that are
+        // included by both C++ code and shaders, see SpCore/Shaders/Shared/SpShaderUtils.h.
+        AddShaderSourceSharedVirtualDirectory(Unreal::toFString("/Plugin/SpCore/Shared/"));
+    }
+}
+
 // Normally we would do the operations in registerClasses() and unregisterClasses(...) in the opposite order.
 // But we make an exception here (i.e., we do the operations in the same order) to make it easier and less
 // error-prone to register classes.
@@ -143,10 +201,7 @@ void SpCore::unregisterClasses() const
 
 void SpCore::initializeSharedMemory()
 {
-    uint64_t shared_memory_initial_unique_id = 0;
-    if (Config::isInitialized()) {
-        shared_memory_initial_unique_id = Config::get<unsigned int>("SP_CORE.SHARED_MEMORY_INITIAL_UNIQUE_ID");
-    }
+    uint64_t shared_memory_initial_unique_id = Config::get<unsigned int>("SP_CORE.SHARED_MEMORY_INITIAL_UNIQUE_ID");
     SharedMemory::initialize(shared_memory_initial_unique_id);
 }
 
@@ -155,5 +210,4 @@ void SpCore::terminateSharedMemory()
     SharedMemory::terminate();
 }
 
-// use IMPLEMENT_GAME_MODULE if module implements Unreal classes, use IMPLEMENT_MODULE otherwise
-IMPLEMENT_GAME_MODULE(SpCore, SpCore);
+IMPLEMENT_MODULE(SpCore, SpCore);

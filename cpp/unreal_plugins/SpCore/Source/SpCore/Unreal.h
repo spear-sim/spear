@@ -16,26 +16,38 @@
 #include <vector>
 
 #include <Components/ActorComponent.h>
+#include <Components/SceneCaptureComponent.h> // FEngineShowFlagsSetting
 #include <Components/SceneComponent.h>
 #include <Containers/Array.h>
 #include <Containers/Map.h>
-#include <Containers/StringView.h>          // FStringView
-#include <Containers/UnrealString.h>        // FString::operator*
-#include <Engine/Engine.h>                  // GEngine
+#include <Containers/StringView.h>            // FStringView
+#include <Containers/UnrealString.h>          // FString::operator*
+#include <CoreGlobals.h>                      // IsInGameThread
+#include <Engine/Engine.h>                    // GEngine
 #include <Engine/LocalPlayer.h>
 #include <Engine/World.h>
 #include <GameFramework/Actor.h>
 #include <GameFramework/PlayerController.h>
-#include <HAL/Platform.h>                   // int32, int64, SPCORE_API, TCHAR
-#include <Internationalization/Text.h>      // FText
+#include <HAL/IConsoleManager.h>              // ECVF_SetByCode, ECVF_SetByMask, EConsoleVariableFlags, IConsoleManager, IConsoleVariable
+#include <HAL/Platform.h>                     // int32, int64, SPCORE_API, TCHAR, uint32
+#include <Internationalization/Text.h>        // FText
+#include <ShowFlags.h>                        // FEngineShowFlags
 #include <StructUtils/UserDefinedStruct.h>
 #include <Subsystems/EngineSubsystem.h>
 #include <Subsystems/Subsystem.h>
-#include <UObject/Class.h>                  // EGetByNameFlags, TBaseStructure, UClass, UEnum, UFunction, UScriptStruct, UStruct
-#include <UObject/NameTypes.h>              // FName
-#include <UObject/Object.h>                 // UObject
-#include <UObject/ReflectedTypeAccessors.h> // StaticEnum
-#include <UObject/UnrealType.h>             // FProperty
+#include <UObject/Class.h>                    // EGetByNameFlags, TBaseStructure, UClass, UEnum, UFunction, UScriptStruct, UStruct
+#include <UObject/NameTypes.h>                // FName
+#include <UObject/Object.h>                   // UObject
+#include <UObject/Package.h>                  // UPackage
+#include <UObject/ReflectedTypeAccessors.h>   // StaticEnum
+#include <UObject/SoftObjectPath.h>           // FSoftObjectPath
+#include <UObject/UnrealType.h>               // FProperty
+#include <UObject/WeakObjectPtrTemplates.h>   // TWeakObjectPtr
+
+#if WITH_EDITOR // defined in an auto-generated header
+    #include <Editor.h> // GEditor
+    #include <EditorSubsystem.h>
+#endif
 
 #include "SpCore/Assert.h"
 #include "SpCore/Std.h"
@@ -50,6 +62,13 @@
 // but we actually need the type std::remove_pointer_t<TStruct> to be passed instead, in order for std::derived_from<...>
 // to behave as expected. So we encode the std::derived_from<...> constraint outside the requires(...) { ... }
 // statement in each concept, where we can manipulate TStruct and TClass more freely.
+
+template <typename TConsoleVariableValue>
+concept CConsoleVariableValue =
+    std::same_as<TConsoleVariableValue, bool> ||
+    std::same_as<TConsoleVariableValue, int> ||
+    std::same_as<TConsoleVariableValue, float> ||
+    std::same_as<TConsoleVariableValue, std::string>;
 
 template <typename TEnum>
 concept CEnum =
@@ -128,21 +147,40 @@ template <typename TParent>
 concept CParent =
     CActor<TParent> || CSceneComponent<TParent>;
 
-template <typename TNameObject>
-concept CNameObject =
-    !CStaticStruct<TNameObject> &&
-    !CComponent<TNameObject> &&
-    !CActor<TNameObject> &&
-    (requires (TNameObject name_object) {
-        { name_object.GetName() } -> std::same_as<FName>;
-    } ||
-    requires (TNameObject name_object) {
-        { name_object.GetName() } -> std::same_as<FString>;
-    });
+template <typename TFNameObject>
+concept CFNameObject =
+    requires (TFNameObject fname_object) {
+        { fname_object.GetFName() } -> std::same_as<FName>;
+    };
+
+template <typename TNameIsFNameObject>
+concept CNameIsFNameObject =
+    !CFNameObject<TNameIsFNameObject> &&
+    requires (TNameIsFNameObject name_is_fname_object) {
+        { name_is_fname_object.GetName() } -> std::same_as<FName>;
+    };
+
+template <typename TNameIsFStringObject>
+concept CNameIsFStringObject =
+    !CFNameObject<TNameIsFStringObject> &&
+    requires (TNameIsFStringObject name_is_fstring_object) {
+        { name_is_fstring_object.GetName() } -> std::same_as<FString>;
+    };
+
+template <typename TNameableObject>
+concept CNameableObject =
+    CFNameObject<TNameableObject> || CNameIsFNameObject<TNameableObject> || CNameIsFStringObject<TNameableObject>;
+
+template <typename TMappableNameObject>
+concept CMappableNameObject =
+    CNameableObject<TMappableNameObject> &&
+    !CStaticStruct<TMappableNameObject> &&
+    !CComponent<TMappableNameObject> &&
+    !CActor<TMappableNameObject>;
 
 template <typename TMappable>
 concept CMappable =
-    (CStaticStruct<TMappable> || CComponent<TMappable> || CActor<TMappable> || CNameObject<TMappable>);
+    (CStaticStruct<TMappable> || CComponent<TMappable> || CActor<TMappable> || CMappableNameObject<TMappable>);
 
 template <typename TSubsystem>
 concept CSubsystem =
@@ -153,6 +191,13 @@ template <typename TEngineSubsystem>
 concept CEngineSubsystem =
     CSubsystem<TEngineSubsystem> &&
     std::derived_from<TEngineSubsystem, UEngineSubsystem>;
+
+#if WITH_EDITOR // defined in an auto-generated header
+    template <typename TEditorSubsystem>
+    concept CEditorSubsystem =
+        CSubsystem<TEditorSubsystem> &&
+        std::derived_from<TEditorSubsystem, UEditorSubsystem>;
+#endif
 
 template <typename TSubsystemProvider>
 concept CSubsystemProvider =
@@ -262,25 +307,32 @@ public:
         } else {
             SP_ASSERT(false);
         }
-        std::string str = toStdString(ustruct->GetPrefixCPP()) + toStdString(ustruct->GetName());
+        std::string str = toStdString(ustruct->GetPrefixCPP()) + getUnrealName(ustruct);
         str = Std::join(Std::tokenize(str, " "), "");
 
         SP_ASSERT(str != "");
         return str;
     }
 
-    static std::string getCppTypeAsString(FProperty* property)
+    static std::string getCppTypeAsString(FProperty* property, bool fixed_size_array_element = false)
     {
         // FProperty::GetCPPType(&extended_type) fills extended_type with the template parameter suffix
         // (e.g., "<int32>") for container properties like FArrayProperty, FSetProperty, and FMapProperty,
         // and recurses into inner properties, so nested containers like TMap<FString, TArray<int32>> are
         // handled without any special-casing here. Unreal inserts a space before ">" when nesting template
         // closers (e.g. "TArray<TArray<int32> >") to work around an old MSVC parser limit, so we strip all
-        // whitespace, which is a safe operation because because C++ type names don't contain spaces.
+        // whitespace, which is a safe operation because C++ type names don't contain spaces.
+        //
+        // A fixed-size array property (e.g., float Foo[4]) is a single FProperty with ArrayDim > 1, and
+        // GetCPPType(...) only returns the element type, so we append "[N]" unless the caller is asking
+        // for the type of a single element.
         FString extended_type;
         FString type = property->GetCPPType(&extended_type);
         std::string str = toStdString(type + extended_type);
         str = Std::join(Std::tokenize(str, " "), "");
+        if (property->ArrayDim > 1 && !fixed_size_array_element) {
+            str += "[" + Std::toString(property->ArrayDim) + "]";
+        }
         SP_ASSERT(str != "");
         return str;
     }
@@ -298,7 +350,7 @@ public:
         } else {
             SP_ASSERT(false);
         }
-        std::string str = toStdString(ustruct->GetName());
+        std::string str = getUnrealName(ustruct);
 
         str.erase(0, str.find_first_not_of(" ")); // strip leading white space
         str.erase(str.find_last_not_of(" ") + 1); // strip trailing white space
@@ -340,7 +392,11 @@ public:
     static TEnum getEnumValueFromString(const std::string& string)
     {
         UEnum* uenum = StaticEnum<TEnum>();
-        return getEnumValueAs<TEnum>(uenum->GetValueByName(toFName(string), EGetByNameFlags::ErrorIfNotFound | EGetByNameFlags::CaseSensitive));
+        // We use GetValueByNameString(...) instead of GetValueByName(...), because for enum classes, UE registers each
+        // name with its namespace (e.g., "ESpObjectFlags::RF_Transactional"), so the name without its namespace (e.g.,
+        // "RF_Transactional") might not be registered. GetValueByNameString(...) handles both forms without
+        // registering a new name.
+        return getEnumValueAs<TEnum>(uenum->GetValueByNameString(toFString(string), EGetByNameFlags::ErrorIfNotFound));
     }
 
     template <typename TDestEnum, CEnum TEnum>
@@ -350,7 +406,7 @@ public:
     }
 
     template <CEnum TEnum>
-    static auto getCombinedEnumFlagValueFromStrings(const std::vector<std::string>& strings)
+    static TEnum getCombinedEnumFlagValueFromStrings(const std::vector<std::string>& strings)
     {
         TEnum combined_value = getEnumValueAs<TEnum>(0);
         for (auto& string : strings) {
@@ -360,7 +416,7 @@ public:
     }
 
     template <typename TDestEnum, CEnum TEnum>
-    static auto getCombinedEnumFlagValueFromStringsAs(const std::vector<std::string>& strings)
+    static TDestEnum getCombinedEnumFlagValueFromStringsAs(const std::vector<std::string>& strings)
     {
         return getEnumValueAs<TDestEnum>(getCombinedEnumFlagValueFromStrings<TEnum>(strings));
     }
@@ -401,7 +457,7 @@ public:
     //
 
     template <CSubsystemProvider TSubsystemProvider>
-    static TSubsystemProvider* getSubsystemProvider(UWorld* world) { SP_ASSERT(false); return nullptr; }
+    static TSubsystemProvider* getSubsystemProvider(UWorld* world) = delete;
 
     template <>
     ULocalPlayer* getSubsystemProvider<ULocalPlayer>(UWorld* world)
@@ -439,6 +495,25 @@ public:
     }
 
     //
+    // Get editor subsystem, uclass can't be const because we need to pass it to GetEditorSubsystemBase(...)
+    //
+
+    #if WITH_EDITOR // defined in an auto-generated header
+        template <CEditorSubsystem TEditorSubsystem>
+        static TEditorSubsystem* getEditorSubsystemByType()
+        {
+            SP_ASSERT(GEditor);
+            return GEditor->GetEditorSubsystem<TEditorSubsystem>();
+        }
+
+        static UEditorSubsystem* getEditorSubsystemByClass(UClass* uclass)
+        {
+            SP_ASSERT(GEditor);
+            return GEditor->GetEditorSubsystemBase(uclass);
+        }
+    #endif
+
+    //
     // Get subsystem, world can't be const because we need to return it directly in some specializations, and
     // uclass can't be const because we need to pass it to GetSubsystemBase(...)
     //
@@ -464,19 +539,59 @@ public:
         return uobject && uobject->IsValidLowLevelFast() && uobject->IsValidLowLevel() && IsValid(uobject);
     }
 
-    static std::string toStringFromPtr(const void* ptr)
+    template <CObject TObject>
+    static bool isValid(const TWeakObjectPtr<TObject>& weak_object_ptr)
     {
-        return Std::toStringFromPtr(ptr);
+        return weak_object_ptr.IsValid() && isValid(weak_object_ptr.Get());
     }
 
     template <CObject TObject>
-    static TObject* toPtrFromString(const std::string& string)
+    static bool isValid(const std::vector<TObject*>& objects)
     {
-        TObject* uobject = Std::toPtrFromString<TObject>(string);
-        if (uobject) {
-            SP_ASSERT(isValid(uobject));
+        return Std::all(objects | std::views::transform([](auto object) { return isValid(object); }));
+    }
+
+    template <CObject TObject>
+    static bool isValid(const std::vector<TWeakObjectPtr<TObject>>& weak_object_ptrs)
+    {
+        return Std::all(weak_object_ptrs | std::views::transform([](const auto& weak_object_ptr) { return isValid(weak_object_ptr); }));
+    }
+
+    // Returns true if weak_object_ptr was assigned a non-null object and hasn't been reset since, even if the object is no longer valid.
+    template <CObject TObject>
+    static bool isSet(const TWeakObjectPtr<TObject>& weak_object_ptr)
+    {
+        return !weak_object_ptr.IsExplicitlyNull();
+    }
+
+    template <CObject TObject>
+    static TObject* toPtr(TObject* object)
+    {
+        if (!isValid(object)) {
+            return nullptr;
         }
-        return uobject;
+        return object;
+    }
+
+    template <CObject TObject>
+    static TObject* toPtr(const TWeakObjectPtr<TObject>& weak_object_ptr)
+    {
+        if (!isValid(weak_object_ptr)) {
+            return nullptr;
+        }
+        return weak_object_ptr.Get();
+    }
+
+    template <CObject TObject>
+    static std::vector<TObject*> toPtr(const std::vector<TObject*>& objects)
+    {
+        return Std::toVector<TObject*>(objects | std::views::transform([](auto object) { return toPtr(object); }));
+    }
+
+    template <CObject TObject>
+    static std::vector<TObject*> toPtr(const std::vector<TWeakObjectPtr<TObject>>& weak_object_ptrs)
+    {
+        return Std::toVector<TObject*>(weak_object_ptrs | std::views::transform([](const auto& weak_object_ptr) { return toPtr(weak_object_ptr); }));
     }
 
     static std::vector<std::string> getTags(const AActor* actor)
@@ -489,6 +604,209 @@ public:
     {
         SP_ASSERT(component);
         return Std::toVector<std::string>(toStdVector(component->ComponentTags) | std::views::transform([](const auto& tag) { return toStdString(tag); }));
+    }
+
+    static UWorld* getWorld(const UObject* world_context_object)
+    {
+        SP_ASSERT(world_context_object);
+        UWorld* world = world_context_object->GetWorld();
+        SP_ASSERT(world);
+        return world;
+    }
+
+    // Returns nullptr if actor isn't in a PIE world, if it doesn't have an editor world counterpart (e.g., if it was
+    // spawned during the PIE session), or if we're not in the editor.
+    template <CActor TActor>
+    static TActor* getEditorWorldCounterpartActor(TActor* actor)
+    {
+        SP_ASSERT(actor);
+        #if WITH_EDITOR // defined in an auto-generated header
+            return Cast<TActor>(EditorUtilities::GetEditorWorldCounterpartActor(actor));
+        #else
+            return nullptr;
+        #endif
+    }
+
+    //
+    // Helper functions for engine show flags
+    //
+
+    static TArray<FEngineShowFlagsSetting> getEngineShowFlagsSettings(const FEngineShowFlags& engine_show_flags)
+    {
+        struct EngineShowFlagsSink
+        {
+            const FEngineShowFlags& engine_show_flags_;
+            TArray<FEngineShowFlagsSetting>& engine_show_flags_settings_;
+
+            bool OnEngineShowFlag(uint32 index, const FString& name)
+            {
+                FEngineShowFlagsSetting engine_show_flags_setting;
+                engine_show_flags_setting.ShowFlagName = name;
+                engine_show_flags_setting.Enabled = engine_show_flags_.GetSingleFlag(index);
+                engine_show_flags_settings_.Add(engine_show_flags_setting);
+                return true;
+            }
+
+            bool OnCustomShowFlag(uint32 index, const FString& name)
+            {
+                return OnEngineShowFlag(index, name);
+            }
+        };
+
+        TArray<FEngineShowFlagsSetting> engine_show_flags_settings;
+        EngineShowFlagsSink engine_show_flags_sink{engine_show_flags, engine_show_flags_settings};
+        FEngineShowFlags::IterateAllFlags(engine_show_flags_sink);
+        return engine_show_flags_settings;
+    }
+
+    static void setEngineShowFlags(FEngineShowFlags& engine_show_flags, const TArray<FEngineShowFlagsSetting>& engine_show_flags_settings)
+    {
+        for (auto& engine_show_flags_setting : engine_show_flags_settings) {
+            int32 index = FEngineShowFlags::FindIndexByName(toTCharPtr(engine_show_flags_setting.ShowFlagName));
+            SP_ASSERT(index != INDEX_NONE);
+            engine_show_flags.SetSingleFlag(index, engine_show_flags_setting.Enabled);
+        }
+    }
+
+    //
+    // Helper functions for console variables
+    //
+
+    static IConsoleVariable* findConsoleVariable(const std::string& name)
+    {
+        SP_ASSERT(IsInGameThread()); // see IConsoleManager.h
+        return IConsoleManager::Get().FindConsoleVariable(toTCharPtr(name));
+    }
+
+    static IConsoleVariable* getConsoleVariable(const std::string& name)
+    {
+        IConsoleVariable* cvar = findConsoleVariable(name);
+        SP_ASSERT(cvar);
+        return cvar;
+    }
+
+    static bool getConsoleVariableValueAsBool(const IConsoleVariable* cvar)
+    {
+        SP_ASSERT(IsInGameThread()); // see IConsoleManager.h
+        SP_ASSERT(cvar);
+        return cvar->GetBool();
+    }
+
+    static bool getConsoleVariableValueAsBool(const std::string& name)
+    {
+        return getConsoleVariableValueAsBool(getConsoleVariable(name));
+    }
+
+    static int getConsoleVariableValueAsInt(const IConsoleVariable* cvar)
+    {
+        SP_ASSERT(IsInGameThread()); // see IConsoleManager.h
+        SP_ASSERT(cvar);
+        return cvar->GetInt();
+    }
+
+    static int getConsoleVariableValueAsInt(const std::string& name)
+    {
+        return getConsoleVariableValueAsInt(getConsoleVariable(name));
+    }
+
+    static float getConsoleVariableValueAsFloat(const IConsoleVariable* cvar)
+    {
+        SP_ASSERT(IsInGameThread()); // see IConsoleManager.h
+        SP_ASSERT(cvar);
+        return cvar->GetFloat();
+    }
+
+    static float getConsoleVariableValueAsFloat(const std::string& name)
+    {
+        return getConsoleVariableValueAsFloat(getConsoleVariable(name));
+    }
+
+    static std::string getConsoleVariableValueAsString(const IConsoleVariable* cvar)
+    {
+        SP_ASSERT(IsInGameThread()); // see IConsoleManager.h
+        SP_ASSERT(cvar);
+        return toStdString(cvar->GetString());
+    }
+
+    static std::string getConsoleVariableValueAsString(const std::string& name)
+    {
+        return getConsoleVariableValueAsString(getConsoleVariable(name));
+    }
+
+    // Returns "bool", "int", "float", or "string", see IConsoleVariable::IsVariableBool() in
+    // Engine/Source/Runtime/Core/Public/HAL/IConsoleManager.h. Some console variables don't report their type, e.g., the
+    // ShowFlag.* console variables (see FConsoleVariableBitRef in Engine/Source/Runtime/Core/Private/HAL/ConsoleManager.cpp),
+    // but these console variables derive from FConsoleVariableExtendedData<int> and are intended to be accessed as ints,
+    // so we return "int" in this case.
+    static std::string getConsoleVariableTypeAsString(const IConsoleVariable* cvar)
+    {
+        SP_ASSERT(IsInGameThread()); // see IConsoleManager.h
+        SP_ASSERT(cvar);
+        if (cvar->IsVariableBool()) {
+            return "bool";
+        } else if (cvar->IsVariableInt()) {
+            return "int";
+        } else if (cvar->IsVariableFloat()) {
+            return "float";
+        } else if (cvar->IsVariableString()) {
+            return "string";
+        } else {
+            return "int";
+        }
+    }
+
+    static std::string getConsoleVariableTypeAsString(const std::string& name)
+    {
+        return getConsoleVariableTypeAsString(getConsoleVariable(name));
+    }
+
+    // The priority that the console variable was last set with.
+    static EConsoleVariableFlags getConsoleVariableSetBy(const IConsoleVariable* cvar)
+    {
+        SP_ASSERT(IsInGameThread()); // see IConsoleManager.h
+        SP_ASSERT(cvar);
+        return static_cast<EConsoleVariableFlags>(cvar->GetFlags() & ECVF_SetByMask);
+    }
+
+    static EConsoleVariableFlags getConsoleVariableSetBy(const std::string& name)
+    {
+        return getConsoleVariableSetBy(getConsoleVariable(name));
+    }
+
+    template <CConsoleVariableValue TValue>
+    static void setConsoleVariableValue(const std::string& name, const TValue& value, EConsoleVariableFlags set_by = ECVF_SetByCode, const std::string& tag = "")
+    {
+        setConsoleVariableValue(getConsoleVariable(name), value, set_by, tag);
+    }
+
+    // Unreal ignores attempts to set a console variable with a lower priority than the priority it was last set with
+    // (see FConsoleVariableBase::CanChange(...) in Engine/Source/Runtime/Core/Private/HAL/ConsoleManager.cpp).
+    template <CConsoleVariableValue TValue>
+    static void setConsoleVariableValue(IConsoleVariable* cvar, const TValue& value, EConsoleVariableFlags set_by = ECVF_SetByCode, const std::string& tag = "")
+    {
+        SP_ASSERT(IsInGameThread()); // see IConsoleManager.h
+        SP_ASSERT(cvar);
+        cvar->Set(value, set_by, createFName(tag));
+    }
+
+    // Overload resolution prefers this non-template function over the template function above when TValue is std::string.
+    static void setConsoleVariableValue(IConsoleVariable* cvar, const std::string& value, EConsoleVariableFlags set_by = ECVF_SetByCode, const std::string& tag = "")
+    {
+        SP_ASSERT(IsInGameThread()); // see IConsoleManager.h
+        SP_ASSERT(cvar);
+        cvar->Set(toTCharPtr(value), set_by, createFName(tag));
+    }
+
+    template <CConsoleVariableValue TValue>
+    static void setConsoleVariableValueWithCurrentPriority(IConsoleVariable* cvar, const TValue& value, const std::string& tag = "")
+    {
+        setConsoleVariableValue(cvar, value, getConsoleVariableSetBy(cvar), tag);
+    }
+
+    template <CConsoleVariableValue TValue>
+    static void setConsoleVariableValueWithCurrentPriority(const std::string& name, const TValue& value, const std::string& tag = "")
+    {
+        setConsoleVariableValueWithCurrentPriority(getConsoleVariable(name), value, tag);
     }
 
     //
@@ -580,19 +898,25 @@ public:
         return std::string(TCHAR_TO_UTF8(str));
     }
 
-    static FName toFName(const std::string& str)
-    {
-        return FName(str.c_str());
-    }
-
     static FString toFString(const std::string& str)
     {
         return FString(UTF8_TO_TCHAR(str.c_str()));
     }
 
+    static FText toFText(const FString& str)
+    {
+        return FText::FromString(str);
+    }
+
     static FText toFText(const std::string& str)
     {
-        return FText::FromString(toFString(str));
+        return toFText(toFString(str));
+    }
+
+    static FText toFText(const char* str)
+    {
+        SP_ASSERT(str);
+        return toFText(std::string(str));
     }
 
     struct FStringContainer
@@ -620,5 +944,122 @@ public:
     static Unreal::FStringContainer toFStringView(TStr&& str)
     {
         return FStringContainer(std::forward<TStr>(str));
+    }
+
+    //
+    // Name helpers. FNames compare case-insensitively, and the spelling returned by FName::ToString() and
+    // UObject::GetName() can differ across builds (e.g., outside the editor, FName("Result").ToString() returns
+    // "result" if some other code registered FName("result") first, but inside the editor, it returns "Result").
+    // So we always use isNamed(...) to compare names, and we only use getUnrealName(...) to return names as
+    // output. We use createFName(...) only when we intend to register a new name, and getFName(...) to look up an
+    // existing name without registering it.
+    //
+
+    static FName createFName(const FString& name)
+    {
+        return FName(*name, FNAME_Add);
+    }
+
+    static FName createFName(const std::string& name)
+    {
+        return createFName(toFString(name));
+    }
+
+    static FName createFName(const char* name)
+    {
+        SP_ASSERT(name);
+        return createFName(std::string(name));
+    }
+
+    static FName getFName(const FString& name)
+    {
+        FName fname = FName(*name, FNAME_Find); // use FNAME_Find to avoid registering a new name
+        SP_ASSERT(!fname.IsNone());
+        return fname;
+    }
+
+    static FName getFName(const std::string& name)
+    {
+        return getFName(toFString(name));
+    }
+
+    static FName getFName(const char* name)
+    {
+        SP_ASSERT(name);
+        return getFName(std::string(name));
+    }
+
+    template <CFNameObject TFNameObject>
+    static FName getFName(const TFNameObject* fname_object)
+    {
+        SP_ASSERT(fname_object);
+        return fname_object->GetFName();
+    }
+
+    template <CNameIsFNameObject TNameIsFNameObject>
+    static FName getFName(const TNameIsFNameObject* name_is_fname_object)
+    {
+        SP_ASSERT(name_is_fname_object);
+        return name_is_fname_object->GetName();
+    }
+
+    template <CNameIsFStringObject TNameIsFStringObject>
+    static FName getFName(const TNameIsFStringObject* name_is_fstring_object)
+    {
+        SP_ASSERT(name_is_fstring_object);
+        return getFName(name_is_fstring_object->GetName());
+    }
+
+    static bool isNamed(const FName& fname, const std::string& name)
+    {
+        // FName::operator==(const TCHAR*) compares case-insensitively without registering a new name.
+        FString name_fstring = toFString(name);
+        return fname == *name_fstring;
+    }
+
+    template <CNameableObject TNameableObject>
+    static bool isNamed(const TNameableObject* nameable_object, const std::string& name)
+    {
+        return isNamed(getFName(nameable_object), name);
+    }
+
+    static std::string getUnrealName(const FName& name)
+    {
+        return toStdString(name);
+    }
+
+    template <CNameableObject TNameableObject>
+    static std::string getUnrealName(const TNameableObject* nameable_object)
+    {
+        return getUnrealName(getFName(nameable_object));
+    }
+
+    // Unlike getUnrealName(...), which is only unique within an actor's level, getUnrealIdString(...) is unique within
+    // a world, and is the same in the editor, in a PIE game, and in a standalone game. It isn't intended to be
+    // human-readable, e.g., "/Game/Maps/Apartment_Lighting.Apartment_Lighting:PersistentLevel.StaticMeshActor_3".
+
+    static std::string getUnrealIdString(const AActor* actor)
+    {
+        SP_ASSERT(actor);
+
+        UWorld* world = actor->GetWorld();
+        SP_ASSERT(world);
+        SP_ASSERT(!world->IsPreviewWorld());
+        SP_ASSERT(GEngine->GetWorldContextFromWorld(world));
+
+        FSoftObjectPath soft_object_path = FSoftObjectPath(actor);
+
+        FString asset_path_string = soft_object_path.GetAssetPathString();
+        FString sub_path_string = soft_object_path.GetSubPathString();
+        FString non_pie_asset_path_string;
+
+        if (world->IsEditorWorld() && world->IsGameWorld()) {
+            FString pie_prefix = UWorld::BuildPIEPackagePrefix(actor->GetOutermost()->GetPIEInstanceID());
+            non_pie_asset_path_string = UWorld::StripPIEPrefixFromPackageName(asset_path_string, pie_prefix);
+        } else {
+            non_pie_asset_path_string = asset_path_string;
+        }
+
+        return toStdString(non_pie_asset_path_string + ":" + sub_path_string);
     }
 };

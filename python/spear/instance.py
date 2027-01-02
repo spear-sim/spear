@@ -3,23 +3,9 @@
 # Copyright (c) 2022 Intel. Licensed under the MIT License <http://opensource.org/licenses/MIT>.
 #
 
-import glob
-import os
-import psutil
+import contextlib
 import spear
-import subprocess
-import sys
 import time
-
-if spear.__can_import_spear_ext__:
-    import spear_ext
-
-
-#
-# Global constants
-#
-
-expected_process_status_values = ["disk-sleep", "running", "sleeping", "stopped"] # stopped can happen when attaching to a debugger
 
 
 #
@@ -35,33 +21,26 @@ class Instance():
             config = spear.get_config()
 
         self._config = config
-        self._client = None
 
         if spear.__can_import_unreal__:
-            spear.log('    Running inside the Unreal Editor Python environment, setting launch mode: "none"')
+            spear.log('Running inside the Unreal Editor Python environment, setting launch mode: "none"')
             self._config.defrost()
             self._config.SPEAR.LAUNCH_MODE = "none"
             self._config.freeze()
 
-        spear.log("    Creating instance with launch mode: ", self._config.SPEAR.LAUNCH_MODE)
+        spear.log("Creating instance with launch mode: ", self._config.SPEAR.LAUNCH_MODE)
         if self._config.SPEAR.LAUNCH_MODE == "none":
             pass
         elif self._config.SPEAR.LAUNCH_MODE == "editor":
-            spear.log("    Editor launch mode: ", self._config.SPEAR.INSTANCE.EDITOR_LAUNCH_MODE)
-            spear.log("    Editor executable:  ", self._config.SPEAR.INSTANCE.EDITOR_EXECUTABLE)
-            spear.log("    Editor uproject:    ", self._config.SPEAR.INSTANCE.EDITOR_UPROJECT)
+            spear.log("Editor launch mode: ", self._config.SPEAR.EDITOR_LAUNCH_MODE)
+            spear.log("Editor executable:  ", self._config.SPEAR.EDITOR_EXECUTABLE)
+            spear.log("Editor uproject:    ", self._config.SPEAR.EDITOR_UPROJECT)
         elif self._config.SPEAR.LAUNCH_MODE == "game":
-            spear.log("    Game executable: ", self._config.SPEAR.INSTANCE.GAME_EXECUTABLE)
+            spear.log("Game executable: ", self._config.SPEAR.GAME_EXECUTABLE)
         else:
             assert False
 
-        # Request to launch the unreal instance and initialize the client.
-        self._request_launch_unreal_instance()
-        self._initialize_client()
-
-        # Initialize EngineService.
-        self._engine_service = spear.EngineService(client=self._client, config=self._config)
-        self._engine_service.initialize() # must be initialized immediately
+        self._startup()
 
         if spear.__can_import_unreal__:
             entry_point_caller_type = spear.EditorCallSyncEntryPointCaller
@@ -82,7 +61,8 @@ class Instance():
         self.shared_memory_service = spear.SharedMemoryService(
             entry_point_caller=entry_point_caller_type(service_name="shared_memory_service", engine_service=self._engine_service))
 
-        self.world_registry_service = spear.WorldRegistryService(
+        # intended for internal use only
+        self._world_registry_service = spear.WorldRegistryService(
             entry_point_caller=entry_point_caller_type(service_name="world_registry_service", engine_service=self._engine_service))
 
         # Initialize services that require a reference to EngineService, SharedMemoryService.
@@ -95,7 +75,7 @@ class Instance():
 
         # intended for internal use only
         self._unreal_service = spear.UnrealService(
-            entry_point_caller=entry_point_caller_type(service_name=f"unreal_service", engine_service=self._engine_service),
+            entry_point_caller=entry_point_caller_type(service_name="unreal_service", engine_service=self._engine_service),
             sp_func_service=self.sp_func_service,
             config=self._config)
 
@@ -112,29 +92,22 @@ class Instance():
         self._game = Instance.GameWorldScopedServices(
             engine_service=self._engine_service,
             shared_memory_service=self.shared_memory_service,
-            world_registry_service=self.world_registry_service,
+            world_registry_service=self._world_registry_service,
             sp_func_service=self.sp_func_service,
             engine_globals_service=self.engine_globals_service,
             config=self._config)
 
-        # only create editor-scoped services if we're in the editor (regardless of PIE session) and we're not running a commandlet
-        if self.engine_globals_service.is_with_editor() and not self.engine_globals_service.is_running_commandlet():
+        # Only create editor-scoped services if we're running the editor (regardless of whether or not we're in a PIE
+        # session). We check is_editor() rather than is_with_editor(), because is_with_editor() is also true when
+        # running the editor executable with -game, in which case there is no editor world.
+        if self.engine_globals_service.is_editor():
             self._editor = Instance.EditorWorldScopedServices(
                 engine_service=self._engine_service,
                 shared_memory_service=self.shared_memory_service,
-                world_registry_service=self.world_registry_service,
+                world_registry_service=self._world_registry_service,
                 sp_func_service=self.sp_func_service,
                 engine_globals_service=self.engine_globals_service,
                 config=self._config)
-
-    def get_unreal_object(self, uobject=None, uclass=None, with_sp_funcs=False):
-        return spear.get_unreal_object(
-            unreal_service=self._unreal_service,
-            sp_func_service=self.sp_func_service,
-            config=self._config,
-            uobject=uobject,
-            uclass=uclass,
-            with_sp_funcs=with_sp_funcs)
 
     class WorldScopedServices():
         def __init__(self, engine_service, shared_memory_service, world_registry_service, sp_func_service, engine_globals_service, config):
@@ -155,60 +128,84 @@ class Instance():
             # Initialize services that require a reference to EngineService, SpFuncService.
 
             self.unreal_service = spear.UnrealService(
-                entry_point_caller=entry_point_caller_type(service_name=f"unreal_service", engine_service=engine_service),
+                entry_point_caller=entry_point_caller_type(service_name="unreal_service", engine_service=engine_service),
                 sp_func_service=self._sp_func_service,
+                config=self._config)
+
+            # Initialize services that require a reference to SpFuncService, UnrealService.
+
+            self.class_default_object_service = spear.ClassDefaultObjectService(
+                sp_func_service=self._sp_func_service,
+                unreal_service=self.unreal_service,
                 config=self._config)
 
             # Initialize services that require a reference to EngineService, SpFuncService, UnrealService.
 
             self.console_service = spear.ConsoleService(
-                entry_point_caller=entry_point_caller_type(service_name=f"console_service", engine_service=engine_service),
+                entry_point_caller=entry_point_caller_type(service_name="console_service", engine_service=engine_service),
                 sp_func_service=self._sp_func_service,
                 unreal_service=self.unreal_service,
                 config=self._config)
 
             self.navigation_service = spear.NavigationService(
-                entry_point_caller=entry_point_caller_type(service_name=f"navigation_service", engine_service=engine_service),
+                entry_point_caller=entry_point_caller_type(service_name="navigation_service", engine_service=engine_service),
                 shared_memory_service=shared_memory_service,
                 sp_func_service=self._sp_func_service,
                 unreal_service=self.unreal_service,
                 config=self._config)
 
             self.segmentation_service = spear.SegmentationService(
-                entry_point_caller=entry_point_caller_type(service_name=f"segmentation_service", engine_service=engine_service),
+                entry_point_caller=entry_point_caller_type(service_name="segmentation_service", engine_service=engine_service),
                 sp_func_service=self._sp_func_service,
                 unreal_service=self.unreal_service,
                 config=self._config)
 
-            # Initialize services that require a reference to EngineService, SpFuncService, UnrealService, and EngineGlobalsService.
+            # Initialize services that require a reference to EngineService, SpFuncService, UnrealService, and ClassDefaultObjectService.
+
+            # Hit proxies are only allocated when running the editor (regardless of whether or not we're in a PIE session),
+            # so we only create HitProxyService in this case (see FScene::RequiresHitProxies() in Engine/Source/Runtime/Renderer/Private/RendererScene.cpp).
+            # We check is_editor() rather than is_with_editor() for the same reason as in Instance.__init__(...).
+            self._is_editor = engine_globals_service.is_editor()
+            if self._is_editor:
+                self.hit_proxy_service = spear.HitProxyService(
+                    entry_point_caller=entry_point_caller_type(service_name="hit_proxy_service", engine_service=engine_service),
+                    sp_func_service=self._sp_func_service,
+                    unreal_service=self.unreal_service,
+                    cdo=self.class_default_object_service,
+                    config=self._config)
+
+            # Initialize services that require a reference to EngineService, SpFuncService, UnrealService, EngineGlobalsService, and ClassDefaultObjectService.
 
             self.async_loading_service = spear.AsyncLoadingService(
-                entry_point_caller=entry_point_caller_type(service_name=f"async_loading_service", engine_service=engine_service),
+                entry_point_caller=entry_point_caller_type(service_name="async_loading_service", engine_service=engine_service),
                 sp_func_service=self._sp_func_service,
                 unreal_service=self.unreal_service,
                 engine_globals_service=engine_globals_service,
+                cdo=self.class_default_object_service,
                 config=self._config)
 
-            # Initialize services that require a reference to EngineService, SpFuncService, UnrealService, and ConsoleService.
+            # Initialize services that require a reference to EngineService, SpFuncService, UnrealService, EngineGlobalsService, ConsoleService, and ClassDefaultObjectService.
 
             self.rendering_quality_service = spear.RenderingQualityService(
-                entry_point_caller=entry_point_caller_type(service_name=f"rendering_quality_service", engine_service=engine_service),
+                entry_point_caller=entry_point_caller_type(service_name="rendering_quality_service", engine_service=engine_service),
                 sp_func_service=self._sp_func_service,
                 unreal_service=self.unreal_service,
+                engine_globals_service=engine_globals_service,
                 console_service=self.console_service,
+                cdo=self.class_default_object_service,
                 config=self._config)
+
+            # Initialize the self.cdo alias for our ClassDefaultObjectService.
+
+            self.cdo = self.class_default_object_service
 
         def initialize(self, unreal_service=None):
             self.unreal_service.initialize(unreal_service=unreal_service)
-            # self.console_service.initialize() console service doesn't have an initialize() function
-            # self.navigation_service.initialize() navigation service doesn't have an initialize() function
             # self.segmentation_service.initialize() this has a non-trivial runtime cost, so we don't initialize by default
             self.async_loading_service.initialize()
-            self.rendering_quality_service.initialize()
 
-        def invalidate(self):
-            self._world_registry_service.remove_world(world=self._world) # synchronous call on the game thread, so no need to flush()
-            self._world = None
+        def terminate(self):
+            pass
 
         def get_unreal_object(self, uobject=None, uclass=None, with_sp_funcs=False):
             return spear.get_unreal_object(
@@ -219,15 +216,55 @@ class Instance():
                 uclass=uclass,
                 with_sp_funcs=with_sp_funcs)
 
-        def get_world(self):
-            return self._world
+        def get_scoped_console_variable(self, name, value=None, verbose=False, set_by_flags=None, tag="", set_with_current_priority=None):
+            return spear.get_scoped_console_variable(
+                unreal_service=self.unreal_service,
+                name=name,
+                value=value,
+                verbose=verbose,
+                set_by_flags=set_by_flags,
+                tag=tag,
+                set_with_current_priority=set_with_current_priority)
 
+        #
+        # invalidate() is a context manager that must wrap any call that destroys the current world, e.g.,
+        # OpenLevel(...) or LoadLevel(...). On entry, we unregister the world on the server, so it is no
+        # longer visible to get_world_descs(), but from UE's perspective we don't do anything to invalidate
+        # the world, so from UE's perspective the world is still valid inside the block. On exit, we set the
+        # world for every service to None, so any subsequent service call to get_world() will assert until the
+        # user calls instance.get_game() or instance.get_editor() again. Inside the block, every service can
+        # still access the world, and from UE's perspective it is still valid. So it is fine to make other
+        # calls before the call that destroys the world, but the call that invalidates the world from UE's
+        # perspective must come last.
+        #
+        #     with instance.end_frame():
+        #         with game.invalidate():
+        #             game.cdo.UGameplayStatics.OpenLevel(LevelName=level_name)
+        #     game = instance.get_game()
+        #
+
+        @contextlib.contextmanager
+        def invalidate(self):
+            assert self._world is not None # otherwise unregister_world(...) would assert on the server
+            self._world_registry_service.unregister_world(world=self._world) # synchronous call on the game thread, so no need to flush()
+            try:
+                yield
+            finally:
+                self.set_world(world=None) # dispatches to the derived set_world(...), so every service drops its world
+
+        def rebuild(self, unreal_service=None):
+            self.unreal_service.rebuild_cache(unreal_service=unreal_service)
+            self.class_default_object_service.invalidate_cache()
+
+        # called from Instance.get_game(), Instance.get_editor(), and invalidate(), most users don't need to call this function directly
         def set_world(self, world):
             self._world = world
             self.unreal_service.set_world(world=world)
             self.console_service.set_world(world=world)
             self.navigation_service.set_world(world=world)
             self.segmentation_service.set_world(world=world)
+            if self._is_editor:
+                self.hit_proxy_service.set_world(world=world)
             self.async_loading_service.set_world(world=world)
             self.rendering_quality_service.set_world(world=world)
 
@@ -246,19 +283,24 @@ class Instance():
             else:
                 entry_point_caller_type = spear.CallSyncEntryPointCaller
 
-            # Initialize services that require a reference to EngineService, SpFuncService, UnrealService, and EngineGlobalsService.
+            # Initialize services that require a reference to EngineService, SpFuncService, UnrealService, ConsoleService, and ClassDefaultObjectService.
 
             self.viewport_service = spear.GameViewportService(
-                entry_point_caller=entry_point_caller_type(service_name=f"viewport_service", engine_service=engine_service),
+                entry_point_caller=entry_point_caller_type(service_name="viewport_service", engine_service=engine_service),
                 sp_func_service=sp_func_service,
                 unreal_service=self.unreal_service,
-                engine_globals_service=engine_globals_service,
+                console_service=self.console_service,
+                cdo=self.class_default_object_service,
                 config=config)
 
         def initialize(self, unreal_service=None):
             super().initialize(unreal_service=unreal_service)
             self.viewport_service.initialize()
 
+        def terminate(self):
+            super().terminate()
+
+        # called from Instance.get_game() and invalidate(), most users don't need to call this function directly
         def set_world(self, world):
             super().set_world(world=world)
             self.viewport_service.set_world(world=world)
@@ -278,25 +320,33 @@ class Instance():
             else:
                 entry_point_caller_type = spear.CallSyncEntryPointCaller
 
-            # Initialize services that require a reference to EngineService, SpFuncService, and UnrealService..
+            # Initialize services that require a reference to EngineService, SpFuncService, UnrealService, and ClassDefaultObjectService.
 
             self.python_service = spear.PythonService(
-                entry_point_caller=entry_point_caller_type(service_name=f"python_service", engine_service=engine_service),
+                entry_point_caller=entry_point_caller_type(service_name="python_service", engine_service=engine_service),
                 sp_func_service=sp_func_service,
                 unreal_service=self.unreal_service,
+                cdo=self.class_default_object_service,
                 config=config)
 
+            # Initialize services that require a reference to EngineService, SpFuncService, UnrealService, ConsoleService, and ClassDefaultObjectService.
+
             self.viewport_service = spear.EditorViewportService(
-                entry_point_caller=entry_point_caller_type(service_name=f"viewport_service", engine_service=engine_service),
+                entry_point_caller=entry_point_caller_type(service_name="viewport_service", engine_service=engine_service),
                 sp_func_service=sp_func_service,
                 unreal_service=self.unreal_service,
+                console_service=self.console_service,
+                cdo=self.class_default_object_service,
                 config=config)
 
         def initialize(self, unreal_service=None):
             super().initialize(unreal_service=unreal_service)
             self.python_service.initialize()
-            self.viewport_service.initialize()
 
+        def terminate(self):
+            super().terminate()
+
+        # called from Instance.get_editor() and invalidate(), most users don't need to call this function directly
         def set_world(self, world):
             super().set_world(world=world)
             self.python_service.set_world(world=world)
@@ -308,37 +358,35 @@ class Instance():
     #
     #     editor = yield from instance.get_editor_in_editor_script()
     #
+    # More generally, any function that blocks the calling thread, e.g., by calling begin_frame(), end_frame(),
+    # or time.sleep(), needs an in_editor_script variant that yields instead of blocking, because a
+    # spear.editor.script runs on the editor's main thread, and blocking it prevents the editor from advancing.
+    #
 
     #
     # initialize(...)
     #
 
-    def _is_any_world_initialized(self):
-        world_descs = self.world_registry_service.get_world_descs()
-        for world_desc in world_descs.values():
-            if world_desc.is_editor_world:
-                return True
-            elif world_desc.is_game_world and world_desc.is_playing:
-                return True
-        return False
-
     def initialize(self,
-        wait_for_world_initialized=None, wait_for_world_initialized_max_time_seconds=0.0, wait_for_world_initialized_sleep_time_seconds=0.0,
-        warm_up=None, warm_up_time_seconds=0.0, warm_up_num_frames=0):
+        wait_for_world_initialized=None, wait_for_world_initialized_max_time_seconds=0.0, wait_for_world_initialized_sleep_time_seconds=0.0):
 
         spear.log_current_function()
 
-        # wait until world initialized (if not wait_for_world_initialized then only try once)
+        # Register all worlds. If a previous call to invalidate() raised an exception before destroying its world,
+        # then the world is still unregistered on the server, so we register it again here to recover. We register
+        # in an end_frame() block, which executes after UE has processed any pending level changes (e.g., from a
+        # previous call to OpenLevel(...)), so we don't register a world that is about to be destroyed.
+        with self.begin_frame():
+            pass
+        with self.end_frame():
+            self._world_registry_service.register_worlds()
+
+        # wait for _is_any_world_initialized(...) or try _is_any_world_initialized(...) once and assert
         wait_for_desc = self._get_wait_for_desc(
+            func=self._is_any_world_initialized,
             wait=wait_for_world_initialized, config=self._config.SPEAR.INSTANCE.INITIALIZE_WAIT_FOR_WORLD_INITIALIZED,
             max_time_seconds=wait_for_world_initialized_max_time_seconds, sleep_time_seconds=wait_for_world_initialized_sleep_time_seconds)
-        self._wait_for(func=self._is_any_world_initialized, wait_for_desc=wait_for_desc)
-
-        # warm up
-        warm_up_desc = self._get_warm_up_desc(
-            warm_up=warm_up, time_seconds=warm_up_time_seconds, num_frames=warm_up_num_frames,
-            config=self._config.SPEAR.INSTANCE.INITIALIZE_WARM_UP)
-        self._warm_up(warm_up_desc=warm_up_desc)
+        self._wait_for(wait_for_desc=wait_for_desc)
 
         # initialize services
         with self.begin_frame():
@@ -347,22 +395,27 @@ class Instance():
             pass
 
     def initialize_in_editor_script(self,
-        wait_for_world_initialized=None, wait_for_world_initialized_max_time_seconds=0.0, wait_for_world_initialized_sleep_time_seconds=0.0,
-        warm_up=None, warm_up_time_seconds=0.0, warm_up_num_frames=0):
+        wait_for_world_initialized=None, wait_for_world_initialized_max_time_seconds=0.0, wait_for_world_initialized_sleep_time_seconds=0.0):
 
         spear.log_current_function()
 
-        # wait until world initialized
+        # Register all worlds. If a previous call to invalidate() raised an exception before destroying its world,
+        # then the world is still unregistered on the server, so we register it again here to recover. We register
+        # in an end_frame() block, which executes after UE has processed any pending level changes (e.g., from a
+        # previous call to OpenLevel(...)), so we don't register a world that is about to be destroyed.
+        with self.begin_frame():
+            pass
+        yield
+        with self.end_frame():
+            self._world_registry_service.register_worlds()
+        yield
+
+        # wait for _is_any_world_initialized(...) or try _is_any_world_initialized(...) once and assert
         wait_for_desc = self._get_wait_for_desc(
+            func=self._is_any_world_initialized,
             wait=wait_for_world_initialized, config=self._config.SPEAR.INSTANCE.INITIALIZE_WAIT_FOR_WORLD_INITIALIZED,
             max_time_seconds=wait_for_world_initialized_max_time_seconds, sleep_time_seconds=wait_for_world_initialized_sleep_time_seconds)
-        self._wait_for(func=self._is_any_world_initialized, wait_for_desc=wait_for_desc)
-
-        # warm up
-        warm_up_desc = self._get_warm_up_desc(
-            warm_up=warm_up, time_seconds=warm_up_time_seconds, num_frames=warm_up_num_frames,
-            config=self._config.SPEAR.INSTANCE.INITIALIZE_WARM_UP)
-        yield from self._warm_up_in_editor_script(warm_up_desc=warm_up_desc)
+        yield from self._wait_for_in_editor_script(wait_for_desc=wait_for_desc)
 
         # initialize services
         with self.begin_frame():
@@ -371,97 +424,99 @@ class Instance():
         with self.end_frame():
             pass
         yield
+
+    def _is_any_world_initialized(self):
+        world_descs = self._world_registry_service.get_world_descs()
+        for world_desc in world_descs.values():
+            if world_desc.is_editor_world:
+                return True
+            elif world_desc.is_game_world:
+                return True
+        return False
 
     #
     # get_editor(...)
     #
 
-    def _is_editor_world_initialized(self):
-        world_descs = self.world_registry_service.get_world_descs()
-        for world_desc in world_descs.values():
-            if world_desc.is_editor_world:
-                return True
-        return False
-
-    def _get_editor_world(self):
-        world_descs = self.world_registry_service.get_world_descs()
-        for world_desc in world_descs.values():
-            if world_desc.is_editor_world:
-                return world_desc.world
-        assert False
-
     def get_editor(self,
         wait_for_world_initialized=None, wait_for_world_initialized_max_time_seconds=0.0, wait_for_world_initialized_sleep_time_seconds=0.0,
-        warm_up=None, warm_up_time_seconds=0.0, warm_up_num_frames=0,
         wait_for_engine_idle=None, wait_for_engine_idle_max_time_seconds=0.0, wait_for_engine_idle_log_interval_seconds=0.0):
 
         spear.log_current_function()
 
-        # only allow getting editor-scoped services if we're in the editor (regardless of PIE session) and we're not running a commandlet
-        assert self.engine_globals_service.is_with_editor() and not self.engine_globals_service.is_running_commandlet()
+        # only allow getting editor-scoped services if editor-scoped services were created in __init__(...)
+        assert self.engine_globals_service.is_editor()
 
-        # wait until world initialized (if not wait_for_world_initialized then only try once)
+        # Register all worlds. If a previous call to invalidate() raised an exception before destroying its world,
+        # then the world is still unregistered on the server, so we register it again here to recover. We register
+        # in an end_frame() block, which executes after UE has processed any pending level changes (e.g., from a
+        # previous call to OpenLevel(...)), so we don't register a world that is about to be destroyed.
+        with self.begin_frame():
+            pass
+        with self.end_frame():
+            self._world_registry_service.register_worlds()
+
+        # wait for _is_editor_world_initialized(...) or try _is_editor_world_initialized(...) once and assert
         wait_for_desc = self._get_wait_for_desc(
+            func=self._is_editor_world_initialized,
             wait=wait_for_world_initialized, config=self._config.SPEAR.INSTANCE.GET_EDITOR_WAIT_FOR_WORLD_INITIALIZED,
             max_time_seconds=wait_for_world_initialized_max_time_seconds, sleep_time_seconds=wait_for_world_initialized_sleep_time_seconds)
-        self._wait_for(func=self._is_editor_world_initialized, wait_for_desc=wait_for_desc)
+        self._wait_for(wait_for_desc=wait_for_desc)
 
-        # warm up
-        warm_up_desc = self._get_warm_up_desc(
-            warm_up=warm_up, time_seconds=warm_up_time_seconds, num_frames=warm_up_num_frames,
-            config=self._config.SPEAR.INSTANCE.GET_EDITOR_WARM_UP)
-        self._warm_up(warm_up_desc=warm_up_desc)
-
-        # set world
-        world = self._get_editor_world()
-        self._editor.set_world(world=world)
-
-        # initialize services
+        # set world and initialize services
         with self.begin_frame():
+            world = self._get_editor_world()
+            self._editor.set_world(world=world)
             self._unreal_service.initialize()
             self._editor.initialize(unreal_service=self._unreal_service)
         with self.end_frame():
             pass
 
-        # wait for engine idle (or try once if retry is False)
+        # wait_for_engine_idle(...) or try is_engine_idle() once and assert
         wait_for_desc = self._get_wait_for_desc(
             wait=wait_for_engine_idle, config=self._config.SPEAR.INSTANCE.GET_EDITOR_WAIT_FOR_ENGINE_IDLE,
             max_time_seconds=wait_for_engine_idle_max_time_seconds, log_interval_seconds=wait_for_engine_idle_log_interval_seconds)
         if wait_for_desc["retry"]:
             self._editor.async_loading_service.wait_for_engine_idle(max_time_seconds=wait_for_desc["max_time_seconds"], log_interval_seconds=wait_for_desc["log_interval_seconds"])
         else:
-            assert self._editor.async_loading_service.is_engine_idle()
+            with self.begin_frame():
+                assert self._editor.async_loading_service.is_engine_idle()
+            with self.end_frame():
+                pass
 
         return self._editor
 
     def get_editor_in_editor_script(self,
         wait_for_world_initialized=None, wait_for_world_initialized_max_time_seconds=0.0, wait_for_world_initialized_sleep_time_seconds=0.0,
-        warm_up=None, warm_up_time_seconds=0.0, warm_up_num_frames=0,
         wait_for_engine_idle=None, wait_for_engine_idle_max_time_seconds=0.0, wait_for_engine_idle_log_interval_seconds=0.0):
 
         spear.log_current_function()
 
-        # only allow getting editor-scoped services if we're in the editor not in a PIE session and we're not running a commandlet
-        assert self.engine_globals_service.is_editor() and not self.engine_globals_service.is_running_commandlet()
+        # only allow getting editor-scoped services if editor-scoped services were created in __init__(...)
+        assert self.engine_globals_service.is_editor()
 
-        # wait until world initialized
+        # Register all worlds. If a previous call to invalidate() raised an exception before destroying its world,
+        # then the world is still unregistered on the server, so we register it again here to recover. We register
+        # in an end_frame() block, which executes after UE has processed any pending level changes (e.g., from a
+        # previous call to OpenLevel(...)), so we don't register a world that is about to be destroyed.
+        with self.begin_frame():
+            pass
+        yield
+        with self.end_frame():
+            self._world_registry_service.register_worlds()
+        yield
+
+        # wait for _is_editor_world_initialized(...) or try _is_editor_world_initialized(...) once and assert
         wait_for_desc = self._get_wait_for_desc(
+            func=self._is_editor_world_initialized,
             wait=wait_for_world_initialized, config=self._config.SPEAR.INSTANCE.GET_EDITOR_WAIT_FOR_WORLD_INITIALIZED,
             max_time_seconds=wait_for_world_initialized_max_time_seconds, sleep_time_seconds=wait_for_world_initialized_sleep_time_seconds)
-        self._wait_for(func=self._is_editor_world_initialized, wait_for_desc=wait_for_desc)
+        yield from self._wait_for_in_editor_script(wait_for_desc=wait_for_desc)
 
-        # warm up
-        warm_up_desc = self._get_warm_up_desc(
-            warm_up=warm_up, time_seconds=warm_up_time_seconds, num_frames=warm_up_num_frames,
-            config=self._config.SPEAR.INSTANCE.GET_EDITOR_WARM_UP)
-        yield from self._warm_up_in_editor_script(warm_up_desc=warm_up_desc)
-
-        # set world
-        world = self._get_editor_world()
-        self._editor.set_world(world=world)
-
-        # initialize services
+        # set world and initialize services
         with self.begin_frame():
+            world = self._get_editor_world()
+            self._editor.set_world(world=world)
             self._unreal_service.initialize()
             self._editor.initialize(unreal_service=self._unreal_service)
         yield
@@ -469,101 +524,113 @@ class Instance():
             pass
         yield
 
-        # wait for engine idle (or try once if retry is False)
+        # wait_for_engine_idle_in_editor_script(...) or try is_engine_idle() once and assert
         wait_for_desc = self._get_wait_for_desc(
             wait=wait_for_engine_idle, config=self._config.SPEAR.INSTANCE.GET_EDITOR_WAIT_FOR_ENGINE_IDLE,
             max_time_seconds=wait_for_engine_idle_max_time_seconds, log_interval_seconds=wait_for_engine_idle_log_interval_seconds)
         if wait_for_desc["retry"]:
             yield from self._editor.async_loading_service.wait_for_engine_idle_in_editor_script(max_time_seconds=wait_for_desc["max_time_seconds"], log_interval_seconds=wait_for_desc["log_interval_seconds"])
         else:
-            assert self._editor.async_loading_service.is_engine_idle()
+            with self.begin_frame():
+                assert self._editor.async_loading_service.is_engine_idle()
+            yield
+            with self.end_frame():
+                pass
+            yield
 
         return self._editor
+
+    def _is_editor_world_initialized(self):
+        world_descs = self._world_registry_service.get_world_descs()
+        for world_desc in world_descs.values():
+            if world_desc.is_editor_world:
+                return True
+        return False
+
+    def _get_editor_world(self):
+        world_descs = self._world_registry_service.get_world_descs()
+        for world_desc in world_descs.values():
+            if world_desc.is_editor_world:
+                return world_desc.world
+        assert False
 
     #
     # get_game(...)
     #
 
-    def _is_game_world_initialized(self):
-        world_descs = self.world_registry_service.get_world_descs()
-        for world_desc in world_descs.values():
-            if world_desc.is_game_world and world_desc.is_playing:
-                return True
-        return False
-
-    def _get_game_world(self):
-        world_descs = self.world_registry_service.get_world_descs()
-        for world_desc in world_descs.values():
-            if world_desc.is_game_world and world_desc.is_playing:
-                return world_desc.world
-        assert False
-
     def get_game(self,
         wait_for_world_initialized=None, wait_for_world_initialized_max_time_seconds=0.0, wait_for_world_initialized_sleep_time_seconds=0.0,
-        warm_up=None, warm_up_time_seconds=0.0, warm_up_num_frames=0,
         wait_for_engine_idle=None, wait_for_engine_idle_max_time_seconds=0.0, wait_for_engine_idle_log_interval_seconds=0.0):
 
         spear.log_current_function()
 
-        # wait until world initialized (if not wait_for_world_initialized then only try once)
+        # Register all worlds. If a previous call to invalidate() raised an exception before destroying its world,
+        # then the world is still unregistered on the server, so we register it again here to recover. We register
+        # in an end_frame() block, which executes after UE has processed any pending level changes (e.g., from a
+        # previous call to OpenLevel(...)), so we don't register a world that is about to be destroyed.
+        with self.begin_frame():
+            pass
+        with self.end_frame():
+            self._world_registry_service.register_worlds()
+
+        # wait for _is_game_world_initialized(...) or try _is_game_world_initialized(...) once and assert
         wait_for_desc = self._get_wait_for_desc(
+            func=self._is_game_world_initialized,
             wait=wait_for_world_initialized, config=self._config.SPEAR.INSTANCE.GET_GAME_WAIT_FOR_WORLD_INITIALIZED,
             max_time_seconds=wait_for_world_initialized_max_time_seconds, sleep_time_seconds=wait_for_world_initialized_sleep_time_seconds)
-        self._wait_for(func=self._is_game_world_initialized, wait_for_desc=wait_for_desc)
+        self._wait_for(wait_for_desc=wait_for_desc)
 
-        # warm up
-        warm_up_desc = self._get_warm_up_desc(
-            warm_up=warm_up, time_seconds=warm_up_time_seconds, num_frames=warm_up_num_frames,
-            config=self._config.SPEAR.INSTANCE.GET_GAME_WARM_UP)
-        self._warm_up(warm_up_desc=warm_up_desc)
-
-        # set world
-        world = self._get_game_world()
-        self._game.set_world(world=world)
-
-        # initialize services
+        # set world and initialize services
         with self.begin_frame():
+            world = self._get_game_world()
+            self._game.set_world(world=world)
             self._unreal_service.initialize()
             self._game.initialize(unreal_service=self._unreal_service)
         with self.end_frame():
             pass
 
-        # wait for engine idle (or try once if retry is False)
+        # wait_for_engine_idle(...) or try is_engine_idle() once and assert
         wait_for_desc = self._get_wait_for_desc(
             wait=wait_for_engine_idle, config=self._config.SPEAR.INSTANCE.GET_GAME_WAIT_FOR_ENGINE_IDLE,
             max_time_seconds=wait_for_engine_idle_max_time_seconds, log_interval_seconds=wait_for_engine_idle_log_interval_seconds)
         if wait_for_desc["retry"]:
             self._game.async_loading_service.wait_for_engine_idle(max_time_seconds=wait_for_desc["max_time_seconds"], log_interval_seconds=wait_for_desc["log_interval_seconds"])
         else:
-            assert self._game.async_loading_service.is_engine_idle()
+            with self.begin_frame():
+                assert self._game.async_loading_service.is_engine_idle()
+            with self.end_frame():
+                pass
 
         return self._game
 
     def get_game_in_editor_script(self,
         wait_for_world_initialized=None, wait_for_world_initialized_max_time_seconds=0.0, wait_for_world_initialized_sleep_time_seconds=0.0,
-        warm_up=None, warm_up_time_seconds=0.0, warm_up_num_frames=0,
         wait_for_engine_idle=None, wait_for_engine_idle_max_time_seconds=0.0, wait_for_engine_idle_log_interval_seconds=0.0):
 
         spear.log_current_function()
 
-        # wait until world initialized
+        # Register all worlds. If a previous call to invalidate() raised an exception before destroying its world,
+        # then the world is still unregistered on the server, so we register it again here to recover. We register
+        # in an end_frame() block, which executes after UE has processed any pending level changes (e.g., from a
+        # previous call to OpenLevel(...)), so we don't register a world that is about to be destroyed.
+        with self.begin_frame():
+            pass
+        yield
+        with self.end_frame():
+            self._world_registry_service.register_worlds()
+        yield
+
+        # wait for _is_game_world_initialized(...) or try _is_game_world_initialized(...) once and assert
         wait_for_desc = self._get_wait_for_desc(
+            func=self._is_game_world_initialized,
             wait=wait_for_world_initialized, config=self._config.SPEAR.INSTANCE.GET_GAME_WAIT_FOR_WORLD_INITIALIZED,
             max_time_seconds=wait_for_world_initialized_max_time_seconds, sleep_time_seconds=wait_for_world_initialized_sleep_time_seconds)
-        self._wait_for(func=self._is_game_world_initialized, wait_for_desc=wait_for_desc)
+        yield from self._wait_for_in_editor_script(wait_for_desc=wait_for_desc)
 
-        # warm up
-        warm_up_desc = self._get_warm_up_desc(
-            warm_up=warm_up, time_seconds=warm_up_time_seconds, num_frames=warm_up_num_frames,
-            config=self._config.SPEAR.INSTANCE.GET_GAME_WARM_UP)
-        yield from self._warm_up_in_editor_script(warm_up_desc=warm_up_desc)
-
-        # set world
-        world = self._get_game_world()
-        self._game.set_world(world=world)
-
-        # initialize services
+        # set world and initialize services
         with self.begin_frame():
+            world = self._get_game_world()
+            self._game.set_world(world=world)
             self._unreal_service.initialize()
             self._game.initialize(unreal_service=self._unreal_service)
         yield
@@ -571,16 +638,35 @@ class Instance():
             pass
         yield
 
-        # wait for engine idle (or try once if retry is False)
+        # wait_for_engine_idle_in_editor_script(...) or try is_engine_idle() once and assert
         wait_for_desc = self._get_wait_for_desc(
             wait=wait_for_engine_idle, config=self._config.SPEAR.INSTANCE.GET_GAME_WAIT_FOR_ENGINE_IDLE,
             max_time_seconds=wait_for_engine_idle_max_time_seconds, log_interval_seconds=wait_for_engine_idle_log_interval_seconds)
         if wait_for_desc["retry"]:
             yield from self._game.async_loading_service.wait_for_engine_idle_in_editor_script(max_time_seconds=wait_for_desc["max_time_seconds"], log_interval_seconds=wait_for_desc["log_interval_seconds"])
         else:
-            assert self._game.async_loading_service.is_engine_idle()
+            with self.begin_frame():
+                assert self._game.async_loading_service.is_engine_idle()
+            yield
+            with self.end_frame():
+                pass
+            yield
 
         return self._game
+
+    def _is_game_world_initialized(self):
+        world_descs = self._world_registry_service.get_world_descs()
+        for world_desc in world_descs.values():
+            if world_desc.is_game_world:
+                return True
+        return False
+
+    def _get_game_world(self):
+        world_descs = self._world_registry_service.get_world_descs()
+        for world_desc in world_descs.values():
+            if world_desc.is_game_world:
+                return world_desc.world
+        assert False
 
     #
     # step(...)
@@ -591,6 +677,57 @@ class Instance():
 
     def step_in_editor_script(self, num_frames=1, single_step=False):
         yield from self._engine_service.step_in_editor_script(num_frames=num_frames, single_step=single_step)
+
+    #
+    # warm_up(...)
+    #
+
+    # It can be useful to warm up for a minimum amount of time after getting an editor or game reference, e.g.,
+    # because some rendering features (e.g., auto-exposure) leverage temporal coherence between frames, and
+    # therefore need to render several frames before converging. warm_up(...) calls step() at least once,
+    # and then repeatedly until time_seconds has elapsed, which also takes the engine out of single-step mode.
+
+    def warm_up(self, time_seconds):
+        start_time_seconds = time.time()
+        self.step()
+        while time.time() - start_time_seconds < time_seconds:
+            self.step()
+
+    def warm_up_in_editor_script(self, time_seconds):
+        start_time_seconds = time.time()
+        yield from self.step_in_editor_script()
+        while time.time() - start_time_seconds < time_seconds:
+            yield from self.step_in_editor_script()
+
+    #
+    # rebuild(...)
+    #
+
+    def rebuild(self):
+
+        spear.log_current_function()
+
+        with self.begin_frame():
+            self._unreal_service.rebuild_cache()
+            self._game.rebuild(unreal_service=self._unreal_service)
+            if self.engine_globals_service.is_editor():
+                self._editor.rebuild(unreal_service=self._unreal_service)
+        with self.end_frame():
+            pass
+
+    def rebuild_in_editor_script(self):
+
+        spear.log_current_function()
+
+        with self.begin_frame():
+            self._unreal_service.rebuild_cache()
+            self._game.rebuild(unreal_service=self._unreal_service)
+            if self.engine_globals_service.is_editor():
+                self._editor.rebuild(unreal_service=self._unreal_service)
+        yield
+        with self.end_frame():
+            pass
+        yield
 
     #
     # begin_frame() / end_frame()
@@ -608,27 +745,15 @@ class Instance():
 
     def is_running(self):
         try:
-            connected = self.engine_globals_service.ping() == "ping"
+            connected = self._engine_service.ping() == "ping"
             return connected
-        except:
-            pass # no need to log exception because this case is expected when the instance is no longer running
+        except Exception:
+            pass # no need to log exception because this case is expected when the Unreal executable is no longer running
         return False
 
-
     def close(self, force=False):
-
         spear.log_current_function()
-
-        # Note that in the constructor, we launch the Unreal instance first and then initialize the client
-        # Normally, we would do things in the reverse order here. But if we terminate the client first, then
-        # we can't call the "request_exit" and "terminate" entry points to close the Unreal instance. So we
-        # terminate the Unreal instance first, and then terminate the client afterwards.
-
-        if force:
-            self._force_kill_unreal_instance(log_prefix="    ")
-        else:
-            self._request_terminate_unreal_instance()
-        self._terminate_client(verbose=True, log_prefix="    ")
+        self._shutdown(force=force)
 
     #
     # calling flush() inside a begin_frame() or end_frame() block ensures that there is no work pending on the game thread
@@ -638,263 +763,79 @@ class Instance():
         self._engine_service.flush()
 
     #
-    # Initialize helper functions
+    # _startup / _shutdown
     #
 
-    def _request_launch_unreal_instance(self):
+    def _startup(self):
 
-        spear.log_current_function(prefix="    ")
-        spear.log("        Requesting to launch Unreal instance...")
+        # Launch the Unreal executable.
+        self._launcher = spear.Launcher(config=self._config)
+        self._launcher.launch()
 
-        if self._config.SPEAR.LAUNCH_MODE == "none":
-            pass
+        # Initialize the client. We do this after launching the Unreal executable because initializing the
+        # client will not proceed until it is able to form an RPC connection with the Unreal executable.
+        self._client = spear.Client(config=self._config)
+        success = self._client.initialize(validate_func=self._launcher.check_process_status)
 
-        elif self._config.SPEAR.LAUNCH_MODE in ["editor", "game"]:
-
-            # Write a temp config file. We do this before checking LAUNCH_MODE in case the user wants to
-            # initialize the config system in the editor using the temp file that gets written here.
-            temp_dir = os.path.realpath(os.path.join(self._config.SPEAR.INSTANCE.TEMP_DIR))
-            temp_config_file = os.path.realpath(os.path.join(temp_dir, self._config.SPEAR.INSTANCE.TEMP_CONFIG_FILE))
-
-            spear.log("        Writing temp config file: ", temp_config_file)
-
-            os.makedirs(temp_dir, exist_ok=True)
-            with open(temp_config_file, "w") as f:
-                self._config.dump(stream=f, default_flow_style=False)
-
-            # Find launch executable to launch. The correct executable to launch depends on the platform and
-            # whether we're launching a standalone game or editor. Also create a list of command-line
-            # arguments.
-
-            launch_args = []
-
-            if self._config.SPEAR.LAUNCH_MODE == "editor":
-                assert self._config.SPEAR.INSTANCE.EDITOR_LAUNCH_MODE in ["editor", "game"]
-                assert os.path.exists(self._config.SPEAR.INSTANCE.EDITOR_UPROJECT)
-                launch_executable = self._config.SPEAR.INSTANCE.EDITOR_EXECUTABLE
-                launch_args.append(self._config.SPEAR.INSTANCE.EDITOR_UPROJECT)
-                if self._config.SPEAR.INSTANCE.EDITOR_LAUNCH_MODE == "game":
-                    launch_args.append("-game")
-            elif self._config.SPEAR.LAUNCH_MODE == "game":
-                launch_executable = self._config.SPEAR.INSTANCE.GAME_EXECUTABLE
+        if not success:
+            if self._config.SPEAR.LAUNCH_MODE == "none":
+                assert False
+            elif self._config.SPEAR.LAUNCH_MODE in ["editor", "game"]:
+                self._launcher.kill()
+                assert False
             else:
                 assert False
 
-            assert os.path.exists(launch_executable)
+        # Initialize the launcher. Uses the client to validate that the PID of the Unreal executable managed
+        # by the launcher matches the PID reported by the client.
+        self._launcher.initialize(client=self._client)
 
-            launch_executable_dir, launch_executable_name = os.path.split(launch_executable)
-            launch_executable_name_no_ext, launch_executable_ext = os.path.splitext(launch_executable_name)
+        # At this point, we have completed our handshake with the Unreal executable. Before this point, we kill
+        # the Unreal executable if anything goes wrong to avoid accumulating phantom processes. After this point,
+        # we leave the Unreal executable running if anything goes wrong, consistent with how we handle all other
+        # errors, e.g., so the user can inspect its state.
 
-            if sys.platform == "win32":
-                assert launch_executable_ext == ".exe"
-            elif sys.platform == "darwin":
-                assert launch_executable_ext == ".app"
-            elif sys.platform == "linux":
-                if self._config.SPEAR.LAUNCH_MODE == "editor":
-                    assert launch_executable_ext == ""
-                elif self._config.SPEAR.LAUNCH_MODE == "game":
-                    assert launch_executable_ext == ".sh"
-                else:
-                    assert False
-            else:
-                assert False
+        # Initialize EngineService. We do this after initializing the launcher because we want the launcher
+        # to perform its PID validation as soon as possible, but we want to initialize EngineService as soon
+        # as possible after that, so we can begin calling other entry points through EngineService and its
+        # higher-level helper functionality instead of directly through the client.
+        self._engine_service = spear.EngineService(client=self._client.client, config=self._config)
+        self._engine_service.initialize()
 
-            if self._config.SPEAR.LAUNCH_MODE == "editor":
-                if sys.platform == "win32":
-                    launch_executable_dir_internal = launch_executable_dir
-                elif sys.platform == "darwin":
-                    launch_executable_dir_internal = os.path.realpath(os.path.join(launch_executable, "Contents", "MacOS"))
-                elif sys.platform == "linux":
-                    launch_executable_dir_internal = launch_executable_dir
-                else:
-                    assert False
-            elif self._config.SPEAR.LAUNCH_MODE == "game":
-                if sys.platform == "win32":
-                    launch_executable_dir_internal = os.path.realpath(os.path.join(launch_executable_dir, launch_executable_name_no_ext, "Binaries", "Win64"))
-                elif sys.platform == "darwin":
-                    launch_executable_dir_internal = os.path.realpath(os.path.join(launch_executable, "Contents", "MacOS"))
-                elif sys.platform == "linux":
-                    launch_executable_dir_internal = os.path.realpath(os.path.join(launch_executable_dir, launch_executable_name_no_ext, "Binaries", "Linux"))
-                else:
-                    assert False
-            else:
-                assert False
+    def _shutdown(self, force=False):
 
-            if sys.platform == "win32":
-                launch_executable_internal_template = os.path.realpath(os.path.join(launch_executable_dir_internal, f"{launch_executable_name_no_ext}*-Cmd.exe"))
-                if self._config.SPEAR.LAUNCH_MODE == "editor":
-                    launch_executable_internal_paths = [ p for p in glob.glob(launch_executable_internal_template) if not "-Win64-" in os.path.basename(p) ]
-                elif self._config.SPEAR.LAUNCH_MODE == "game":
-                    launch_executable_internal_paths = glob.glob(launch_executable_internal_template)
-                else:
-                    assert False
-                assert len(launch_executable_internal_paths) == 1
-                launch_executable_internal = launch_executable_internal_paths[0]
-            elif sys.platform == "darwin":
-                launch_executable_internal_template = os.path.realpath(os.path.join(launch_executable_dir_internal, f"{launch_executable_name_no_ext}*"))
-                launch_executable_internal_paths = glob.glob(launch_executable_internal_template)
-                assert len(launch_executable_internal_paths) == 1
-                launch_executable_internal = launch_executable_internal_paths[0]
-            elif sys.platform == "linux":
-                launch_executable_internal_template = os.path.realpath(os.path.join(launch_executable_dir_internal, f"{launch_executable_name_no_ext}*"))
-                if self._config.SPEAR.LAUNCH_MODE == "editor":
-                    launch_executable_internal_paths = [ p for p in glob.glob(launch_executable_internal_template) if (not "." in os.path.basename(p)) and (not "-" in os.path.basename(p)) ]
-                elif self._config.SPEAR.LAUNCH_MODE == "game":
-                    launch_executable_internal_paths = [ p for p in glob.glob(launch_executable_internal_template) if not "." in os.path.basename(p) ]
-                else:
-                    assert False
-                assert len(launch_executable_internal_paths) == 1
-                launch_executable_internal = launch_executable_internal_paths[0]
-            else:
-                assert False
+        if force:
 
-            spear.log("        Attempting to launch executable: ", launch_executable_internal)
-            assert os.path.exists(launch_executable_internal)
-  
-            for arg, value in (self._config.SPEAR.INSTANCE.COMMAND_LINE_ARGS).items():
-                if value is None:
-                    launch_args.append(f"-{arg}")
-                else:
-                    launch_args.append(f"-{arg}={value}")
+            # Note that in _startup(), we initialize the client first and then initialize the launcher.
+            # Normally, we would do things in the reverse order here. But if we're forcefully killing the
+            # Unreal executable, then we must terminate the client first, because otherwise the client's
+            # watchdog would exit as soon as the Unreal executable terminates.
 
-            launch_args.append(f"-sp-config-file={temp_config_file}")
-            cmd = [launch_executable_internal] + launch_args
-
-            spear.log("        Launching executable with the following command-line arguments:")
-            spear.log(f"            {launch_executable_internal}")
-            for launch_arg in launch_args:
-                spear.log(f"                {launch_arg}")
-            spear.log("        Launching executable with the following config values:")
-            spear.log_no_prefix(self._config)
-
-            popen = subprocess.Popen(cmd)
-            self._process = psutil.Process(popen.pid)
-
-            # see https://github.com/giampaolo/psutil/blob/master/psutil/_common.py for possible status values
-            status = self._process.status()
-            if status not in expected_process_status_values:
-                spear.log("        ERROR: Unrecognized process status: ", status)
-                spear.log(f"        ERROR: Killing process {self._process.pid}...")
-                self._force_kill_unreal_instance(log_prefix="        ")
-                assert False
+            self._client.terminate()
+            self._launcher.kill()
 
         else:
-            assert False
+            self._engine_service.step() # make sure we're not in single-step mode any more
+            self._engine_service.terminate()
 
-        spear.log("        Finished requesting to launch Unreal instance.")
+            # Terminate the launcher. Uses the client to cooperatively shut down the executable.
+            self._launcher.terminate(client=self._client)
 
-    def _initialize_client(self):
-
-        spear.log_current_function(prefix="    ")        
-        spear.log("        Initializing client...")
-
-        connected = False
-
-        # If we're connecting to a running instance, then we assume that the server is already running and
-        # only try to connect once.
-        if self._config.SPEAR.LAUNCH_MODE == "none":
-
-            try:
-                # Once a connection has been established, the client will wait for timeout seconds before
-                # throwing when calling a server function.
-                spear.log("        Attempting to connect to server...")
-                if spear.__can_import_spear_ext__:
-                    self._client = spear_ext.Client(self._config.SPEAR.INSTANCE.RPC_SERVER_ADDRESS, self._config.SP_SERVICES.RPC_SERVICE.RPC_SERVER_PORT, self._config.SPEAR.INSTANCE.CLIENT_SUPPRESS_DEFAULT_LOGGING)
-                    self._client.set_timeout(int(self._config.SPEAR.INSTANCE.CLIENT_INTERNAL_TIMEOUT_SECONDS)*1000)
-                elif spear.__can_import_unreal__:
-                    self._client = spear.editor.Client(
-                        address=self._config.SPEAR.INSTANCE.RPC_SERVER_ADDRESS,
-                        port=self._config.SP_SERVICES.RPC_SERVICE.RPC_SERVER_PORT,
-                        timeout=float(self._config.SPEAR.INSTANCE.CLIENT_INTERNAL_TIMEOUT_SECONDS),
-                        reconnect_limit=int(self._config.SPEAR.INSTANCE.EDITOR_CLIENT_INTERNAL_RECONNECT_LIMIT))
-                else:
-                    assert False
-                connected = self._client.ping() == "ping"
-            except Exception as e:
-                spear.log("        Exception: ", e)
-                self._terminate_client(verbose=True, log_prefix="        ")
-                assert False
-
-        # Otherwise try to connect repeatedly, since the server might not have started yet.
-        elif self._config.SPEAR.LAUNCH_MODE in ["editor", "game"]:
-
-            # We assume we're in standalone Python, because if we were in editor Python, we would have
-            # already set LAUNCH_MODE == "none".
-            assert spear.__can_import_spear_ext__
-            assert not spear.__can_import_unreal__
-
-            start_time_seconds = time.time()
-            elapsed_time_seconds = time.time() - start_time_seconds
-            while elapsed_time_seconds < self._config.SPEAR.INSTANCE.INITIALIZE_CLIENT_MAX_TIME_SECONDS:
-
-                # See https://github.com/giampaolo/psutil/blob/master/psutil/_common.py for possible values.
-                status = self._process.status()
-                if status not in expected_process_status_values:
-                    spear.log("        ERROR: Unrecognized process status: ", status)
-                    break
-
-                try:
-                    # Once a connection has been established, the client will wait for timeout seconds before
-                    # throwing when calling a server function.
-                    spear.log("        Attempting to connect to server...")
-                    self._client = spear_ext.Client(self._config.SPEAR.INSTANCE.RPC_SERVER_ADDRESS, self._config.SP_SERVICES.RPC_SERVICE.RPC_SERVER_PORT, self._config.SPEAR.INSTANCE.CLIENT_SUPPRESS_DEFAULT_LOGGING)
-                    self._client.set_timeout(int(self._config.SPEAR.INSTANCE.CLIENT_INTERNAL_TIMEOUT_SECONDS)*1000)
-                    connected = self._client.ping() == "ping"
-                    break
-
-                except RuntimeError:
-                    # There is no need to log the exception because this case is expected until we can
-                    # successfully connect to the server, which is why we set verbose=False when terminating
-                    # the client.
-                    self._terminate_client(verbose=False)
-
-                except Exception as e:
-                    spear.log("        Exception: ", e)
-                    self._terminate_client(verbose=True, log_prefix="        ")
-                    assert False
-
-                time.sleep(self._config.SPEAR.INSTANCE.INITIALIZE_CLIENT_SLEEP_TIME_SECONDS)
-                elapsed_time_seconds = time.time() - start_time_seconds
-
-        else:
-            assert False
-
-        if connected:
-            spear.log("        Connected to server.")
-        else:
-            spear.log("        ERROR: Couldn't connect to RPC server, giving up...")
-            self._terminate_client(verbose=True, log_prefix="        ")
-            assert False
-
-        self._client.initialize() # self._engine_service hasn't been initialized yet
-
-        if self._config.SPEAR.LAUNCH_MODE == "none":
-            pass
-        elif self._config.SPEAR.LAUNCH_MODE in ["editor", "game"]:
-            pid = self._client.call("engine_globals_service.call_sync_on_worker_thread.get_current_process_id") # self._engine_service hasn't been initialized yet
-            if pid == self._process.pid:
-                spear.log("        Validated engine_globals_service.call_sync_on_worker_thread.get_current_process_id: ", pid)
-            else:            
-                spear.log(f"        ERROR: engine_globals_service.call_sync_on_worker_thread.get_current_process_id returned {pid} but the PID of the process we just launched is {self._process.pid}. The Unreal Editor might be open already, or there might be another SpearSim executable running in the background. Close the Unreal Editor and other SpearSim executables and try launching again.")
-                self._terminate_client(verbose=True, log_prefix="        ")
-                self._force_kill_unreal_instance(log_prefix="        ")
-                assert False
-        else:
-            assert False
-
-        self._client.force_return_aligned_arrays = self._config.SPEAR.INSTANCE.CLIENT_FORCE_RETURN_ALIGNED_ARRAYS
-        self._client.suppress_default_logging = self._config.SPEAR.INSTANCE.CLIENT_SUPPRESS_DEFAULT_LOGGING
-        self._client.verbose_rpc_calls = self._config.SPEAR.INSTANCE.CLIENT_VERBOSE_RPC_CALLS
-        self._client.verbose_allocations = self._config.SPEAR.INSTANCE.CLIENT_VERBOSE_ALLOCATIONS
-        self._client.verbose_exceptions = self._config.SPEAR.INSTANCE.CLIENT_VERBOSE_EXCEPTIONS
-
-        spear.log("        Finished initializing client.")
+            self._client.terminate()
 
     #
     # _wait_for
     #
 
-    def _get_wait_for_desc(self, wait, config, max_time_seconds=0.0, sleep_time_seconds=0.0, log_interval_seconds=0.0):
+    def _get_wait_for_desc(self, wait, config, func=None, max_time_seconds=0.0, sleep_time_seconds=0.0, log_interval_seconds=0.0):
+        if func is None:
+            func_name = None
+        elif hasattr(func, "__qualname__"):
+            func_name = func.__qualname__
+        elif hasattr(func, "__name__"):
+            func_name = func.__name__
+        else:
+            func_name = type(func).__name__
         if wait is None:
             retry = True
             max_time_seconds = config.MAX_TIME_SECONDS
@@ -902,181 +843,106 @@ class Instance():
             log_interval_seconds = config.LOG_INTERVAL_SECONDS
         else:
             retry = wait
-        return {"retry": retry, "max_time_seconds": max_time_seconds, "sleep_time_seconds": sleep_time_seconds, "log_interval_seconds": log_interval_seconds}
+        return {"func": func, "func_name": func_name, "retry": retry, "max_time_seconds": max_time_seconds, "sleep_time_seconds": sleep_time_seconds, "log_interval_seconds": log_interval_seconds}
 
-    def _wait_for(self, func, wait_for_desc):
-        spear.log_current_function(prefix="    ")
+    def _wait_for(self, wait_for_desc):
+        spear.log_current_function()
 
-        func_name = ""
-        if hasattr(func, "__qualname__"):
-            func_name = func.__qualname__
-        elif hasattr(func, "__name__"):
-            func_name = func.__name__
-        else:
-            func_name = type(func).__name__
-
-        spear.log("        Waiting for function to return true: ", func_name)
-
+        func = wait_for_desc["func"]
+        func_name = wait_for_desc["func_name"]
+        assert func is not None
         retry = wait_for_desc["retry"]
         max_time_seconds = wait_for_desc["max_time_seconds"]
         sleep_time_seconds = wait_for_desc["sleep_time_seconds"]
 
+        start_time_seconds = time.time()
+
         if retry:
-            spear.log(f"        Waiting for up to {max_time_seconds} seconds, retrying every {sleep_time_seconds} seconds...")
-            success = func()
-            start_time_seconds = time.time()
+            spear.log(f"Waiting for {func_name} to return true for up to {max_time_seconds} seconds, retrying every {sleep_time_seconds} seconds...")
+            success = self._call_on_game_thread(func=func)
             elapsed_time_seconds = time.time() - start_time_seconds
             while not success and elapsed_time_seconds < max_time_seconds:
-                success = func()
-                if success:
-                    break
                 time.sleep(sleep_time_seconds)
+                success = self._call_on_game_thread(func=func)
                 elapsed_time_seconds = time.time() - start_time_seconds
         else:
-            spear.log("        Attempting to call function once...")
-            success = func()
-            elapsed_time_seconds = 0.0
+            spear.log(f"Calling {func_name} once to make sure it returns true...")
+            success = self._call_on_game_thread(func=func)
+            elapsed_time_seconds = time.time() - start_time_seconds
 
         if not success:
-            spear.log("        ERROR: Function never returned true, giving up...")
-            self._terminate_client(verbose=True, log_prefix="        ")
+            if retry:
+                spear.log(f"ERROR: {func_name} never returned true, giving up...")
+            else:
+                spear.log(f"ERROR: {func_name} didn't return true, giving up...")
+            self._client.terminate()
+            if self._config.SPEAR.LAUNCH_MODE in ["editor", "game"]:
+                self._launcher.kill()
             assert False
 
         if retry:
-            spear.log(f"        Finished waiting for function to return true (waited for {elapsed_time_seconds:.2f} seconds).")
+            spear.log(f"Finished waiting for {func_name}, which returned true after {elapsed_time_seconds:.2f} seconds.")
         else:
-            spear.log(f"        Finished waiting for function to return true.")
+            spear.log(f"Finished calling {func_name}, which returned true in {elapsed_time_seconds:.2f} seconds.")
 
-    #
-    # _warm_up
-    #
+    def _wait_for_in_editor_script(self, wait_for_desc):
+        spear.log_current_function()
 
-    def _get_warm_up_desc(self, warm_up, time_seconds, num_frames, config):
-        if warm_up is None:
-            if self._config.SPEAR.LAUNCH_MODE == "none":
-                warm_up = False
-            elif self._config.SPEAR.LAUNCH_MODE in ["editor", "game"]:
-                warm_up = True
-                time_seconds = config.TIME_SECONDS
-                num_frames = config.NUM_FRAMES
-            else:
-                assert False
-        return {"warm_up": warm_up, "time_seconds": time_seconds, "num_frames": num_frames}
-
-    def _warm_up(self, warm_up_desc):
-
-        if not warm_up_desc["warm_up"]:
-            return
-
-        spear.log_current_function(prefix="    ")
-        spear.log(f"        Warming up Unreal instance for {warm_up_desc['time_seconds']} seconds and {warm_up_desc['num_frames']} frames...")
-
-        if warm_up_desc["time_seconds"] > 0.0:
-            time.sleep(warm_up_desc["time_seconds"])
-
-        self.step(num_frames=warm_up_desc["num_frames"])
-
-        spear.log("        Finished warming up Unreal instance.")
-
-    def _warm_up_in_editor_script(self, warm_up_desc):
-
-        if not warm_up_desc["warm_up"]:
-            return
-
-        spear.log_current_function(prefix="    ")
-        spear.log(f"        Warming up Unreal instance for {warm_up_desc['time_seconds']} seconds and {warm_up_desc['num_frames']} frames...")
+        func = wait_for_desc["func"]
+        func_name = wait_for_desc["func_name"]
+        assert func is not None
+        retry = wait_for_desc["retry"]
+        max_time_seconds = wait_for_desc["max_time_seconds"]
+        sleep_time_seconds = wait_for_desc["sleep_time_seconds"]
 
         start_time_seconds = time.time()
-        elapsed_time_seconds = time.time() - start_time_seconds
-        while elapsed_time_seconds < warm_up_desc["time_seconds"]:
-            yield from self.step_in_editor_script(num_frames=1)
+
+        if retry:
+            spear.log(f"Waiting for {func_name} to return true for up to {max_time_seconds} seconds, retrying every {sleep_time_seconds} seconds...")
+            success = yield from self._call_on_game_thread_in_editor_script(func=func)
             elapsed_time_seconds = time.time() - start_time_seconds
-
-        yield from self.step_in_editor_script(num_frames=warm_up_desc["num_frames"])
-
-        spear.log("        Finished warming up Unreal instance.")
-
-    #
-    # Terminate helper functions
-    #
-
-    def _request_terminate_unreal_instance(self):
-
-        spear.log_current_function(prefix="    ")
-        spear.log("        Requesting to terminate Unreal instance...")
-
-        if self._config.SPEAR.LAUNCH_MODE == "none":
-            pass
-        elif self._config.SPEAR.LAUNCH_MODE in ["editor", "game"]:
-
-            # We assume we're in standalone Python, because if we were in editor Python, we would have
-            # already set LAUNCH_MODE == "none".
-            assert spear.__can_import_spear_ext__
-            assert not spear.__can_import_unreal__
-
-            try:
-                self.step()
-                self.engine_globals_service.request_exit(force=False)
-                self._engine_service.terminate() # EngineService must be explicitly terminated, needs to be the last entry point that gets called
-                spear.log("        Finished terminating engine service, waiting for Unreal process to terminate...")
-            except RuntimeError:
-                spear.log("        Caught RPC timeout exception while terminating engine service, waiting for Unreal process to terminate...")
-            except Exception as e:
-                spear.log("        ERROR: Unexpected exception: ", e)
-
-            start_time_seconds = time.time()
-            elapsed_time_seconds = time.time() - start_time_seconds
-            try:
-                status = self._process.status()
-            except psutil.NoSuchProcess:
-                status = None
-            while status in expected_process_status_values and elapsed_time_seconds < self._config.SPEAR.INSTANCE.REQUEST_TERMINATE_UNREAL_INSTANCE_MAX_TIME_SECONDS:
-                time.sleep(self._config.SPEAR.INSTANCE.REQUEST_TERMINATE_UNREAL_INSTANCE_SLEEP_TIME_SECONDS)
-                try:
-                    status = self._process.status()
-                except psutil.NoSuchProcess:
-                    status = None
-                    break
+            while not success and elapsed_time_seconds < max_time_seconds:
+                sleep_start_time_seconds = time.time()
+                while time.time() - sleep_start_time_seconds < sleep_time_seconds:
+                    yield
+                success = yield from self._call_on_game_thread_in_editor_script(func=func)
                 elapsed_time_seconds = time.time() - start_time_seconds
-
-            if status in expected_process_status_values:
-                spear.log("        ERROR: Unreal process did not terminate successfully, forcefully killing...")
-                self._force_kill_unreal_instance(log_prefix="        ")
         else:
-            assert False
+            spear.log(f"Calling {func_name} once to make sure it returns true...")
+            success = yield from self._call_on_game_thread_in_editor_script(func=func)
+            elapsed_time_seconds = time.time() - start_time_seconds
 
-        spear.log("        Finished requesting to terminate Unreal instance.")
-
-
-    def _force_kill_unreal_instance(self, log_prefix=""):
-        spear.log_current_function(prefix=log_prefix)
-        spear.log(f"{log_prefix}    Forcefully killing Unreal instance...")
-
-        if self._config.SPEAR.LAUNCH_MODE == "none":
-            assert False
-        elif self._config.SPEAR.LAUNCH_MODE in ["editor", "game"]:
-            try:
-                self._process.terminate()
-                self._process.kill()
-            except psutil.NoSuchProcess:
-                spear.log(f"{log_prefix}    Process already terminated.")
-            except Exception as e:
-                spear.log(f"{log_prefix}    Exception: ", e)
-            spear.log(f"{log_prefix}    Finished forcefully killing Unreal instance.")
-        else:
-            assert False
-
-
-    def _terminate_client(self, verbose, log_prefix=""):
-        if verbose:
-            spear.log_current_function(prefix=log_prefix)
-            spear.log(f"{log_prefix}    Terminating client: {self._client}")
-        if self._client is not None:
+        if not success:
+            if retry:
+                spear.log(f"ERROR: {func_name} never returned true, giving up...")
+            else:
+                spear.log(f"ERROR: {func_name} didn't return true, giving up...")
             self._client.terminate()
-            self._client = None
-        if verbose:
-            spear.log(f"{log_prefix}    Finished terminating client.")
+            assert False
 
+        if retry:
+            spear.log(f"Finished waiting for {func_name}, which returned true after {elapsed_time_seconds:.2f} seconds.")
+        else:
+            spear.log(f"Finished calling {func_name}, which returned true in {elapsed_time_seconds:.2f} seconds.")
+
+    # _wait_for(...) always calls func inside a frame, so func can call game thread entry points (e.g., get_world_descs()), and
+    # the cost of the extra frame is acceptable if func doesn't need it, because _wait_for(...) is already prepared to wait for several seconds
+
+    def _call_on_game_thread(self, func):
+        with self.begin_frame():
+            return_value = func()
+        with self.end_frame():
+            pass
+        return return_value
+
+    def _call_on_game_thread_in_editor_script(self, func):
+        with self.begin_frame():
+            return_value = func()
+        yield
+        with self.end_frame():
+            pass
+        yield
+        return return_value
 
     def __repr__(self):
-        return f"Instance(_client={self._client})"
+        return f"Instance(_launcher={self._launcher}, _client={self._client})"

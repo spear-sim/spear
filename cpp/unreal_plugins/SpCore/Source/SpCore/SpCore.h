@@ -26,6 +26,8 @@ private:
     void requestInitializeIniConfigs() const;
     void requestInitializeIniConfig(const FString& ini_config_filename, const std::string& ini_config_name, const std::string& sp_config_override_key, const std::string& sp_config_string_key) const;
 
+    void requestInitializeShaderSourceDirectoryMapping() const; // no need to undo in ShutdownModule()
+
     void registerClasses() const;
     void unregisterClasses() const;
 

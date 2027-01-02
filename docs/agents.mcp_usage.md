@@ -10,7 +10,7 @@ Each tool is self-contained — it initializes the engine connection, renders th
 
 - `get_viewport_data` — renders the current viewport and populates the exec namespace. Call this first to see what's in the scene. No code execution.
 - `execute_code(code)` — same setup as `get_viewport_data`, then executes `code` in the MCP server process. You manage `begin_frame`/`end_frame` yourself. Use `spear.log(...)` for output.
-- `execute_editor_code(code)` — same setup, then executes `code` in Unreal Editor's embedded Python (single frame, has access to `unreal` module). Use when the `unreal` module API is more natural (e.g., `unreal.EditorLevelLibrary`, `set_editor_property`).
+- `execute_editor_code(code)` — same setup, then executes `code` in Unreal Editor's embedded Python (has access to `unreal` module). Use when the `unreal` module API is more natural (e.g., `unreal.EditorLevelLibrary`, `set_editor_property`). If `code` launches a `@spear.editor.script`, the tool waits for the script to finish before returning, and the script's log messages and exceptions are included in the tool output. The MCP server's `Instance` is in the middle of a transaction while it waits, so the script must not create its own `spear.Instance` (at most one `Instance` can be connected at a time, see `docs/agents.md`). Editor scripts that create their own `Instance` should be run separately, e.g., via `tools/run_editor_script.py --launch-mode full`.
 
 Do not run `tools/run_mcp_server.py` directly via Bash — it is a stdio MCP server. Only reference it in MCP config.
 
@@ -20,7 +20,7 @@ Each tool call populates the exec namespace with these top-level variables:
 
 | Variable | Description |
 |---|---|
-| `math`, `np`, `spear` | Standard imports |
+| `np`, `spear` | Standard imports (`execute_editor_code` also provides `unreal`) |
 | `instance` | `spear.Instance` connected to the running engine |
 | `game` | Game world scoped services (`None` if no game) |
 | `editor` | Editor world scoped services (`None` if no editor) |
@@ -41,29 +41,22 @@ Each tool call populates the exec namespace with these top-level variables:
 | `segmentation_id_image` | Per-pixel index into `segmentation_id_descs`, int32, (H,W) |
 | `segmentation_id_descs` | List of dicts with actor/component/material handles and names |
 
-The `actor`, `component`, and `material` fields in each `segmentation_id_descs` entry are `uint64` handles, not `UnrealObject`s — see **Handles and UnrealObjects** below for how to convert.
+The `Actor`, `Component`, and `Material` fields in each `segmentation_id_descs` entry are `SpHandle`s, not `UnrealObject`s — see **Handles and UnrealObjects** below for how to convert.
 
-**Do not** create a new `spear.Instance()`, call `instance.get_game()`, or `instance.get_editor()`. All `import` and `from ... import ...` statements are banned.
+**Do not** create a new `spear.Instance()`, call `instance.get_game()`, or `instance.get_editor()`. Use the `instance`, `game`, and `editor` variables provided in the exec namespace instead.
 
-Both `execute_code` and `execute_editor_code` reject the following names and attribute names, as defined by `_BANNED_NAMES` in [`tools/run_mcp_server.py`](../tools/run_mcp_server.py):
+Both `execute_code` and `execute_editor_code` reject the following names and attribute names, as defined by `_banned_names` in [`tools/run_mcp_server.py`](../tools/run_mcp_server.py). These names are banned to catch misuse of the MCP server's intended design, not to provide a security sandbox.
 
 ```text
-__bases__, __builtins__, __class__, __code__, __dict__, __func__, __getattr__,
-__getattribute__, __getitem__, __getstate__, __globals__, __import__, __locals__,
-__reduce__, __reduce_ex__, __self__, __subclasses__, __traceback__, __wrapped__,
-bltns, builtins, compile, delattr, eval, exec, f_builtins, f_globals,
-get_default_log_enabled, get_editor, get_game, getattr, getattr_static,
-importlib, inspect, log_utils, open, OpenLevel, os, pathlib, print, python_service,
-register_log_func, remove_path, save, savez, savez_compressed, savetxt,
-set_default_log_enabled, setattr, shutil, socket, subprocess, sys, tofile,
-traceback, unregister_log_func
+get_default_log_enabled, get_editor, get_game, Instance, print, register_log_func,
+set_default_log_enabled, unregister_log_func
 ```
 
 Agent-defined variables persist across calls. If the world changes (e.g., user opens a different level), agent variables are automatically cleared.
 
 ## Saved images
 
-Each tool call saves visualization images to `tools/tmp/spear-mcp/before_execute/` and `tools/tmp/spear-mcp/after_execute/`. View them with the Read tool.
+Each tool call saves visualization images to `tools/tmp/spear_mcp/before_execute/` and `tools/tmp/spear_mcp/after_execute/`. View them with the Read tool.
 
 | File | Description |
 |---|---|
@@ -93,7 +86,7 @@ Scene metadata from Unreal is unreliable for spatial/visual tasks. Treat the ren
   seg_id = before_execute["segmentation_id_image"][py, px]
   desc   = before_execute["segmentation_id_descs"][seg_id]
   with instance.begin_frame():
-      comp = game.get_unreal_object(uobject=desc["component"], with_sp_funcs=False)
+      comp = game.get_unreal_object(uobject=desc["Component"], with_sp_funcs=False)
   ```
 - **Compute directions and distances from pixel data, not from metadata.** `world_position[y, x]` gives a 3D point you can trust for opaque surfaces. An actor's location and bounds are fine. A yaw or forward vector alone is not.
 - **Don't trust actor forward vectors or rotation values to tell you which way something "visually" faces.** Meshes can be authored with any local orientation — the reported forward has no guaranteed relationship to a visual front (seat front, door opening, camera lens direction, etc.). If facing matters, render and look.
@@ -106,10 +99,11 @@ Scene metadata from Unreal is unreliable for spatial/visual tasks. Treat the ren
 - If a C++ exception or assert occurs, the server automatically recovers on the next call.
 - If `execute_code` leaves a dangling `begin_frame` without `end_frame`, the server cleans it up automatically.
 - The tool response always reports current status, including whether variables and images are stale.
+- If the MCP server process itself crashes (e.g., a segfault from reading a freed shared memory array, see **Reading pixels** below), the tool call fails with "MCP transport closed" and `mcp_server.log` simply stops, with no traceback. On macOS, look for a `python3.11-*.ips` crash report in `~/Library/Logs/DiagnosticReports/`.
 
 ## Logging
 
-- Log file: `tools/tmp/spear-mcp/mcp_server.log` (previous session rotated to `mcp_server.prev.log`).
+- Log file: `tools/tmp/spear_mcp/mcp_server.log` (previous session rotated to `mcp_server.prev.log`).
 - If something goes wrong and the tool returns an unhelpful error, check the log file for the full traceback.
 
 # SPEAR API Patterns
@@ -138,14 +132,23 @@ Practical consequences:
 
 Normal usage is `UnrealObject`s all the way down: `unreal_service.*` helpers (`spawn_actor`, `get_component_by_*`, `find_actors_by_*`, `load_class`, etc.) return `UnrealObject`s, UFUNCTIONs return `UnrealObject`s, and UFUNCTION parameters typed as UObject pointers accept `UnrealObject`s directly. You do not need to touch raw handles to call methods, pass arguments, or chain calls.
 
-Raw `uint64` handles surface in one routine place:
+Raw `SpHandle`s surface in one routine place:
 
-- `segmentation_id_descs` — each entry's `actor`, `component`, and `material` fields are raw handles.
+- `segmentation_id_descs` — each entry's `Actor`, `Component`, and `Material` fields are raw `SpHandle`s.
 
 To work with those handles:
 
 - **Handle → UnrealObject** (usually needed to call methods on the segmented actor/component/material): `obj = game.get_unreal_object(uobject=handle, with_sp_funcs=False)`. Use `editor.get_unreal_object(...)` for editor-world objects. Must be called inside `with instance.begin_frame()` or `with instance.end_frame()`.
-- **UnrealObject → handle** (rarely needed): `obj.uobject` returns the raw `uint64`. The only common reason to reach for this is comparing an `UnrealObject` against a handle from `segmentation_id_descs` (e.g., `m.uobject == desc["material"]`). To pass a wrapped object to a UFUNCTION, pass the `UnrealObject` itself — do not extract the handle.
+- **UnrealObject → handle** (rarely needed): `obj.uobject` returns an `SpHandle`. The only common reason to reach for this is comparing an `UnrealObject` against a handle from `segmentation_id_descs` (e.g., `m.uobject == desc["Material"]`). To pass a wrapped object to a UFUNCTION, pass the `UnrealObject` itself — do not extract the handle.
+
+## Reading pixels
+
+When a `USpSceneCaptureComponent2D` has `bUseSharedMemory=True` (the default) and the server is local, the arrays returned by `read_pixels()` are NumPy views directly into the component's shared memory, not copies. They are volatile:
+
+- Their contents can be overwritten by any later readback on the same component (e.g., the next `read_pixels()` call, or a render-thread copy in a buffered mode).
+- Their memory is unmapped by `terminate_sp_funcs()` and freed by `Terminate()`. Touching an array after that segfaults the MCP server process (see **Error recovery**).
+
+If you need the data after the next readback, or after tearing down the component, copy it first, e.g., `data = component.read_pixels()["arrays"]["data"].copy()`, as `tools/run_mcp_server.py` does.
 
 ## Actor naming
 
@@ -178,42 +181,46 @@ To work with those handles:
 
 Concrete kwargs and return shapes for common helpers. See `examples/getting_started`, `examples/render_image`, `examples/render_image_hypersim` for full usage.
 
-**Case convention:** FVector/FRotator dicts **returned** by UFUNCTIONs use lowercase keys (`{"x", "y", "z"}`, `{"pitch", "yaw", "roll"}`). Dicts you **pass in** to setters use uppercase (`{"X", "Y", "Z"}`, `{"Pitch", "Yaw", "Roll"}`) to match Unreal's C++ field names.
+**Case convention:** Struct dicts use Unreal's C++ field names (e.g., `{"X", "Y", "Z"}`, `{"Pitch", "Yaw", "Roll"}`), both when they are returned by UFUNCTIONs and when you pass them in.
+
+**Name lookups are case-insensitive:** Unreal names (FNames) compare case-insensitively, and outside the editor the spelling Unreal returns for a name (e.g., a UFUNCTION parameter declared as `Result`) can be the first spelling registered in the process (e.g., `result`). So SPEAR looks up all names (e.g., class, struct, function, parameter, property, and component names) case-insensitively, and returns every dict with string keys (e.g., from `as_dict=True` and `get_properties_for_object(...)`, including nested dicts inside struct values, containers, and `TMap` values) as a `spear.CaseInsensitiveDict`. The exception is actor stable names (e.g., `"Meshes/05_chair/LivingRoom_Chair_01"`), which are compared case-sensitively, because an actor label is an `FString` rather than an `FName`. So `"actor:component"` paths match the actor part case-sensitively and the component part case-insensitively, dicts keyed by actor stable names (e.g., from `find_actors_*_as_dict(...)`) are plain dicts, and component dicts with `include_actor_stable_name=True` are `spear.CaseInsensitiveDict`s that compare the actor part of each key case-sensitively and the component part case-insensitively. Unreal collapses JSON object keys that differ only by case, so when passing dicts to SPEAR, keys must not differ only by case (this is asserted), and a dict must not mix string and non-string keys. Always look up keys with the declared spelling (e.g., `return_values["Result"]`), and don't rely on the spelling of keys when iterating.
 
 ### `game.unreal_service` / `editor.unreal_service`
 
 - `spawn_actor(uclass="ASpotLight", location={"X": 0.0, "Y": 0.0, "Z": 0.0}, rotation={"Pitch": 0.0, "Yaw": 0.0, "Roll": 0.0})` → Actor. `rotation` is optional and defaults to zeros.
 - `destroy_actor(actor=my_actor)` → None.
 - `find_actors_by_class(uclass="AStaticMeshActor")` → List of actors.
-- `find_actors_by_class_as_dict(uclass="AStaticMeshActor", include_unreal_name=False)` → Dict keyed by stable name.
+- `find_actors_by_class_as_dict(uclass="AStaticMeshActor", include_unreal_id=False)` → Dict keyed by stable name.
 - `find_actors_by_name(actor_name="my_light", uclass="ASpotLight")` → List (single `actor_name` string, not a list). `actor_name` is the stable name (e.g., `"Meshes/05_chair/LivingRoom_Chair_01"`), not the Unreal name (e.g., `"SM_chair_living_2"`).
 - `find_actor_by_name(actor_name="my_light", uclass="ASpotLight")` → Single actor (asserts exactly one match). `actor_name` is the stable name, same as above.
 - `load_class(uclass="AActor", name="/SpContent/Blueprints/BP_Axes.BP_Axes_C")` → UClass object that can be passed to other functions as a `uclass=` kwarg. Use when the shorthand `uclass="ASpotLight"` form won't resolve (e.g., for Blueprint classes).
-- `set_stable_name_for_actor(actor=my_actor, stable_name="my_light")` → None.
-- `get_stable_name_for_actor(actor=my_actor, include_unreal_name=False)` → Stable-name string.
+- `set_stable_name_for_actor(actor=my_actor, stable_name="my_light")` → None. Asserts if the stable name can't be stored; check `can_set_stable_name_for_actor(actor=my_actor)` → bool first.
+- `try_set_stable_name_for_actor(actor=my_actor, stable_name="my_light")` → bool. Sets the stable name if possible and returns whether it was set.
+- `get_stable_name_for_actor(actor=my_actor, include_unreal_id=False)` → Stable-name string.
 - `get_component_by_class(actor=my_actor, uclass="USpotLightComponent")` → Component (asserts exactly one).
 - `get_components_by_class(actor=my_actor, uclass="UStaticMeshComponent")` → List of components.
 
 ### Handles ↔ UnrealObjects
 
-- `game.get_unreal_object(uobject=handle_uint64, with_sp_funcs=False)` → Python wrapper. `editor.get_unreal_object(...)` for editor-world objects. Must be called inside `with instance.begin_frame()` / `end_frame()`.
-- `obj.uobject` → Raw uint64 handle from an UnrealObject.
+- `game.get_unreal_object(uobject=handle, with_sp_funcs=False)` → Python wrapper. `editor.get_unreal_object(...)` for editor-world objects. Must be called inside `with instance.begin_frame()` / `end_frame()`.
+- `obj.uobject` → `SpHandle` from an UnrealObject. Use `obj.uobject.ptr` for the raw `uint64` pointer.
+- `game.cdo.UGameplayStatics` → Cached class default object (CDO) for a class, typically used to call static UFUNCTIONs, e.g., `game.cdo.UGameplayStatics.GetPlayerController(PlayerIndex=0)`. Use `editor.cdo` for the editor world. All CDO access must happen inside `with instance.begin_frame()` / `end_frame()`. Call `instance.rebuild()` to rebuild cached data, including cached CDOs (e.g., after recompiling a Blueprint class). `instance.rebuild()` is an expensive operation, so only call it if CDOs or cvars have changed.
 
 ### Introspection and UProperty access
 
 - `obj.print_debug_info()` → None. Dumps every UFUNCTION and UProperty on the object's class — use this when you don't know what a class exposes instead of guessing signatures.
-- `obj.get_properties()` → Nested dict of all UProperty values on `obj`.
+- `obj.get_properties()` → Nested dict of all UProperty values on `obj`, except transient and deprecated properties (e.g., `AActor::Children`). By default, `get_properties()` and `set_properties(...)` skip these properties (`skip_property_flags=["CPF_Deprecated", "CPF_Transient"]`). Pass `force_no_skip=True` to include all properties. Pass `check_property_flags` (e.g., `["CPF_Edit"]`) to include only properties that have any of the given flags.
 - `obj.SomePropertyName.get()` → Read a UProperty directly. Distinct from calling a UFUNCTION. Example: `actor.RootComponent.get()` returns the root component (equivalent to `actor.K2_GetRootComponent()`).
 
 ### Actor UFUNCTIONs
 
-- `actor.K2_GetActorLocation()` → `{"x": float, "y": float, "z": float}`.
-- `actor.K2_GetActorRotation()` → `{"pitch": float, "yaw": float, "roll": float}`.
+- `actor.K2_GetActorLocation()` → `{"X": float, "Y": float, "Z": float}`.
+- `actor.K2_GetActorRotation()` → `{"Pitch": float, "Yaw": float, "Roll": float}`.
 - `actor.K2_SetActorLocationAndRotation(NewLocation={"X": 0.0, "Y": 0.0, "Z": 0.0}, NewRotation={"Pitch": 0.0, "Yaw": 0.0, "Roll": 0.0}, bSweep=False, bTeleport=True)` → bool.
 - `actor.K2_SetActorRotation(NewRotation={"Pitch": 0.0, "Yaw": 0.0, "Roll": 0.0}, bTeleportPhysics=True)` → bool.
-- `actor.GetActorScale3D()` → `{"x": float, "y": float, "z": float}`.
+- `actor.GetActorScale3D()` → `{"X": float, "Y": float, "Z": float}`.
 - `actor.SetActorScale3D(NewScale3D={"X": 1.0, "Y": 1.0, "Z": 1.0})` → None.
-- `actor.GetActorBounds(bOnlyCollidingComponents=False, as_dict=True)` → `{"Origin": {"x":.., "y":.., "z":..}, "BoxExtent": {"x":.., "y":.., "z":..}}`. `BoxExtent` values are half-extents.
+- `actor.GetActorBounds(bOnlyCollidingComponents=False, as_dict=True)` → `{"Origin": {"X":.., "Y":.., "Z":..}, "BoxExtent": {"X":.., "Y":.., "Z":..}}`. `BoxExtent` values are half-extents.
 - `actor.K2_GetRootComponent()` → Root component.
 
 ### Component UFUNCTIONs

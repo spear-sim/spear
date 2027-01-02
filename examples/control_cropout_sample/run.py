@@ -4,7 +4,6 @@
 #
 
 import argparse
-import cv2
 import numpy as np
 import os
 import shutil
@@ -12,8 +11,8 @@ import spear
 
 
 parser = argparse.ArgumentParser()
-parser.add_argument("--skip-save-images", action="store_true")
 parser.add_argument("--skip-read-pixels", action="store_true")
+parser.add_argument("--skip-save-images", action="store_true")
 args = parser.parse_args()
 
 num_villagers_to_spawn = 1
@@ -24,33 +23,23 @@ component_descs = \
 [
     {
         "name": "final_tone_curve_hdr",
-        "long_name": "DefaultSceneRoot.final_tone_curve_hdr_",
-        "visualize_func": lambda data : data[:,:,[0,1,2]] # native BGR (drop alpha)
+        "long_name": "DefaultSceneRoot.final_tone_curve_hdr",
+        "visualize_func": lambda data : data
     }
 ]
-
-# save an image for each component using the component's visualizer function
-def save_images(images_dir, frame_index):
-    assert not args.skip_save_images
-    for component_desc in component_descs:
-        data = component_desc["data"]
-        image_file = os.path.realpath(os.path.join(images_dir, component_desc["name"], f"{frame_index:04d}.png"))
-        image = component_desc["visualize_func"](data=data)
-        spear.log("Saving image: ", image_file)
-        cv2.imwrite(image_file, image)
 
 
 if __name__ == "__main__":
 
     # create output dirs
     if not args.skip_read_pixels and not args.skip_save_images:
-        images_dir = os.path.realpath(os.path.join(os.path.dirname(__file__), "images"))
+        images_dir = spear.path.realpath(os.path.dirname(__file__), "images")
         if os.path.exists(images_dir):
             spear.log("Directory exists, removing: ", images_dir)
             shutil.rmtree(images_dir, ignore_errors=True)
         os.makedirs(images_dir, exist_ok=True)
         for component_desc in component_descs:
-            os.makedirs(os.path.realpath(os.path.join(images_dir, component_desc["name"])), exist_ok=True)
+            os.makedirs(spear.path.realpath(images_dir, component_desc["name"]), exist_ok=True)
 
     # create instance
     instance = spear.Instance()
@@ -62,11 +51,8 @@ if __name__ == "__main__":
 
     with instance.begin_frame():
 
-        # get UGameplayStatics
-        gameplay_statics = game.get_unreal_object(uclass="UGameplayStatics")
-
         # get player controller
-        player_controller = gameplay_statics.GetPlayerController(PlayerIndex=0)
+        player_controller = game.cdo.UGameplayStatics.GetPlayerController(PlayerIndex=0)
 
         # get player
         player = player_controller.K2_GetPawn()
@@ -88,7 +74,7 @@ if __name__ == "__main__":
 
         assert final_tone_curve_hdr_component is not None
 
-        # configure components to match the viewport (width, height, FOV, post-processing settings, etc)
+        # configure components to match the viewport (width, height, FOV, etc)
         viewport_desc = game.viewport_service.get_current_viewport_desc()
         components = [ desc["component"] for desc in component_descs ]
         game.viewport_service.align_camera_with_viewport(camera_sensor=bp_camera_sensor, camera_components=components, viewport_desc=viewport_desc, widths=1280, heights=720)
@@ -120,20 +106,19 @@ if __name__ == "__main__":
         villager_uclass = game.unreal_service.load_class(uclass="AActor", name="/Game/Blueprint/Villagers/BP_Villager.BP_Villager_C")
 
         # get UnrealObject instances
-        sp_navigation_system_v1 = game.get_unreal_object(uclass="USpNavigationSystemV1")
         bpf_shared = game.get_unreal_object(uclass=bpf_shared_uclass)
 
         # get game mode
-        game_mode = gameplay_statics.GetGameMode()
+        game_mode = game.cdo.UGameplayStatics.GetGameMode()
         # game_mode.print_debug_info()
 
         # get navigation data
-        navigation_system = sp_navigation_system_v1.GetNavigationSystem()
-        navigation_data = sp_navigation_system_v1.GetNavDataForAgentName(NavigationSystem=navigation_system, AgentName="Main")
+        navigation_system = game.cdo.USpNavigationSystemV1.GetNavigationSystem()
+        navigation_data = game.cdo.USpNavigationSystemV1.GetNavDataForAgentName(NavigationSystem=navigation_system, AgentName="Main")
 
         #
         # use call(...) when a function or argument name has spaces, and use get_property_value(...) or set_property_value(...)
-        # when a property name has spaces; spaces with names in them can occur when functions and properties
+        # when a property name has spaces; names with spaces in them can occur when functions and properties
         # are defined in Blueprints
         #
 
@@ -149,15 +134,15 @@ if __name__ == "__main__":
 
         # add resources so we have enough resources to build
 
-        resource = {"Resource": "Food",  "Value": 1000}
+        resource = {"Resource": "Food", "Value": 1000}
         spear.log("Add resource: ", resource)
         game_mode.call(function_name="Add Resource", args=resource)
 
-        resource = {"Resource": "Wood",  "Value": 1000}
+        resource = {"Resource": "Wood", "Value": 1000}
         spear.log("Add resource: ", resource)
         game_mode.call(function_name="Add Resource", args=resource)
 
-        resource = {"Resource": "Stone",  "Value": 1000}
+        resource = {"Resource": "Stone", "Value": 1000}
         spear.log("Add resource: ", resource)
         game_mode.call(function_name="Add Resource", args=resource)
 
@@ -194,7 +179,7 @@ if __name__ == "__main__":
             spawn_candidate_location_stepped = return_values["NewParam"]
             temp_build_target.K2_SetActorLocation(NewLocation=spawn_candidate_location_stepped)
 
-            # test if the build object is overlapping any interactable actors 
+            # test if the build object is overlapping any interactable actors
             return_values = temp_build_target.GetOverlappingActors(ClassFilter=interactable_uclass, as_dict=True)
             num_overlapping_actors = len(return_values["OverlappingActors"])
 
@@ -208,7 +193,7 @@ if __name__ == "__main__":
             spear.log(f"Candidate location: {temp_build_target.K2_GetActorLocation()} (distance={distance:.1f}, num_overlapping_actors={num_overlapping_actors}, corners_in_nav={corners_in_nav}, can_spawn={can_spawn})")
 
             if can_spawn:
-                spear.log(f"Found a location to spawn the build target object.")
+                spear.log("Found a location to spawn the build target object.")
                 break
 
         if not can_spawn:
@@ -243,7 +228,7 @@ if __name__ == "__main__":
     with instance.end_frame():
         pass
 
-    spear.log(f"Rendering images...")
+    spear.log("Rendering images...")
 
     #
     # initialize frame counter
@@ -269,7 +254,7 @@ if __name__ == "__main__":
                     component_desc["data"] = data_bundle["arrays"]["data"]
 
         if not args.skip_read_pixels and not args.skip_save_images:
-            save_images(images_dir=images_dir, frame_index=frame_index)
+            spear.image.save_images(component_descs=component_descs, images_dir=images_dir, frame_index=frame_index)
             frame_index = frame_index + 1
 
     #

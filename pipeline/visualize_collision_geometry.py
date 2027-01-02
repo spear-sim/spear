@@ -9,9 +9,9 @@ import json
 import mayavi.mlab
 import numpy as np
 import os
-import pathlib
 import trimesh
 import spear
+import unreal_geometry_utils
 
 
 parser = argparse.ArgumentParser()
@@ -21,56 +21,26 @@ parser.add_argument("--ignore-actors", nargs="*")
 parser.add_argument("--color-mode", default="unique_color_per_part_id")
 args = parser.parse_args()
 
+assert os.path.exists(args.pipeline_dir)
 assert args.color_mode in ["single_color", "unique_color_per_actor", "unique_color_per_node", "unique_color_per_merge_id", "unique_color_per_part_id"]
 
-ignore_actors = []
-if args.ignore_actors is not None:
-    ignore_actors = args.ignore_actors
-
 np.random.seed(0)
-
-origin_scale_factor = 1.0
-mesh_opacity = 1.0
-
-c_x_axis = (1.0,  0.0,  0.0)
-c_y_axis = (0.0,  1.0,  0.0)
-c_z_axis = (0.0,  0.0,  1.0)
-
-origin_world = np.array([[0.0,   0.0,   0.0]])
-x_axis_world = np.array([[100.0, 0.0,   0.0]])
-y_axis_world = np.array([[0.0,   100.0, 0.0]])
-z_axis_world = np.array([[0.0,   0.0,   100.0]])
-
-# Swap y and z coordinates to match the visual appearance of the Unreal editor.
-if args.visual_parity_with_unreal:
-    origin_world = origin_world[:,[0,2,1]]
-    x_axis_world = x_axis_world[:,[0,2,1]]
-    y_axis_world = y_axis_world[:,[0,2,1]]
-    z_axis_world = z_axis_world[:,[0,2,1]]
 
 
 def process_scene():
 
-    collision_geometry_dir = os.path.realpath(os.path.join(args.pipeline_dir, "collision_geometry"))
-    actors_json_file = os.path.realpath(os.path.join(collision_geometry_dir, "scene.json"))
+    collision_geometry_dir = spear.path.realpath(args.pipeline_dir, "collision_geometry")
+    actors_json_file = spear.path.realpath(collision_geometry_dir, "scene.json")
     spear.log("Reading JSON file: ", actors_json_file)
-    assert os.path.exists(collision_geometry_dir)
+    assert os.path.exists(actors_json_file)
     with open(actors_json_file, "r") as f:
         actors_json = json.load(f)
 
-    mayavi.mlab.quiver3d(origin_world[:,0], origin_world[:,1], origin_world[:,2],
-                         x_axis_world[:,0], x_axis_world[:,1], x_axis_world[:,2],
-                         mode="arrow", scale_factor=origin_scale_factor, color=c_x_axis)
+    unreal_geometry_utils.draw_origin_axes(visual_parity_with_unreal=args.visual_parity_with_unreal)
 
-    mayavi.mlab.quiver3d(origin_world[:,0], origin_world[:,1], origin_world[:,2],
-                         y_axis_world[:,0], y_axis_world[:,1], y_axis_world[:,2],
-                         mode="arrow", scale_factor=origin_scale_factor, color=c_y_axis)
-
-    mayavi.mlab.quiver3d(origin_world[:,0], origin_world[:,1], origin_world[:,2],
-                         z_axis_world[:,0], z_axis_world[:,1], z_axis_world[:,2],
-                         mode="arrow", scale_factor=origin_scale_factor, color=c_z_axis)
-
-    actors = { actor_name: actor_kinematic_tree for actor_name, actor_kinematic_tree in actors_json.items() if actor_name.split(":")[0] not in ignore_actors }
+    actors = actors_json
+    if args.ignore_actors is not None:
+        actors = { actor_name: actor_kinematic_tree for actor_name, actor_kinematic_tree in actors.items() if actor_kinematic_tree["stable_name"] not in args.ignore_actors }
 
     color = (0.75, 0.75, 0.75)
 
@@ -87,14 +57,14 @@ def draw_collision_geometry(actor_name, kinematic_tree, color):
         color = colorsys.hsv_to_rgb(np.random.uniform(), 0.8, 1.0)
     draw_collision_geometry_for_kinematic_tree_node(
         actor_name=actor_name,
-        transform_world_from_parent_node=spear.math.identity_transform,
+        transform_world_from_parent_node=spear.math.get_identity_transform(),
         kinematic_tree_node=kinematic_tree["root_node"],
         color=color,
         log_prefix_str="    ")
 
 def draw_collision_geometry_for_kinematic_tree_node(actor_name, transform_world_from_parent_node, kinematic_tree_node, color, log_prefix_str):
 
-    spear.log(log_prefix_str, "Processing kinematic tree node: ", kinematic_tree_node["name"])
+    spear.log(f"{log_prefix_str}Processing kinematic tree node: {kinematic_tree_node['name']}")
 
     transform_parent_node_from_current_node = kinematic_tree_node["transform_parent_node_from_current_node"]
     transform_world_from_current_node = spear.math.compose_transforms(
@@ -113,19 +83,19 @@ def draw_collision_geometry_for_kinematic_tree_node(actor_name, transform_world_
         # TODO: retrieve desired decomposition strategy from the JSON data
         convex_decomposition_strategy = "coacd"
 
-        merge_id_obj_dir = os.path.realpath(os.path.join(
+        merge_id_obj_dir = spear.path.realpath(
             args.pipeline_dir,
             "collision_geometry",
             convex_decomposition_strategy,
             actor_name.replace("/", ".").replace(":", "."),
             kinematic_tree_node["name"],
-            f"merge_id_{int(merge_id):04}")) # JSON stores keys as strings, so we need to convert merge_id to an int
+            f"merge_id_{int(merge_id):04}") # JSON stores keys as strings, so we need to convert merge_id to an int
 
         part_ids = kinematic_tree_node["pipeline_info"]["generate_collision_geometry"]["merge_ids"][merge_id][convex_decomposition_strategy]["part_ids"]
         for part_id in part_ids:
 
-            part_id_obj_path = os.path.realpath(os.path.join(merge_id_obj_dir, f"part_id_{part_id:04}.obj"))
-            spear.log(log_prefix_str, "Reading OBJ file: ", part_id_obj_path)
+            part_id_obj_path = spear.path.realpath(merge_id_obj_dir, f"part_id_{part_id:04}.obj")
+            spear.log(f"{log_prefix_str}Reading OBJ file: {part_id_obj_path}")
 
             mesh = trimesh.load_mesh(part_id_obj_path, process=False, validate=False)
             V_current_node = np.matrix(np.c_[mesh.vertices, np.ones(mesh.vertices.shape[0])]).T
@@ -141,7 +111,7 @@ def draw_collision_geometry_for_kinematic_tree_node(actor_name, transform_world_
                 mesh.vertices = mesh.vertices[:,[0,2,1]]
 
             mayavi.mlab.triangular_mesh(
-                mesh.vertices[:,0], mesh.vertices[:,1], mesh.vertices[:,2], mesh.faces, representation="surface", color=color, opacity=mesh_opacity)
+                mesh.vertices[:,0], mesh.vertices[:,1], mesh.vertices[:,2], mesh.faces, representation="surface", color=color, opacity=unreal_geometry_utils.mesh_opacity)
 
     # Recurse for each child node.
     for child_kinematic_tree_node in kinematic_tree_node["children_nodes"].values():

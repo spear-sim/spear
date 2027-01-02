@@ -3,8 +3,9 @@
 # Copyright (c) 2022 Intel. Licensed under the MIT License <http://opensource.org/licenses/MIT>.
 #
 
+# Before running this file, rename user_config.yaml.example -> user_config.yaml and modify it with appropriate paths for your system.
+
 import argparse
-import cv2
 import math
 import mujoco
 import mujoco.viewer
@@ -24,7 +25,9 @@ parser.add_argument("--save-images", action="store_true")
 parser.add_argument("--visual-parity-with-unreal", action="store_true")
 args = parser.parse_args()
 
-num_ue_steps_per_frame = 10
+assert os.path.exists(args.mjcf_file)
+
+num_ue_steps_per_saved_image = 10
 num_mj_steps_per_ue_step = 10
 name_prefix = "Meshes/05_chair"
 
@@ -32,20 +35,10 @@ component_descs = \
 [
     {
         "name": "final_tone_curve_hdr",
-        "long_name": "DefaultSceneRoot.final_tone_curve_hdr_",
-        "visualize_func": lambda data : data[:,:,[0,1,2]] # native BGR (drop alpha)
+        "long_name": "DefaultSceneRoot.final_tone_curve_hdr",
+        "visualize_func": lambda data : data
     }
 ]
-
-# save an image for each component using the component's visualizer function
-def save_images(images_dir, frame_index):
-    assert args.save_images
-    for component_desc in component_descs:
-        data = component_desc["data"]
-        image_file = os.path.realpath(os.path.join(images_dir, component_desc["name"], f"{frame_index:04d}.png"))
-        image = component_desc["visualize_func"](data=data)
-        spear.log("Saving image: ", image_file)
-        cv2.imwrite(image_file, image)
 
 def normalize(vector):
     return vector / np.linalg.norm(vector)
@@ -56,33 +49,47 @@ def to_spear_vector_from_mujoco_array(mujoco_array):
         numpy_array = (np.diag([1,-1,1])*np.matrix(numpy_array).T).A1
     return spear.math.to_spear_vector_from_numpy_array(numpy_array=numpy_array)
 
-def to_spear_rotator_from_mujoco_quat(mujoco_quat):
-
-    # MuJoCo assumes quaternions are stored in scalar-first (wxyz) order, but scipy.spatial.transform.Rotation assumes scalar-last (xyzw) order
-    numpy_quat = mujoco_quat[[1,2,3,0]]
-    numpy_matrix = scipy.spatial.transform.Rotation.from_quat(numpy_quat).as_matrix()
-
+def to_spear_rotator_from_mujoco_matrix(mujoco_matrix):
+    numpy_matrix = mujoco_matrix
     if args.visual_parity_with_unreal:
         numpy_matrix = np.diag([1,-1,1])*np.matrix(numpy_matrix)*np.diag([1,-1,1])
-
     return spear.math.to_spear_rotator_from_numpy_matrix(numpy_matrix=numpy_matrix)
+
+def to_spear_rotator_from_mujoco_quat(mujoco_quat):
+    # MuJoCo assumes quaternions are stored in scalar-first (wxyz) order, but scipy.spatial.transform.Rotation
+    # assumes scalar-last (xyzw) order
+    numpy_quat = mujoco_quat[[1,2,3,0]]
+    mujoco_matrix = scipy.spatial.transform.Rotation.from_quat(numpy_quat).as_matrix()
+    return to_spear_rotator_from_mujoco_matrix(mujoco_matrix=mujoco_matrix)
+
+def to_mujoco_array_from_spear_vector(spear_vector):
+    numpy_array = spear.math.to_numpy_array_from_spear_vector(spear_vector=spear_vector)
+    if args.visual_parity_with_unreal:
+        numpy_array = (np.diag([1,-1,1])*np.matrix(numpy_array).T).A1
+    return numpy_array
+
+def to_mujoco_matrix_from_spear_rotator(spear_rotator):
+    numpy_matrix = spear.math.to_numpy_matrix_from_spear_rotator(spear_rotator=spear_rotator)
+    if args.visual_parity_with_unreal:
+        numpy_matrix = (np.diag([1,-1,1])*np.matrix(numpy_matrix)*np.diag([1,-1,1])).A
+    return numpy_matrix
 
 
 if __name__ == "__main__":
 
     # create output dirs
-    images_dir = os.path.realpath(os.path.join(os.path.dirname(__file__), "images"))
+    images_dir = spear.path.realpath(os.path.dirname(__file__), "images")
     if args.save_images:
         if os.path.exists(images_dir):
             spear.log("Directory exists, removing: ", images_dir)
             shutil.rmtree(images_dir, ignore_errors=True)
         os.makedirs(images_dir, exist_ok=True)
         for component_desc in component_descs:
-            os.makedirs(os.path.realpath(os.path.join(images_dir, component_desc["name"])), exist_ok=True)
-        os.makedirs(os.path.realpath(os.path.join(images_dir, "mujoco")), exist_ok=True)
+            os.makedirs(spear.path.realpath(images_dir, component_desc["name"]), exist_ok=True)
+        os.makedirs(spear.path.realpath(images_dir, "mujoco"), exist_ok=True)
 
     # create SPEAR instance
-    config = spear.get_config(user_config_files=[os.path.realpath(os.path.join(os.path.dirname(__file__), "user_config.yaml"))])
+    config = spear.get_config(user_config_files=[spear.path.realpath(os.path.dirname(__file__), "user_config.yaml")])
     spear.configure_system(config=config)
     sp_instance = spear.Instance(config=config)
     sp_game = sp_instance.get_game()
@@ -90,14 +97,11 @@ if __name__ == "__main__":
     # initialize actors and components
     with sp_instance.begin_frame():
 
-        ue_actors = sp_game.unreal_service.find_actors_as_dict(include_unreal_name=True)
+        ue_actors = sp_game.unreal_service.find_actors_as_dict(include_unreal_id=True)
         ue_actors = { ue_actor_name: ue_actor for ue_actor_name, ue_actor in ue_actors.items() if ue_actor_name.startswith(name_prefix) }
 
-        # get UGameplayStatics
-        gameplay_statics = sp_game.get_unreal_object(uclass="UGameplayStatics")
-
         # get player controller
-        player_controller = gameplay_statics.GetPlayerController(PlayerIndex=0)
+        player_controller = sp_game.cdo.UGameplayStatics.GetPlayerController(PlayerIndex=0)
 
         # get pawn
         pawn = player_controller.K2_GetPawn()
@@ -119,7 +123,7 @@ if __name__ == "__main__":
 
         assert final_tone_curve_hdr_component is not None
 
-        # configure components to match the viewport (width, height, FOV, post-processing settings, etc)
+        # configure components to match the viewport (width, height, FOV, etc)
         viewport_desc = sp_game.viewport_service.get_current_viewport_desc()
         components = [ desc["component"] for desc in component_descs ]
         sp_game.viewport_service.align_camera_with_viewport(camera_sensor=bp_camera_sensor, camera_components=components, viewport_desc=viewport_desc, widths=width, heights=height)
@@ -133,7 +137,7 @@ if __name__ == "__main__":
         pass # we could get rendered data here, but the rendered image will look better if we let temporal anti-aliasing etc accumulate additional information across frames
 
     # initialize MuJoCo
-    mj_model = mujoco.MjModel.from_xml_path(os.path.realpath(args.mjcf_file))
+    mj_model = mujoco.MjModel.from_xml_path(spear.path.realpath(args.mjcf_file))
     mj_data = mujoco.MjData(mj_model)
     mujoco.mj_forward(mj_model, mj_data)
 
@@ -150,12 +154,8 @@ if __name__ == "__main__":
 
     # initialize MuJoCo camera (not needed when launching the viewer through the command-line, but needed when using launch_passive)
 
-    cam_position = spear.math.to_numpy_array_from_spear_vector(spear_vector=viewport_desc["camera_location"])
-    cam_rotation_matrix = spear.math.to_numpy_matrix_from_spear_rotator(spear_rotator=viewport_desc["camera_rotation"])
-
-    if args.visual_parity_with_unreal:
-        cam_position = (np.diag([1,-1,1])*np.matrix(cam_position).T).A1
-        cam_rotation_matrix = (np.diag([1,-1,1])*np.matrix(cam_rotation_matrix)*np.diag([1,-1,1])).A
+    cam_position = to_mujoco_array_from_spear_vector(spear_vector=viewport_desc["camera_location"])
+    cam_rotation_matrix = to_mujoco_matrix_from_spear_rotator(spear_rotator=viewport_desc["camera_rotation"])
 
     # convert camera position and rotation matrix to MuJoCo's look-at camera parameterization
 
@@ -216,19 +216,15 @@ if __name__ == "__main__":
         cam_rotation_z_axis = normalize(vector=np.cross(cam_rotation_x_axis, cam_rotation_y_axis))
         cam_rotation_matrix = np.column_stack([cam_rotation_x_axis, cam_rotation_y_axis, cam_rotation_z_axis])
 
-        if args.visual_parity_with_unreal:
-            cam_position = (np.diag([1,-1,1])*np.matrix(cam_position).T).A1
-            cam_rotation_matrix = (np.diag([1,-1,1])*np.matrix(cam_rotation_matrix)*np.diag([1,-1,1])).A
+        cam_location = to_spear_vector_from_mujoco_array(mujoco_array=cam_position)
+        cam_rotation = to_spear_rotator_from_mujoco_matrix(mujoco_matrix=cam_rotation_matrix)
 
-        ue_actor_futures = {}
         with sp_instance.begin_frame():
 
             # update SPEAR camera pose
-            pawn.send_async.K2_SetActorLocation(NewLocation=spear.math.to_spear_vector_from_numpy_array(numpy_array=cam_position))
-            player_controller.send_async.SetControlRotation(NewRotation=spear.math.to_spear_rotator_from_numpy_matrix(numpy_matrix=cam_rotation_matrix))
-            bp_camera_sensor.send_async.K2_SetActorLocationAndRotation(
-                NewLocation=spear.math.to_spear_vector_from_numpy_array(numpy_array=cam_position),
-                NewRotation=spear.math.to_spear_rotator_from_numpy_matrix(numpy_matrix=cam_rotation_matrix))
+            pawn.send_async.K2_SetActorLocation(NewLocation=cam_location)
+            player_controller.send_async.SetControlRotation(NewRotation=cam_rotation)
+            bp_camera_sensor.send_async.K2_SetActorLocationAndRotation(NewLocation=cam_location, NewRotation=cam_rotation)
 
             # update SPEAR object poses
             for ue_actor_name, ue_actor in ue_actors.items():
@@ -241,31 +237,24 @@ if __name__ == "__main__":
         with sp_instance.end_frame():
 
             # read pixels from camera sensor
-            if args.save_images:
-                if ue_step_index % num_ue_steps_per_frame == 0:
-                    for component_desc in component_descs:
-                        data_bundle = component_desc["component"].read_pixels()
-                        component_desc["data"] = data_bundle["arrays"]["data"]
+            if args.save_images and ue_step_index % num_ue_steps_per_saved_image == 0:
+                for component_desc in component_descs:
+                    data_bundle = component_desc["component"].read_pixels()
+                    component_desc["data"] = data_bundle["arrays"]["data"]
 
-        # save UE images
-        if args.save_images:
-            if ue_step_index % num_ue_steps_per_frame == 0:
-                save_images(images_dir=images_dir, frame_index=frame_index)
+        if args.save_images and ue_step_index % num_ue_steps_per_saved_image == 0:
 
-        # save MuJoCo images
-        if args.save_images:
-            if ue_step_index % num_ue_steps_per_frame == 0:
-                mj_renderer.update_scene(data=mj_data, camera=mj_viewer.cam)
-                mj_render = mj_renderer.render()
-                image_file = os.path.realpath(os.path.join(images_dir, "mujoco", f"{frame_index:04d}.png"))
-                image = mj_render[:,:,[2,1,0]] # MuJoCo renders RGB -> BGR for cv2
-                spear.log("Saving image: ", image_file)
-                cv2.imwrite(image_file, image)
+            # save UE images
+            spear.image.save_images(component_descs=component_descs, images_dir=images_dir, frame_index=frame_index)
 
-        # increment counters
-        if args.save_images:
-            if ue_step_index % num_ue_steps_per_frame == 0:
-                frame_index = frame_index + 1
+            # save MuJoCo images
+            mj_renderer.update_scene(data=mj_data, camera=mj_viewer.cam)
+            mj_render = mj_renderer.render()
+            image_file = spear.path.realpath(images_dir, "mujoco", f"{frame_index:04d}.png")
+            image = mj_render[:,:,[2,1,0]] # MuJoCo renders RGB -> BGR for cv2
+            spear.image.save_image(image=image, image_file=image_file)
+
+            frame_index = frame_index + 1
 
         ue_step_index = ue_step_index + 1
 

@@ -11,6 +11,7 @@
 #include <HAL/IConsoleManager.h>  // EConsoleVariableFlags
 #include <HAL/Platform.h>         // uint64
 #include <Misc/EnumClassFlags.h>  // ENUM_CLASS_FLAGS
+#include <Misc/Guid.h>            // FGuid
 #include <UObject/Class.h>        // EIncludeSuperFlag, EStructFlags
 #include <UObject/ObjectMacros.h> // ELoadFlags, EObjectFlags, EPropertyFlags, GENERATED_BODY, UENUM, UPROPERTY, USTRUCT
 #include <UObject/Script.h>       // EFunctionFlags
@@ -23,14 +24,14 @@
 class APawn;
 class UChildActorComponent;
 class ULevel;
+class UPackage;
 
 //
-// Each USTRUCT below is intended to be a wrapper for a particular UENUM type. Wrapping enums in structs like
-// this helps us take advantage of the Unreal property system to pass enums to and from Python as human-
-// readable strings. Additionally, we make use of these enum structs to combine strings enum strings as
-// though they were bit flags. Unfortunately, we can't abbreviate these declarations using higher-level
-// macros any more than they already are, because then they wouldn't interact correctly with the Unreal
-// build system.
+// Each UENUM below is intended to mirror a particular Unreal enum type that isn't itself a UENUM. Mirroring
+// enums like this helps us take advantage of the Unreal property system to pass enums to and from Python as
+// human-readable strings. Additionally, we make use of these mirrored enums to combine enum strings as though
+// they were bit flags. Unfortunately, we can't abbreviate these declarations using higher-level macros any
+// more than they already are, because then they wouldn't interact correctly with the Unreal build system.
 //
 
 //
@@ -376,9 +377,13 @@ enum class ESpConsoleVariableFlags
     ECVF_SetByGameSetting         = Unreal::getConstEnumValue(EConsoleVariableFlags::ECVF_SetByGameSetting),
     ECVF_SetByProjectSetting      = Unreal::getConstEnumValue(EConsoleVariableFlags::ECVF_SetByProjectSetting),
     ECVF_SetBySystemSettingsIni   = Unreal::getConstEnumValue(EConsoleVariableFlags::ECVF_SetBySystemSettingsIni),
+    ECVF_SetByPluginLowPriority   = Unreal::getConstEnumValue(EConsoleVariableFlags::ECVF_SetByPluginLowPriority),
     ECVF_SetByDeviceProfile       = Unreal::getConstEnumValue(EConsoleVariableFlags::ECVF_SetByDeviceProfile),
+    ECVF_SetByPluginHighPriority  = Unreal::getConstEnumValue(EConsoleVariableFlags::ECVF_SetByPluginHighPriority),
     ECVF_SetByGameOverride        = Unreal::getConstEnumValue(EConsoleVariableFlags::ECVF_SetByGameOverride),
     ECVF_SetByConsoleVariablesIni = Unreal::getConstEnumValue(EConsoleVariableFlags::ECVF_SetByConsoleVariablesIni),
+    ECVF_SetByHotfix              = Unreal::getConstEnumValue(EConsoleVariableFlags::ECVF_SetByHotfix),
+    ECVF_SetByPreview             = Unreal::getConstEnumValue(EConsoleVariableFlags::ECVF_SetByPreview),
     ECVF_SetByCommandline         = Unreal::getConstEnumValue(EConsoleVariableFlags::ECVF_SetByCommandline),
     ECVF_SetByCode                = Unreal::getConstEnumValue(EConsoleVariableFlags::ECVF_SetByCode),
     ECVF_SetByConsole             = Unreal::getConstEnumValue(EConsoleVariableFlags::ECVF_SetByConsole),
@@ -403,6 +408,11 @@ enum class ESpSpawnActorNameMode
 
 //
 // This struct is intended to be identical to Unreal's FActorSpawnParameters struct, see Engine/Source/Runtime/Engine/Classes/Engine/World.h
+// Some FActorSpawnParameters members are only defined if WITH_EDITOR, and others are only defined if !WITH_EDITOR.
+// But UPROPERTYs can't be conditionally compiled, so we always define all of them, and ignore the ones that aren't
+// defined in the current build configuration. We don't mirror bRemoteOwned because it is private, ObjectFlags
+// because UnrealService::spawnActor(...) receives it as a separate argument, or CustomPreSpawnInitalization because
+// it is a function object.
 //
 
 USTRUCT() // not intended to be Blueprint-accessible
@@ -426,6 +436,12 @@ struct FSpActorSpawnParameters
     ULevel* OverrideLevel = nullptr;
 
     UPROPERTY()
+    UPackage* OverridePackage = nullptr; // WITH_EDITOR only
+
+    UPROPERTY()
+    FGuid OverrideActorGuid; // WITH_EDITOR only
+
+    UPROPERTY()
     UChildActorComponent* OverrideParentComponent = nullptr;
 
     UPROPERTY()
@@ -442,6 +458,18 @@ struct FSpActorSpawnParameters
 
     UPROPERTY()
     bool bAllowDuringConstructionScript = false;
+
+    UPROPERTY()
+    bool bForceGloballyUniqueName = false; // !WITH_EDITOR only
+
+    UPROPERTY()
+    bool bTemporaryEditorActor = false; // WITH_EDITOR only
+
+    UPROPERTY()
+    bool bHideFromSceneOutliner = false; // WITH_EDITOR only
+
+    UPROPERTY()
+    bool bCreateActorPackage = true; // WITH_EDITOR only
 
     UPROPERTY()
     ESpSpawnActorNameMode NameMode = ESpSpawnActorNameMode::Required_Fatal;

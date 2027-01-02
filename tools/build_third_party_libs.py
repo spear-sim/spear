@@ -4,11 +4,9 @@
 #
 
 import argparse
-import glob
 import os
 import shutil
 import spear
-import subprocess
 import sys
 
 
@@ -21,7 +19,7 @@ parser.add_argument("--skip-boost", action="store_true")
 parser.add_argument("--skip-rpclib", action="store_true")
 parser.add_argument("--skip-yaml-cpp", action="store_true")
 parser.add_argument("--verbose", action="store_true")
-parser.add_argument("--third-party-dir", default=os.path.realpath(os.path.join(os.path.dirname(__file__), "..", "third_party")))
+parser.add_argument("--third-party-dir", default=spear.path.realpath(os.path.dirname(__file__), "..", "third_party"))
 args = parser.parse_args()
 
 assert os.path.exists(args.third_party_dir)
@@ -29,7 +27,9 @@ assert os.path.exists(args.third_party_dir)
 
 if __name__ == "__main__":
 
-    third_party_dir = os.path.realpath(args.third_party_dir)
+    third_party_dir = spear.path.realpath(args.third_party_dir)
+
+    spear.tools.validate_build_environment()
 
     #
     # define build variables
@@ -45,12 +45,6 @@ if __name__ == "__main__":
         boost_toolset_version = "14.3"
         cxx_compiler = "cl"
 
-        cxx_compiler_path = shutil.which(cxx_compiler)
-        if cxx_compiler_path.lower().endswith("hostx86\\x86\\cl.exe") or cxx_compiler_path.lower().endswith("hostx86\\x64\\cl.exe"):
-            spear.log("ERROR: 32-bit terminal detected. All SPEAR build steps must run in a 64-bit terminal. Giving up...")
-            spear.log("ERROR: Compiler path:", cxx_compiler_path)
-            assert False
-
         # On Windows, we don't include cxx_compiler in our generated user-config.jam file to avoid the
         # following warning:
         #     warning: Did not find command for MSVC toolset. If you have Visual Studio 2017 installed you
@@ -60,7 +54,7 @@ if __name__ == "__main__":
 
         platform_dir = "Win64"
 
-        # optimize agressively for speed, enable exceptions with standard C++ stack unwinding and assume extern "C" code never throws, disable RTTI
+        # optimize aggressively for speed, enable exceptions with standard C++ stack unwinding and assume extern "C" code never throws, disable RTTI
         common_cxx_flags = "/O2 /EHsc /GR-"
         boost_cxx_flags = common_cxx_flags
         cmake_cxx_flags = common_cxx_flags
@@ -86,7 +80,7 @@ if __name__ == "__main__":
 
         platform_dir = "Mac"
 
-        common_cxx_flags = "-O3 -stdlib=libc++ -mmacosx-version-min=10.13"
+        common_cxx_flags = f"-O3 -stdlib=libc++ -mmacosx-version-min={spear.tools.get_macos_deployment_target()}"
         boost_cxx_flags = common_cxx_flags
         cmake_cxx_flags = common_cxx_flags
 
@@ -98,25 +92,13 @@ if __name__ == "__main__":
         assert args.boost_toolset_version is None
         assert args.cxx_compiler is None
 
-        unreal_engine_dir = os.path.realpath(args.unreal_engine_dir)
-
-        linux_clang_path_template = os.path.realpath(os.path.join(unreal_engine_dir, "Engine", "Extras", "ThirdPartyNotUE", "SDKs", "HostLinux", "Linux_x64", "*clang*"))
-        linux_clang_paths = glob.glob(linux_clang_path_template)
-        assert len(linux_clang_paths) == 1
-        linux_clang_path = linux_clang_paths[0]
-
-        spear.log("Found Unreal clang: ", linux_clang_path)
-
-        linux_clang_bin_dir      = os.path.realpath(os.path.join(linux_clang_path, "x86_64-unknown-linux-gnu", "bin"))
-        linux_libcpp_include_dir = os.path.realpath(os.path.join(linux_clang_path, "x86_64-unknown-linux-gnu", "include", "c++", "v1"))
-
-        assert os.path.isdir(linux_libcpp_include_dir) and os.listdir(linux_libcpp_include_dir)
-
-        spear.log("Found Unreal libc++ include dir: ", linux_libcpp_include_dir)
+        unreal_engine_dir = spear.path.realpath(args.unreal_engine_dir)
+        unreal_linux_toolchain = spear.tools.get_unreal_linux_toolchain(unreal_engine_dir=unreal_engine_dir)
+        linux_libcpp_include_dir = unreal_linux_toolchain["libcpp_include_dir"]
 
         boost_toolset = "clang"
         boost_toolset_version = ""
-        cxx_compiler = os.path.join(linux_clang_bin_dir, "clang++")
+        cxx_compiler = unreal_linux_toolchain["cxx_compiler"]
 
         boost_user_config_str = f"using {boost_toolset} : {boost_toolset_version} : {cxx_compiler} ;\n"
 
@@ -130,11 +112,11 @@ if __name__ == "__main__":
         assert False
 
     if args.verbose:
-        boost_verbose_build_flag = "-d+4"
+        boost_verbose_build_flags = ["-d+4"]
         cmake_verbose_makefile = "ON"
 
     else:
-        boost_verbose_build_flag = ""
+        boost_verbose_build_flags = []
         cmake_verbose_makefile = "OFF"
 
     #
@@ -145,19 +127,19 @@ if __name__ == "__main__":
 
         spear.log("Building boost...")
 
-        boost_dir = os.path.realpath(os.path.join(third_party_dir, "boost"))
-        user_config_file = os.path.realpath(os.path.join(boost_dir, "user-config.jam"))
+        boost_dir = spear.path.realpath(third_party_dir, "boost")
+        user_config_file = spear.path.realpath(boost_dir, "user-config.jam")
 
         # explicitly deep clean because "./b2 --clean-all" and "./b2 stage --clean" will leave files behind
 
         remove_dirs = [
-            os.path.realpath(os.path.join(boost_dir, "bin.v2")),
-            os.path.realpath(os.path.join(boost_dir, "boost")),
-            os.path.realpath(os.path.join(boost_dir, "stage"))]
+            spear.path.realpath(boost_dir, "bin.v2"),
+            spear.path.realpath(boost_dir, "boost"),
+            spear.path.realpath(boost_dir, "stage")]
 
         remove_files = [
-            os.path.realpath(os.path.join(boost_dir, "project-config.jam")),
-            os.path.realpath(os.path.join(boost_dir, "user-config.jam"))]
+            spear.path.realpath(boost_dir, "project-config.jam"),
+            spear.path.realpath(boost_dir, "user-config.jam")]
 
         remove_files = []
 
@@ -188,46 +170,37 @@ if __name__ == "__main__":
         if sys.platform == "win32":
 
             cmd = ["bootstrap.bat"] # --with-toolset not needed because bootstrap.bat doesn't build boost library code, it only builds the b2 build tool
-            spear.log("Executing: ", " ".join(cmd))
-            subprocess.run(cmd, check=True)
+            spear.tools.run_cmd(cmd=cmd)
 
-            cmd = ["b2", "headers", f"toolset={boost_toolset}", f'--user-config="{user_config_file}"']
-            spear.log("Executing: ", " ".join(cmd))
-            subprocess.run(cmd, check=True)
+            cmd = ["b2", "headers", f"toolset={boost_toolset}", f"--user-config={user_config_file}"]
+            spear.tools.run_cmd(cmd=cmd)
 
-            cmd = f'b2 --with-filesystem --with-test toolset={boost_toolset} --user-config="{user_config_file}" link=static cxxflags="{boost_cxx_flags}" {boost_verbose_build_flag}'
-            spear.log("Executing: ", cmd)
-            subprocess.run(cmd, shell=True, check=True) # need shell=True to handle cxxflags
+            cmd = ["b2", "--with-test", f"toolset={boost_toolset}", f"--user-config={user_config_file}", "link=static", f"cxxflags={boost_cxx_flags}"] + boost_verbose_build_flags
+            spear.tools.run_cmd(cmd=cmd)
 
         elif sys.platform == "darwin":
 
             cmd = ["./bootstrap.sh"] # --with-toolset not needed because bootstrap.sh doesn't build boost library code, it only builds the b2 build tool
-            spear.log("Executing: ", " ".join(cmd))
-            subprocess.run(cmd, check=True)
+            spear.tools.run_cmd(cmd=cmd)
 
-            cmd = ["./b2", "headers", f"toolset={boost_toolset}", f'--user-config="{user_config_file}"']
-            spear.log("Executing: ", " ".join(cmd))
-            subprocess.run(cmd, check=True)
+            cmd = ["./b2", "headers", f"toolset={boost_toolset}", f"--user-config={user_config_file}"]
+            spear.tools.run_cmd(cmd=cmd)
 
-            cmd = f'./b2 --with-filesystem --with-test toolset={boost_toolset} --user-config="{user_config_file}" link=static architecture=arm+x86 cxxflags="{boost_cxx_flags}" {boost_verbose_build_flag}'
-            spear.log("Executing: ", cmd)
-            subprocess.run(cmd, shell=True, check=True) # need shell=True to handle cxxflags
+            cmd = ["./b2", "--with-test", f"toolset={boost_toolset}", f"--user-config={user_config_file}", "link=static", "architecture=arm+x86", f"cxxflags={boost_cxx_flags}"] + boost_verbose_build_flags
+            spear.tools.run_cmd(cmd=cmd)
 
         elif sys.platform == "linux":
 
             cmd = ["./bootstrap.sh"] # --with-toolset not needed because bootstrap.sh doesn't build boost library code, it only builds the b2 build tool
-            spear.log("Executing: ", " ".join(cmd))
-            subprocess.run(cmd, check=True)
+            spear.tools.run_cmd(cmd=cmd)
 
-            cmd = ["./b2", "headers", f"toolset={boost_toolset}", f'--user-config="{user_config_file}"']
-            spear.log("Executing: ", " ".join(cmd))
-            subprocess.run(cmd, check=True)
+            cmd = ["./b2", "headers", f"toolset={boost_toolset}", f"--user-config={user_config_file}"]
+            spear.tools.run_cmd(cmd=cmd)
 
             # we don't include -fPIC in cxx_flags for consistency with cmake libraries below, where -fPIC is
             # added to the compilation process via the CMAKE_POSITION_INDEPENDENT_CODE variable
-            cmd = f'./b2 -a --with-filesystem --with-test toolset={boost_toolset} --user-config="{user_config_file}" link=static cxxflags="{boost_cxx_flags} -fPIC" {boost_verbose_build_flag}'
-            spear.log("Executing: ", cmd)
-            subprocess.run(cmd, shell=True, check=True) # need shell=True to handle cxxflags
+            cmd = ["./b2", "-a", "--with-test", f"toolset={boost_toolset}", f"--user-config={user_config_file}", "link=static", f"cxxflags={boost_cxx_flags} -fPIC"] + boost_verbose_build_flags
+            spear.tools.run_cmd(cmd=cmd)
 
         else:
             assert False
@@ -242,7 +215,7 @@ if __name__ == "__main__":
 
         spear.log("Building rpclib...")
 
-        build_dir = os.path.realpath(os.path.join(third_party_dir, "rpclib", "BUILD", platform_dir))
+        build_dir = spear.path.realpath(third_party_dir, "rpclib", "BUILD", platform_dir)
 
         if os.path.isdir(build_dir):
             spear.log("Directory exists, removing: ", build_dir)
@@ -254,52 +227,48 @@ if __name__ == "__main__":
 
         if sys.platform == "win32":
 
-            cmd = \
-                "cmake " + \
-                f'"-DCMAKE_CXX_COMPILER={cxx_compiler}" ' + \
-                f'"-DCMAKE_CXX_FLAGS={cmake_cxx_flags}" ' + \
-                f'"-DCMAKE_VERBOSE_MAKEFILE={cmake_verbose_makefile}" ' + \
-                os.path.join("..", "..")
+            cmd = [
+                "cmake",
+                f"-DCMAKE_CXX_COMPILER={cxx_compiler}",
+                f"-DCMAKE_CXX_FLAGS={cmake_cxx_flags}",
+                f"-DCMAKE_VERBOSE_MAKEFILE={cmake_verbose_makefile}",
+                os.path.join("..", "..")]
 
-            spear.log("Executing: ", cmd)
-            subprocess.run(cmd, shell=True, check=True) # need shell=True to handle cxxflags
+            spear.tools.run_cmd(cmd=cmd)
 
             cmd = ["cmake", "--build", ".", "--config", "Release"]
 
         elif sys.platform == "darwin":
 
-            cmd = \
-                "cmake " + \
-                f'"-DCMAKE_CXX_COMPILER={cxx_compiler}" ' + \
-                '"-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" ' + \
-                f'"-DCMAKE_CXX_FLAGS={cmake_cxx_flags}" ' + \
-                f'"-DCMAKE_VERBOSE_MAKEFILE={cmake_verbose_makefile}" ' + \
-                os.path.join("..", "..")
+            cmd = [
+                "cmake",
+                f"-DCMAKE_CXX_COMPILER={cxx_compiler}",
+                "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64",
+                f"-DCMAKE_CXX_FLAGS={cmake_cxx_flags}",
+                f"-DCMAKE_VERBOSE_MAKEFILE={cmake_verbose_makefile}",
+                os.path.join("..", "..")]
 
-            spear.log("Executing: ", cmd)
-            subprocess.run(cmd, shell=True, check=True) # need shell=True to handle cxxflags
+            spear.tools.run_cmd(cmd=cmd)
 
             cmd = ["cmake", "--build", ".", "--config", "Release"]
 
         elif sys.platform == "linux":
-            cmd = \
-                "cmake " + \
-                f'"-DCMAKE_CXX_COMPILER={cxx_compiler}" ' + \
-                '"-DCMAKE_POSITION_INDEPENDENT_CODE=ON" ' + \
-                f'"-DCMAKE_CXX_FLAGS={cmake_cxx_flags}" ' + \
-                f'"-DCMAKE_VERBOSE_MAKEFILE={cmake_verbose_makefile}" ' + \
-                os.path.join("..", "..")
+            cmd = [
+                "cmake",
+                f"-DCMAKE_CXX_COMPILER={cxx_compiler}",
+                f"-DCMAKE_POSITION_INDEPENDENT_CODE=ON",
+                f"-DCMAKE_CXX_FLAGS={cmake_cxx_flags}",
+                f"-DCMAKE_VERBOSE_MAKEFILE={cmake_verbose_makefile}",
+                os.path.join("..", "..")]
 
-            spear.log("Executing: ", cmd)
-            subprocess.run(cmd, shell=True, check=True) # need shell=True to handle cxxflags
+            spear.tools.run_cmd(cmd=cmd)
 
             cmd = ["cmake", "--build", ".", "--config", "Release"]
 
         else:
             assert False
 
-        spear.log("Executing: ", " ".join(cmd))
-        subprocess.run(cmd, check=True)
+        spear.tools.run_cmd(cmd=cmd)
 
         spear.log("Successfully built rpclib.")
 
@@ -310,7 +279,7 @@ if __name__ == "__main__":
     if not args.skip_yaml_cpp:
 
         spear.log("Building yaml-cpp...")
-        build_dir = os.path.realpath(os.path.join(third_party_dir, "yaml-cpp", "BUILD", platform_dir))
+        build_dir = spear.path.realpath(third_party_dir, "yaml-cpp", "BUILD", platform_dir)
 
         if os.path.isdir(build_dir):
             spear.log("Directory exists, removing: ", build_dir)
@@ -322,63 +291,58 @@ if __name__ == "__main__":
 
         if sys.platform == "win32":
 
-            cmd = \
-                "cmake " + \
-                f'"-DCMAKE_CXX_COMPILER={cxx_compiler}" ' + \
-                f'"-DCMAKE_CXX_FLAGS={cmake_cxx_flags}" ' + \
-                f'"-DCMAKE_VERBOSE_MAKEFILE={cmake_verbose_makefile}" ' + \
-                '"-DYAML_CPP_BUILD_TESTS=OFF" ' + \
-                '"-DYAML_CPP_BUILD_TOOLS=OFF" ' + \
-                '"-DCMAKE_POLICY_VERSION_MINIMUM=3.5" ' + \
-                os.path.join("..", "..")
+            cmd = [
+                "cmake",
+                f"-DCMAKE_CXX_COMPILER={cxx_compiler}",
+                f"-DCMAKE_CXX_FLAGS={cmake_cxx_flags}",
+                f"-DCMAKE_VERBOSE_MAKEFILE={cmake_verbose_makefile}",
+                "-DYAML_CPP_BUILD_TESTS=OFF",
+                "-DYAML_CPP_BUILD_TOOLS=OFF",
+                "-DCMAKE_POLICY_VERSION_MINIMUM=3.5",
+                os.path.join("..", "..")]
 
-            spear.log("Executing: ", cmd)
-            subprocess.run(cmd, shell=True, check=True) # need shell=True to handle cxxflags
+            spear.tools.run_cmd(cmd=cmd)
 
             cmd = ["cmake", "--build", ".", "--config", "Release"]
 
         elif sys.platform == "darwin":
 
-            cmd = \
-                "cmake " + \
-                f'"-DCMAKE_CXX_COMPILER={cxx_compiler}" ' + \
-                '"-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" ' + \
-                f'"-DCMAKE_CXX_FLAGS={cmake_cxx_flags}" ' + \
-                f'"-DCMAKE_VERBOSE_MAKEFILE={cmake_verbose_makefile}" ' + \
-                '"-DYAML_CPP_BUILD_TESTS=OFF" ' + \
-                '"-DYAML_CPP_BUILD_TOOLS=OFF" ' + \
-                '"-DCMAKE_POLICY_VERSION_MINIMUM=3.5" ' + \
-                os.path.join("..", "..")
+            cmd = [
+                "cmake",
+                f"-DCMAKE_CXX_COMPILER={cxx_compiler}",
+                "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64",
+                f"-DCMAKE_CXX_FLAGS={cmake_cxx_flags}",
+                f"-DCMAKE_VERBOSE_MAKEFILE={cmake_verbose_makefile}",
+                "-DYAML_CPP_BUILD_TESTS=OFF",
+                "-DYAML_CPP_BUILD_TOOLS=OFF",
+                "-DCMAKE_POLICY_VERSION_MINIMUM=3.5",
+                os.path.join("..", "..")]
 
-            spear.log("Executing: ", cmd)
-            subprocess.run(cmd, shell=True, check=True) # need shell=True to handle cxxflags
+            spear.tools.run_cmd(cmd=cmd)
 
             cmd = ["cmake", "--build", ".", "--config", "Release"]
 
         elif sys.platform == "linux":
 
-            # -lpthread needed on some Linux environments
-            cmd = \
-                "cmake " + \
-                f'"-DCMAKE_CXX_COMPILER={cxx_compiler}" ' + \
-                f'"-DCMAKE_POSITION_INDEPENDENT_CODE=ON" ' + \
-                f'"-DCMAKE_CXX_FLAGS={cmake_cxx_flags}" ' + \
-                f'"-DCMAKE_VERBOSE_MAKEFILE={cmake_verbose_makefile}" ' + \
-                '"-DYAML_CPP_BUILD_TESTS=OFF" ' + \
-                '"-DYAML_CPP_BUILD_TOOLS=OFF" ' + \
-                '"-DCMAKE_POLICY_VERSION_MINIMUM=3.5" ' + \
-                os.path.join("..", "..")
+            cmd = [
+                "cmake",
+                f"-DCMAKE_CXX_COMPILER={cxx_compiler}",
+                f"-DCMAKE_POSITION_INDEPENDENT_CODE=ON",
+                f"-DCMAKE_CXX_FLAGS={cmake_cxx_flags}",
+                f"-DCMAKE_VERBOSE_MAKEFILE={cmake_verbose_makefile}",
+                "-DYAML_CPP_BUILD_TESTS=OFF",
+                "-DYAML_CPP_BUILD_TOOLS=OFF",
+                "-DCMAKE_POLICY_VERSION_MINIMUM=3.5",
+                os.path.join("..", "..")]
 
-            spear.log("Executing: ", cmd)
-            subprocess.run(cmd, shell=True, check=True) # need shell=True to handle cxxflags
+            spear.tools.run_cmd(cmd=cmd)
 
             cmd = ["cmake", "--build", ".", "--config", "Release"]
 
         else:
             assert False
 
-        spear.log("Executing: ", " ".join(cmd))
-        subprocess.run(cmd, check=True)
+        spear.tools.run_cmd(cmd=cmd)
 
         spear.log("Successfully built yaml-cpp.")
 

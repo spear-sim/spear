@@ -3,7 +3,6 @@
 # Copyright (c) 2022 Intel. Licensed under the MIT License <http://opensource.org/licenses/MIT>.
 #
 
-import cv2
 import functools
 import glob
 import json
@@ -12,8 +11,6 @@ import numpy as np
 import os
 import pathlib
 import posixpath
-import subprocess
-import sys
 import traceback
 import unreal
 import spear
@@ -26,6 +23,11 @@ import spear
 def script(func):
     @functools.wraps(func)
     def wrapper(*args, **kwargs):
+        # Scripts decorated with @spear.editor.script execute across multiple frames, but commandlets don't tick the
+        # engine, so the script would never advance past its first yield.
+        if unreal.SpCoreGlobals.is_running_commandlet():
+            spear.log("ERROR: Editor scripts that use @spear.editor.script must not be executed inside a commandlet. Use -ExecutePythonScript=path/to/script.py instead of -run=pythonscript -script=path/to/script.py, or use --launch-mode full if using SPEAR's run_editor_script.py.")
+            assert False
         runner = ScriptRunner(generator=func(*args, **kwargs))
         runner.start()
         return runner
@@ -48,6 +50,13 @@ class ScriptRunner:
     # Delta time state, updated by tick callbacks.
     _current_delta_time = 0.0
 
+    # Keep-alive state. When the editor is launched with -ExecutePythonScript, it will quit on the tick after the script
+    # is launched unless the keep-alive flag is set. So we set the flag while any ScriptRunner is running, and restore
+    # its previous value when the last ScriptRunner stops. Restoring the previous value (rather than setting it to True)
+    # causes the editor to quit after the last script finishes, but only if it would have quit anyway.
+    _num_running = 0
+    _prev_keep_python_script_alive = None
+
     @staticmethod
     def initialize():
         if ScriptRunner._initialized:
@@ -69,6 +78,10 @@ class ScriptRunner:
     def start(self):
         spear.log("Executing editor script: ", self._generator)
         self._running = True
+        if ScriptRunner._num_running == 0:
+            ScriptRunner._prev_keep_python_script_alive = unreal.EditorPythonScripting.get_keep_python_script_alive()
+            unreal.EditorPythonScripting.set_keep_python_script_alive(new_keep_alive=True)
+        ScriptRunner._num_running = ScriptRunner._num_running + 1
 
     def stop(self):
         self._running = False
@@ -76,6 +89,11 @@ class ScriptRunner:
             ScriptRunner._tokens[self._token] = True
         unreal.unregister_slate_pre_tick_callback(self._pre_tick_handle)
         unreal.unregister_slate_post_tick_callback(self._post_tick_handle)
+        assert ScriptRunner._num_running > 0
+        ScriptRunner._num_running = ScriptRunner._num_running - 1
+        if ScriptRunner._num_running == 0:
+            unreal.EditorPythonScripting.set_keep_python_script_alive(new_keep_alive=ScriptRunner._prev_keep_python_script_alive)
+            ScriptRunner._prev_keep_python_script_alive = None
         spear.log("Finished executing editor script.")
 
     def _pre_tick(self, delta_time):
@@ -156,6 +174,15 @@ class ScriptRunner:
         ScriptRunner._log_messages[token] = []
         return log_messages
 
+    # Called by SPEAR after the script has finished and its exception and log messages have been retrieved.
+    # Destroys all state associated with the token. We don't assert that the token is complete, because if
+    # the script ran synchronously, then no ScriptRunner claimed the token, so it was never marked complete.
+    @staticmethod
+    def destroy_token(token):
+        del ScriptRunner._tokens[token]
+        del ScriptRunner._exceptions[token]
+        del ScriptRunner._log_messages[token]
+
     # Called by tick callbacks to get the most recent delta time.
     @staticmethod
     def get_delta_time():
@@ -174,16 +201,21 @@ def get_script_delta_time():
 # Module-level globals
 #
 
-asset_tools = unreal.AssetToolsHelpers.get_asset_tools()
-editor_actor_subsystem = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
-subobject_data_subsystem = unreal.get_engine_subsystem(unreal.SubobjectDataSubsystem)
+_asset_registry = unreal.AssetRegistryHelpers.get_asset_registry()
+_asset_tools = unreal.AssetToolsHelpers.get_asset_tools()
+_editor_actor_subsystem = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
+_unreal_editor_subsystem = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem)
+_subobject_data_subsystem = unreal.get_engine_subsystem(unreal.SubobjectDataSubsystem)
+
+_editor_properties_csv_file = spear.path.realpath(os.path.dirname(__file__), "..", "data", "editor_properties.csv")
+_df_editor_properties = None # initialized lazily in get_editor_property_descs(...)
 
 #
 # Get actors and components
 #
 
 def find_actors(actor_class=unreal.Actor):
-    actors = editor_actor_subsystem.get_all_level_actors()
+    actors = _editor_actor_subsystem.get_all_level_actors()
     actors = sorted(actors, key=lambda actor: get_stable_name_for_actor(actor=actor))
     if actor_class is not None:
         actors = [ a for a in actors if isinstance(a, actor_class) ]
@@ -203,7 +235,6 @@ def get_components(actor, component_class=unreal.ActorComponent):
     # add main component hierarchy
     if actor.root_component is not None:
         candidate_components = [actor.root_component] + list(actor.root_component.get_children_components(include_all_descendants=True))
-        candidate_components = [ c for c in candidate_components if get_stable_name_for_component(component=c) not in component_names ]
         candidate_components = [ c for c in candidate_components if isinstance(c, component_class) ]
         components = components + candidate_components
         component_names = component_names + [ get_stable_name_for_component(component=c) for c in candidate_components ]
@@ -212,7 +243,6 @@ def get_components(actor, component_class=unreal.ActorComponent):
     # adding any components redundantly
     candidate_components = actor.get_components_by_class(component_class=component_class)
     candidate_components = [ c for c in candidate_components if get_stable_name_for_component(component=c) not in component_names ]
-    candidate_components = [ c for c in candidate_components if isinstance(c, component_class) ]
     components = components + candidate_components
     component_names = component_names + [ get_stable_name_for_component(component=c) for c in candidate_components ]
 
@@ -220,32 +250,36 @@ def get_components(actor, component_class=unreal.ActorComponent):
 
 def get_component(stable_name, actor=None):
     if actor is None:
-        stable_actor_name, stable_component_name = stable_name.split(":")
+        # Actor stable names can contain ":", but component names can't, so we split stable_name on the last ":".
+        stable_actor_name, stable_component_name = stable_name.rsplit(":", 1)
         actor = find_actor(stable_name=stable_actor_name)
     else:
         stable_component_name = stable_name
-    components = [ c for c in get_components(actor=actor) if get_stable_name_for_component(component=c) == stable_component_name ]
+    components = [ c for c in get_components(actor=actor) if get_stable_name_for_component(component=c).lower() == stable_component_name.lower() ] # case-insensitive comparison
     if len(components) == 1:
         return components[0]
     else:
         return None
 
-def get_stable_name_for_actor(actor, include_unreal_name=False):
+def get_stable_name_for_actor(actor, include_unreal_id=False):
     folder_path = actor.get_folder_path()
     if folder_path.is_none():
         stable_name = actor.get_actor_label()
     else:
         stable_name = posixpath.join(str(folder_path), actor.get_actor_label())
 
-    if include_unreal_name:
+    if include_unreal_id:
+        assert actor.get_world() == _unreal_editor_subsystem.get_editor_world() # get_path_name() would include a PIE prefix in a PIE game
         if stable_name != "":
             sep = ":"
-        stable_name = stable_name + sep + actor.get_name()
+        else:
+            sep = ""
+        stable_name = stable_name + sep + actor.get_path_name() # equivalent to Unreal::getUnrealIdString(...) in C++, because we're not in a PIE game
 
     return stable_name
 
-def get_stable_name_for_component(component, include_stable_actor_name=False):
-    if include_stable_actor_name:
+def get_stable_name_for_component(component, include_actor_stable_name=False):
+    if include_actor_stable_name:
         actor_name_str = f"{get_stable_name_for_actor(actor=component.get_owner())}:"
     else:
         actor_name_str = ""
@@ -254,7 +288,7 @@ def get_stable_name_for_component(component, include_stable_actor_name=False):
         component_name_str = ".".join([ c.get_name() for c in list(component.get_parent_components())[::-1] ] + [component.get_name()])
     else:
         component_name_str = component.get_name()
-    
+
     return actor_name_str + component_name_str
 
 #
@@ -267,7 +301,7 @@ def create_blueprint_asset(asset_name, package_dir, parent_class):
     blueprint_factory.set_editor_property(name="parent_class", value=parent_class)
 
     # asset_class should be set to None when creating a new blueprint asset
-    blueprint_asset = asset_tools.create_asset(asset_name=asset_name, package_path=package_dir, asset_class=None, factory=blueprint_factory)
+    blueprint_asset = _asset_tools.create_asset(asset_name=asset_name, package_path=package_dir, asset_class=None, factory=blueprint_factory)
     assert isinstance(blueprint_asset, unreal.Blueprint)
 
     return blueprint_asset
@@ -286,13 +320,13 @@ def add_new_subobject_to_blueprint_asset(blueprint_asset, parent_data_handle, su
     return add_new_subobject_using_params(add_new_subobject_params=add_new_subobject_params, subobject_name=subobject_name, subobject_class=subobject_class)
 
 def add_new_subobject_using_params(add_new_subobject_params, subobject_name, subobject_class):
-    subobject_data_handle, fail_reason = subobject_data_subsystem.add_new_subobject(params=add_new_subobject_params)
+    subobject_data_handle, fail_reason = _subobject_data_subsystem.add_new_subobject(params=add_new_subobject_params)
     assert fail_reason.is_empty()
     subobject_data = unreal.SubobjectDataBlueprintFunctionLibrary.get_data(data_handle=subobject_data_handle)
     assert unreal.SubobjectDataBlueprintFunctionLibrary.is_valid(data=subobject_data)
     subobject_object = unreal.SubobjectDataBlueprintFunctionLibrary.get_object(data=subobject_data)
     assert isinstance(subobject_object, subobject_class)
-    success = subobject_data_subsystem.rename_subobject(handle=subobject_data_handle, new_name=unreal.Text(subobject_name))
+    success = _subobject_data_subsystem.rename_subobject(handle=subobject_data_handle, new_name=unreal.Text(subobject_name))
     assert success
     return {"data_handle": subobject_data_handle, "data": subobject_data, "object": subobject_object}
 
@@ -302,12 +336,12 @@ def add_new_subobject_using_params(add_new_subobject_params, subobject_name, sub
 
 def get_subobject_descs_for_instance(instance):
     assert isinstance(instance, unreal.Object)
-    subobject_data_handles = subobject_data_subsystem.k2_gather_subobject_data_for_instance(context=instance)
+    subobject_data_handles = _subobject_data_subsystem.k2_gather_subobject_data_for_instance(context=instance)
     return get_subobject_descs_for_data_handles(subobject_data_handles=subobject_data_handles)
 
 def get_subobject_descs_for_blueprint_asset(blueprint_asset):
     assert isinstance(blueprint_asset, unreal.Blueprint)
-    subobject_data_handles = subobject_data_subsystem.k2_gather_subobject_data_for_blueprint(context=blueprint_asset)
+    subobject_data_handles = _subobject_data_subsystem.k2_gather_subobject_data_for_blueprint(context=blueprint_asset)
     return get_subobject_descs_for_data_handles(subobject_data_handles=subobject_data_handles)
 
 def get_subobject_descs_for_data_handles(subobject_data_handles):
@@ -320,6 +354,195 @@ def get_subobject_desc_for_data_handle(subobject_data_handle):
     assert unreal.SubobjectDataBlueprintFunctionLibrary.is_valid(data=subobject_data)
     subobject_object = unreal.SubobjectDataBlueprintFunctionLibrary.get_object(data=subobject_data)
     return {"data_handle": subobject_data_handle, "data": subobject_data, "object": subobject_object, "name": subobject_object.get_name().removesuffix("_GEN_VARIABLE")}
+
+#
+# Get actor, component, asset, and editor property descs
+#
+
+def get_actor_desc(actor):
+    actor_name = get_stable_name_for_actor(actor=actor, include_unreal_id=True)
+    spear.log("Processing actor: ", actor_name)
+
+    root_component = actor.get_editor_property(name="root_component")
+
+    if root_component is not None:
+        components_in_hierarchy = [root_component] + list(root_component.get_children_components(include_all_descendants=True))
+    else:
+        components_in_hierarchy = []
+    components_in_hierarchy_names = [ get_stable_name_for_component(component=c) for c in components_in_hierarchy ]
+
+    other_components = actor.get_components_by_class(component_class=unreal.ActorComponent)
+    other_components = [ c for c in other_components if get_stable_name_for_component(component=c) not in components_in_hierarchy_names ]
+
+    return {
+        "class": actor.__class__.__name__,
+        "debug_info": {"str": str(actor)},
+        "editor_properties": get_editor_property_descs(uobject=actor, recurse_into_objects=True),
+        "name": get_stable_name_for_actor(actor=actor, include_unreal_id=True),
+        "other_components": { get_stable_name_for_component(component=c): get_component_desc(component=c) for c in other_components },
+        "root_component": get_component_desc(component=root_component),
+        "stable_name": get_stable_name_for_actor(actor=actor, include_unreal_id=False),
+        "unreal_name": actor.get_name()}
+
+def get_component_desc(component):
+
+    if component is None:
+        return None
+
+    if "get_children_components" in dir(component):
+        children_components = { get_stable_name_for_component(component=c): get_component_desc(component=c) for c in component.get_children_components(include_all_descendants=False) }
+    else:
+        children_components = None
+
+    component_desc = {
+        "attributes": {},
+        "children_components": children_components,
+        "class": component.__class__.__name__,
+        "debug_info": {"str": str(component)},
+        "editor_properties": get_editor_property_descs(uobject=component, recurse_into_objects=True),
+        "stable_name": get_stable_name_for_component(component=component),
+        "pipeline_info": {},
+        "unreal_name": component.get_name()}
+
+    if isinstance(component, unreal.SceneComponent):
+        component_desc["attributes"]["world_transform"] = get_value_desc(value=component.get_world_transform(), recurse_into_objects=True)
+        component_desc["attributes"]["world_transform_as_matrix"] = get_value_desc(value=component.get_world_transform().to_matrix(), recurse_into_objects=True)
+
+    if isinstance(component, unreal.StaticMeshComponent):
+        component_desc["attributes"]["local_bounds"] = get_value_desc(value=component.get_local_bounds(), recurse_into_objects=True)
+
+    return component_desc
+
+def get_asset_desc(asset_data):
+
+    asset_path = f"{asset_data.package_name}.{asset_data.asset_name}"
+    spear.log("Processing asset: " + asset_path)
+
+    # Immediate (non-recursive) dependencies come from the Asset Registry's cached metadata, so we get the
+    # dependency package names without loading the referenced assets.
+    dependency_options = unreal.AssetRegistryDependencyOptions(include_soft_package_references=True, include_hard_package_references=True)
+    dependencies = sorted( str(d) for d in _asset_registry.get_dependencies(package_name=asset_data.package_name, dependency_options=dependency_options) )
+
+    # We don't recurse into objects, since every referenced asset is already its own top-level entry, and
+    # following references could cycle.
+    asset = asset_data.get_asset()
+    return {
+        "class": str(asset_data.asset_class_path.asset_name),
+        "dependencies": dependencies,
+        "editor_properties": get_editor_property_descs(uobject=asset, recurse_into_objects=False) if asset is not None else None,
+        "name": str(asset_data.asset_name),
+        "package": str(asset_data.package_name),
+        "path": asset_path}
+
+def get_editor_property_descs(uobject, recurse_into_objects):
+    global _df_editor_properties
+
+    # imported lazily because importing pandas is slow and our usage is confined to a few functions
+    if _df_editor_properties is None:
+        import pandas as pd
+        _df_editor_properties = pd.read_csv(_editor_properties_csv_file, comment="#")
+
+    assert "get_editor_property" in dir(uobject)
+
+    # The Unreal Python interface does not provide a mechanism to iterate over editor properties directly,
+    # so we use the fact that most editor properties are exposed as Python attributes, and iterate over
+    # attributes instead. For each attribute, we use a guess-and-check strategy to see if it is an editor
+    # property. We call uobject.get_editor_property(...) and if doing so doesn't throw an exception, we
+    # assume that the attribute is a valid editor property. To obtain any remaining editor properties that
+    # are not exposed as Python attributes, we maintain a CSV file with a list of editor properties for
+    # various classes of interest. We populate the CSV file by manually copying and pasting from the Unreal
+    # documentation.
+
+    # Get all Python attributes, and all editor properties from our CSV file.
+    uobject_class_names = [ c.__name__ for c in uobject.__class__.mro() ] # derived-to-base order
+    editor_property_candidate_names = set(dir(uobject))
+    for uobject_class_name in uobject_class_names:
+        editor_property_candidate_names = editor_property_candidate_names | set(_df_editor_properties.loc[_df_editor_properties["class"] == uobject_class_name]["editor_property"])
+
+    # Guess-and-check all editor property candidates.
+    editor_property_descs = {}
+    for editor_property_candidate_name in editor_property_candidate_names:
+        try:
+            editor_property = uobject.get_editor_property(name=editor_property_candidate_name)
+            editor_property_descs[editor_property_candidate_name] = get_value_desc(value=editor_property, recurse_into_objects=recurse_into_objects)
+        except Exception:
+            pass
+
+    return editor_property_descs
+
+def get_value_desc(value, recurse_into_objects):
+
+    # If the value is None, then return None, because we want it to be serialized as null rather than "None".
+    if value is None:
+        return None
+
+    # Otherwise, if the value is an Unreal array, Unreal set, or tuple, then recurse via get_value_desc(...).
+    elif isinstance(value, (unreal.Array, unreal.Set, tuple)):
+        return [ get_value_desc(value=entry, recurse_into_objects=recurse_into_objects) for entry in value ]
+
+    # Otherwise, if the value is an Unreal map, then recurse via get_value_desc(...).
+    elif isinstance(value, unreal.Map):
+        return { str(k): get_value_desc(value=v, recurse_into_objects=recurse_into_objects) for k, v in value.items() }
+
+    # Otherwise, if the value is an Unreal struct, then recurse via get_editor_property_descs(...). Structs are
+    # stored inline, so we always recurse into them.
+    elif isinstance(value, unreal.StructBase):
+        return {
+            "class": value.__class__.__name__,
+            "debug_info": {"str": str(value)},
+            "editor_properties": get_editor_property_descs(uobject=value, recurse_into_objects=recurse_into_objects)}
+
+    # Otherwise, if the value is an Unreal object and recurse_into_objects is False, then return a reference to
+    # the object rather than recursing into it. This is useful when each referenced object will be described
+    # separately anyway, and following references could cycle.
+    elif isinstance(value, unreal.Object) and not recurse_into_objects:
+        return {
+            "class": value.__class__.__name__,
+            "debug_info": {"str": str(value)},
+            "path": value.get_path_name()}
+
+    # Otherwise, if the value is an Actor or ActorComponent, then do not return any editor properties to avoid
+    # an infinite recursion. If users want to obtain the editor properties for an Actor or ActorComponent, they
+    # must call get_editor_property_descs(...).
+
+    elif isinstance(value, unreal.Actor):
+        return {
+            "class": value.__class__.__name__,
+            "debug_info": {"str": str(value)},
+            "name": get_stable_name_for_actor(actor=value, include_unreal_id=True),
+            "stable_name": get_stable_name_for_actor(actor=value, include_unreal_id=False),
+            "unreal_name": value.get_name()}
+
+    elif isinstance(value, unreal.ActorComponent):
+        return {
+            "class": value.__class__.__name__,
+            "debug_info": {"str": str(value)},
+            "stable_name": get_stable_name_for_component(component=value),
+            "unreal_name": value.get_name()}
+
+    # Otherwise, if the value is a StaticMesh, then recurse via get_editor_property_descs(...).
+    elif isinstance(value, unreal.StaticMesh):
+        return {
+            "class": value.__class__.__name__,
+            "debug_info": {"str": str(value)},
+            "editor_properties": get_editor_property_descs(uobject=value, recurse_into_objects=recurse_into_objects),
+            "path": value.get_path_name()}
+
+    # Otherwise, if the value is an Unreal object, then recurse via get_editor_property_descs(...).
+    elif isinstance(value, unreal.Object):
+        return {
+            "class": value.__class__.__name__,
+            "debug_info": {"str": str(value)},
+            "editor_properties": get_editor_property_descs(uobject=value, recurse_into_objects=recurse_into_objects)}
+
+    # Otherwise, if the value is serializable as JSON, then return the value, otherwise return the string
+    # representation of the value.
+    else:
+        try:
+            json.dumps(value)
+            return value
+        except TypeError:
+            return str(value)
 
 
 #
@@ -504,11 +727,13 @@ def to_spear_transform_from_unreal_transform(unreal_transform):
         "Rotation": to_spear_quat_from_unreal_quat(unreal_quat=unreal_transform.get_editor_property(name="rotation")),
         "Scale3D": to_spear_vector_from_unreal_vector(unreal_vector=unreal_transform.get_editor_property(name="scale3d"))}
 
+# The unreal.Transform(...) constructor expects an unreal.Rotator, so we set the unreal.Quat directly instead.
 def to_unreal_transform_from_spear_transform(spear_transform):
-    return unreal.Transform(
-        location=to_unreal_vector_from_spear_vector(spear_vector=spear_transform["Translation"]),
-        rotation=to_unreal_quat_from_spear_quat(spear_quat=spear_transform["Rotation"]),
-        scale=to_unreal_vector_from_spear_vector(spear_vector=spear_transform["Scale3D"]))
+    unreal_transform = unreal.Transform()
+    unreal_transform.set_editor_property(name="translation", value=to_unreal_vector_from_spear_vector(spear_vector=spear_transform["Translation"]))
+    unreal_transform.set_editor_property(name="rotation", value=to_unreal_quat_from_spear_quat(spear_quat=spear_transform["Rotation"]))
+    unreal_transform.set_editor_property(name="scale3d", value=to_unreal_vector_from_spear_vector(spear_vector=spear_transform["Scale3D"]))
+    return unreal_transform
 
 # unreal.Vector
 
@@ -547,7 +772,7 @@ def _to_spear_transform(transform):
         return to_spear_transform_from_unreal_transform(unreal_transform=transform)
     elif isinstance(transform, dict) and set(transform.keys()) == set(["translation", "rotation", "scale"]):
         return spear.math.to_spear_transform_from_numpy_transform(numpy_transform=transform)
-    elif isinstance(transform, dict) and set(k.lower() for k in transform.keys()) == set(["translation", "rotation", "scale3d"]):
+    elif isinstance(transform, dict) and set(transform.keys()) == set(["Translation", "Rotation", "Scale3D"]):
         return transform
     else:
         assert False
@@ -558,30 +783,23 @@ def _to_spear_transform(transform):
 #
 
 def imshow(name, image, temp_dir=None, temp_file=None):
+    import cv2 # imported lazily because importing cv2 is slow and our usage is confined to a few functions
+
     if temp_dir is None:
-        temp_dir = os.path.join(unreal.Paths.project_saved_dir(), "SPEAR")
+        temp_dir = spear.path.realpath(unreal.Paths.project_saved_dir(), "SPEAR")
     if temp_file is None:
         temp_file = f"{name}.png"
     os.makedirs(temp_dir, exist_ok=True)
 
-    path = os.path.abspath(os.path.join(temp_dir, temp_file))
+    path = spear.path.realpath(temp_dir, temp_file)
     spear.log("Saving image: ", path)
     cv2.imwrite(path, image)
 
-    unreal_engine_dir = os.path.abspath(os.path.join(os.path.dirname(sys.executable), "..", "..", ".."))
-    if sys.platform == "win32":
-        python_bin = os.path.realpath(os.path.join(unreal_engine_dir, "Engine", "Binaries", "ThirdParty", "Python3", "Win64", "python.exe"))
-    elif sys.platform == "darwin":
-        python_bin = os.path.realpath(os.path.join(unreal_engine_dir, "Engine", "Binaries", "ThirdParty", "Python3", "Mac", "bin", "python3"))
-    elif sys.platform == "linux":
-        python_bin = os.path.realpath(os.path.join(unreal_engine_dir, "Engine", "Binaries", "ThirdParty", "Python3", "Linux", "bin", "python3"))
-    else:
-        assert False
+    python_bin = spear.path.realpath(unreal.get_interpreter_executable_path())
 
-    run_imshow = os.path.abspath(os.path.join(os.path.dirname(spear.__file__), "tools", "run_imshow.py"))
+    run_imshow = spear.path.realpath(os.path.dirname(spear.__file__), "tools", "run_imshow.py")
     cmd = [python_bin, run_imshow, "--path", path, "--name", name]
-    spear.log("Executing: ", " ".join(cmd))
-    subprocess.run(cmd, check=True)
+    spear.tools.run_cmd(cmd=cmd)
 
 
 #
@@ -594,13 +812,19 @@ def get_filesystem_path_from_content_path(content_path):
     assert len(content_path_tokens) >= 2
     content_root = content_path_tokens[1]
 
+    # The unreal.Paths functions can return paths that are relative to the editor's working directory (e.g.,
+    # "../../../SpearSim/Content/"), so we convert filesystem_base_dir to an absolute path. But we use
+    # os.path.join(...) instead of spear.path.realpath(...) for paths inside filesystem_base_dir, because content
+    # directories can be symlinks (e.g., see tools/update_symlink_for_external_content.py), and we want the
+    # paths we return to refer to the symlinked paths inside filesystem_base_dir.
     if content_root == "Game":
-        filesystem_base_dir = unreal.Paths.project_content_dir()
+        filesystem_base_dir = spear.path.realpath(unreal.Paths.project_content_dir())
     elif content_root == "Engine":
-        filesystem_base_dir = unreal.Paths.engine_content_dir()
+        filesystem_base_dir = spear.path.realpath(unreal.Paths.engine_content_dir())
     else:
-        filesystem_base_dir = unreal.PluginBlueprintLibrary.get_plugin_content_dir(plugin_name=content_root)
-        assert filesystem_base_dir is not None
+        plugin_content_dir = unreal.PluginBlueprintLibrary.get_plugin_content_dir(plugin_name=content_root)
+        assert plugin_content_dir is not None
+        filesystem_base_dir = spear.path.realpath(plugin_content_dir)
 
     if len(content_path_tokens) == 2:
         return filesystem_base_dir
@@ -629,10 +853,13 @@ def get_filesystem_path_from_content_path(content_path):
 
 
 #
-# Interoperability between SPEAR Python and Editor Python
+# Converters for interoperability between SPEAR Python and Editor Python
 #
 
-# Decode a {type_string, value} script expression dict into an Editor Python object.
+# For passing values from SPEAR Python to Editor Python. Decode a {type_string, value} script expression dict,
+# produced in SPEAR Python by spear.to_script_expr(...), into an Editor Python object. Called when the expression
+# strings returned by spear.to_script_expr(...) are evaluated in Editor Python.
+
 def from_script_expr(script_expr_dict):
     type_string = script_expr_dict["type_string"]
     value = script_expr_dict["value"]
@@ -646,12 +873,8 @@ def from_script_expr(script_expr_dict):
         return np.matrix(np.array(value["data"], dtype=np.dtype(value["dtype"])).reshape(value["shape"]))
     elif type_string == "numpy.ndarray":
         return np.array(value["data"], dtype=np.dtype(value["dtype"])).reshape(value["shape"])
-    elif type_string == "UnrealObject":
-        return unreal.SpFuncUtils.to_object_from_handle(handle=value)
-    elif type_string == "UnrealClass":
-        return unreal.SpFuncUtils.to_object_from_handle(handle=value)
-    elif type_string == "UnrealStruct":
-        return unreal.SpFuncUtils.to_object_from_handle(handle=value)
+    elif type_string == "UnrealStruct" or type_string == "UnrealClass" or type_string == "UnrealObject":
+        return unreal.SpFuncUtils.to_object_from_string(string=value)
     elif type_string == "StructInstance":
         struct_type_string = script_expr_dict["struct_type_string"]
         assert struct_type_string.startswith("unreal.")
@@ -664,7 +887,10 @@ def from_script_expr(script_expr_dict):
     else:
         return value
 
-# Encode an Editor Python object into a script result string.
+# For passing values from Editor Python to SPEAR Python. Encode an Editor Python object into a {type_string, value}
+# script result JSON string, which is decoded in SPEAR Python by spear.from_script_result(...). Used by
+# PythonService.evaluate_expression(...), which wraps its expression in spear.editor.to_script_result(...).
+
 def to_script_result(obj):
     result = _to_script_result_dict(obj=obj)
     return json.dumps(result)
@@ -708,13 +934,17 @@ def _to_script_result_value(obj):
     elif isinstance(obj, unreal.StructBase):
         return json.loads(unreal.SpFuncUtils.get_struct_properties_as_json_string_from_export_text(script_struct=type(obj).static_struct(), export_text=obj.export_text()))
     elif isinstance(obj, unreal.Object):
-        return unreal.SpFuncUtils.to_handle_from_object(object=obj)
+        return unreal.SpFuncUtils.to_string_from_object(object=obj)
     else:
         return obj
 
 
 #
-# Client
+# Client. Mirrors the spear_ext client (see python_ext/cpp/client.h), and is responsible for converting between Python
+# types and the msgpack representation expected by the server. For args, the client encodes strings as bytes, converts
+# ClientStruct types to dicts, and converts SpPackedArray types to dicts with raw byte data. For return values, the client
+# decodes bytes as strings, converts dicts to ClientStruct types, and converts raw byte data to NumPy arrays. The client
+# is not responsible for any higher-level conversions, e.g., JSON strings are returned as strings.
 #
 
 _to_data_type = {
@@ -738,13 +968,60 @@ class Client:
         self.verbose_rpc_calls = False
         self._client = msgpackrpc.Client(msgpackrpc.Address(address, port), timeout=timeout, reconnect_limit=reconnect_limit)
 
+        # Custom converters for args that can't be converted generically by _to_arg(...), keyed by Python type.
+        self._arg_converters = {
+            SpPackedArray: self._to_sp_packed_array_arg}
+
+        # Converters for return values, keyed by return_as string. Must match the s_type_names_ values in
+        # cpp/unreal_plugins/SpServices/Source/SpServices/FuncSignatureRegistry.h, in the same order, which is validated
+        # in _validate_entry_point_signature_type_names(). A converter is None if no conversion is needed, or if the
+        # return value is a container that _to_return_value(...) converts by recursively converting its elements.
+        self._return_value_converters = {
+            "void":                                         None,
+            "bool":                                         None,
+            "float":                                        None,
+            "int32":                                        None,
+            "int64":                                        None,
+            "uint64":                                       None,
+            "string":                                       self._to_str_return_value,
+            "vector_of_string":                             None,
+            "vector_of_sp_handle":                          None,
+            "vector_of_sp_static_struct_desc":              None,
+            "vector_of_sp_static_class_desc":               None,
+            "map_of_string_to_string":                      None,
+            "map_of_string_to_sp_array_shared_memory_view": None,
+            "map_of_string_to_sp_packed_array":             None,
+            "map_of_string_to_sp_handle":                   None,
+            "map_of_string_to_sp_property_value":           None,
+            "map_of_string_to_sp_func_signature_desc":      None,
+            "map_of_string_to_sp_world_desc":               None,
+            "sp_output_log_messages":                       self._to_sp_output_log_messages_return_value,
+            "sp_shared_memory_view":                        self._to_sp_shared_memory_view_return_value,
+            "sp_array_shared_memory_view":                  self._to_sp_array_shared_memory_view_return_value,
+            "sp_packed_array":                              self._to_sp_packed_array_return_value,
+            "sp_func_data_bundle":                          self._to_sp_func_data_bundle_return_value,
+            "sp_handle":                                    self._to_sp_handle_return_value,
+            "sp_property_desc":                             self._to_sp_property_desc_return_value,
+            "sp_property_value":                            self._to_sp_property_value_return_value,
+            "sp_func_signature_desc":                       self._to_sp_func_signature_desc_return_value,
+            "sp_future":                                    self._to_sp_future_return_value,
+            "sp_function_desc":                             self._to_sp_function_desc_return_value,
+            "sp_static_struct_desc":                        self._to_sp_static_struct_desc_return_value,
+            "sp_static_class_desc":                         self._to_sp_static_class_desc_return_value,
+            "sp_world_desc":                                self._to_sp_world_desc_return_value}
+
     def initialize(self):
+        result = self._client.call("engine_service.call_sync_on_worker_thread.get_entry_point_signature_type_names")
+        self.entry_point_signature_type_names = self._to_return_value(return_value=result, return_as="vector_of_string")
+        self._validate_entry_point_signature_type_names()
+
         result = self._client.call("engine_service.call_sync_on_worker_thread.get_entry_point_signature_descs")
-        self.entry_point_signature_descs = self._to_return_values(obj=result, return_as="map_of_string_to_sp_func_signature_desc")
+        self.entry_point_signature_descs = self._to_return_value(return_value=result, return_as="map_of_string_to_sp_func_signature_desc")
 
     def terminate(self):
         self._client.close()
         self.entry_point_signature_descs = {}
+        self.entry_point_signature_type_names = []
 
     def get_timeout(self):
         assert False
@@ -756,11 +1033,21 @@ class Client:
         assert False
 
     def ping(self):
-        result = self._client.call("engine_globals_service.call_sync_on_worker_thread.ping")
-        return self._to_str(obj=result)
+        result = self._client.call("engine_service.call_sync_on_worker_thread.ping")
+        return self._to_return_value(return_value=result, return_as="string")
+
+    def get_current_process_id(self):
+        result = self._client.call("engine_service.call_sync_on_worker_thread.get_current_process_id")
+        return self._to_return_value(return_value=result, return_as="int64")
+
+    def is_server_local(self):
+        return True
 
     def get_entry_point_signature_descs(self):
         return self.entry_point_signature_descs
+
+    def get_entry_point_signature_type_names(self):
+        return self.entry_point_signature_type_names
 
     def call(self, func_name, *args):
         desc = self.entry_point_signature_descs[func_name]
@@ -773,141 +1060,198 @@ class Client:
         # Python doesn't provide an atomic read-modify-write operation. So the server-side fences in
         # RpcServer::bindImpl(...) are not paired with corresponding fences here, and it is not strictly
         # guaranteed that memory operations on shared memory are ordered across this client and the server.
-        result = self._client.call(func_name, *[self._to_args(obj=arg) for arg in args])
-        return_value = self._to_return_values(obj=result, return_as=return_as)
+        args = self._to_args(args=args)
+        return_value = self._client.call(func_name, *args)
+        return_value = self._to_return_value(return_value=return_value, return_as=return_as)
         if self.verbose_rpc_calls:
             spear.log(f"Obtained return value: {return_value}")
         return return_value
 
-    def _to_args(self, obj):
-        if isinstance(obj, str):
-            return obj.encode("utf-8")
-        elif isinstance(obj, spear.SpPackedArray):
-            sp_packed_array_arg = self._to_sp_packed_array_arg(sp_packed_array=obj)
-            return self._to_args(obj=sp_packed_array_arg)
-        elif isinstance(obj, ClientStruct):
-            return { attribute_name: self._to_args(obj=attribute_value) for attribute_name, attribute_value in vars(obj).items() }
-        elif isinstance(obj, list):
-            return [ self._to_args(obj=o) for o in obj ]
-        elif isinstance(obj, dict):
-            return { self._to_args(obj=k): self._to_args(obj=v) for k, v in obj.items() }
-        else:
-            return obj
+    def _validate_entry_point_signature_type_names(self):
+        client_type_names = list(self._return_value_converters.keys())
+        server_type_names = self.entry_point_signature_type_names
+        success = True
+        for i in range(max(len(client_type_names), len(server_type_names))):
+            if i < len(client_type_names):
+                client_type_name = f'"{client_type_names[i]}"'
+            else:
+                client_type_name = "<missing>"
+            if i < len(server_type_names):
+                server_type_name = f'"{server_type_names[i]}"'
+            else:
+                server_type_name = "<missing>"
+            if client_type_name != server_type_name:
+                spear.log(f"ERROR: Type ID/name mismatch at id={i} (server={server_type_name}, client={client_type_name})")
+                success = False
+        if not success:
+            spear.log("ERROR: The editor client is out of sync with the server. Make sure the return value converters in spear/utils/editor_utils.py match the type names in SpServices/FuncSignatureRegistry.h.")
+        assert success
 
-    def _to_sp_packed_array_arg(self, sp_packed_array):
-        assert isinstance(sp_packed_array.data, np.ndarray)
-        assert sp_packed_array.data_type == ""
-        data_type = _to_data_type[np.dtype(sp_packed_array.data.dtype)]
-        if sp_packed_array.data_source == "Internal":
-            data = sp_packed_array.data.tobytes()
-        elif sp_packed_array.data_source == "Shared":
+    #
+    # Args
+    #
+
+    def _to_args(self, args):
+        return [ self._to_arg(arg=arg) for arg in args ]
+
+    def _to_arg(self, arg):
+        if isinstance(arg, str):
+            return self._to_str_arg(arg=arg)
+        elif type(arg) in self._arg_converters:
+            return self._to_arg(arg=self._arg_converters[type(arg)](arg=arg))
+        elif isinstance(arg, ClientStruct):
+            return { self._to_arg(arg=attribute_name): self._to_arg(arg=attribute_value) for attribute_name, attribute_value in vars(arg).items() }
+        elif isinstance(arg, list):
+            return [ self._to_arg(arg=a) for a in arg ]
+        elif isinstance(arg, dict):
+            return { self._to_arg(arg=k): self._to_arg(arg=v) for k, v in arg.items() }
+        else:
+            return arg
+
+    def _to_str_arg(self, arg):
+        return arg.encode("utf-8")
+
+    # Custom arg converters
+
+    def _to_sp_packed_array_arg(self, arg):
+        assert isinstance(arg.data, np.ndarray)
+        data_type = _to_data_type[np.dtype(arg.data.dtype)]
+        if arg.data_source == "Internal":
+            data = arg.data.tobytes()
+        elif arg.data_source == "Shared":
             data = b""
         else:
             assert False
-        return {"data": data, "data_source": sp_packed_array.data_source, "shape": sp_packed_array.shape, "data_type": data_type, "shared_memory_name": sp_packed_array.shared_memory_name}
+        return {"data": data, "data_source": arg.data_source, "shape": arg.shape, "data_type": data_type, "shared_memory_name": arg.shared_memory_name}
 
     #
-    # The return_as strings used in _to_return_values(...) need to match the s_type_names_ values in:
+    # Return values. The return_as strings used in _to_return_value(...) need to match the s_type_names_ values in:
     #     cpp/unreal_plugins/SpServices/Source/SpServices/FuncSignatureRegistry.h
     #
 
-    def _to_return_values(self, obj, return_as):
-        if return_as in ["void", "bool", "float", "int32", "int64", "uint64", "vector_of_uint64"]:
-            return obj
-        elif return_as in ["string", "vector_of_string", "map_of_string_to_uint64", "map_of_string_to_string"]:
-            return self._to_str(obj=obj)
-        elif return_as == "vector_of_sp_static_struct_desc":
-            obj = self._to_dict(obj=obj)
-            return [ SpStaticStructDesc(static_struct=v["static_struct"], name=self._to_str(obj=v["name"])) for v in obj ]
-        elif return_as == "vector_of_sp_static_class_desc":
-            obj = self._to_dict(obj=obj)
-            return [ self._to_sp_static_class_desc(obj=v) for v in obj ]
-        elif return_as == "map_of_string_to_sp_packed_array":
-            obj = self._to_dict(obj=obj)
-            return { k: self._to_sp_packed_array_return_value(obj=v) for k, v in obj.items() }
-        elif return_as == "map_of_string_to_sp_array_shared_memory_view":
-            obj = self._to_dict(obj=obj)
-            return { k: SpArraySharedMemoryView(id=self._to_str(obj=v["id"]), num_bytes=v["num_bytes"], offset_bytes=v["offset_bytes"], usage_flags=self._to_str(obj=v["usage_flags"]), name=self._to_str(obj=v["name"])) for k, v in obj.items() }
-        elif return_as == "map_of_string_to_sp_property_value":
-            obj = self._to_dict(obj=obj)
-            return { k: spear.PropertyValue(value=self._to_str(obj=v["value"]), type_id=self._to_str(obj=v["type_id"])) for k, v in obj.items() }
-        elif return_as == "map_of_string_to_sp_func_signature_desc":
-            obj = self._to_dict(obj=obj)
-            return { self._to_str(obj=k): SpFuncSignatureDesc(name=self._to_str(obj=v["name"]), type_ids=v["type_ids"], type_names=self._to_str(obj=v["type_names"])) for k, v in obj.items() }
-        elif return_as == "map_of_string_to_sp_world_desc":
-            obj = self._to_dict(obj=obj)
-            return { k: SpWorldDesc(world=v["world"], world_id=v["world_id"], is_editor_world=v["is_editor_world"], is_game_world=v["is_game_world"], is_playing=v["is_playing"]) for k, v in obj.items() }
-        elif return_as == "output_log_messages":
-            obj = self._to_dict(obj=obj)
-            return OutputLogMessages(messages=self._to_str(obj=obj["messages"]), num_evicted=obj["num_evicted"])
-        elif return_as == "shared_memory_view":
-            obj = self._to_dict(obj=obj)
-            return SharedMemoryView(id=self._to_str(obj=obj["id"]), num_bytes=obj["num_bytes"], offset_bytes=obj["offset_bytes"])
-        elif return_as == "sp_packed_array":
-            obj = self._to_dict(obj=obj)
-            return self._to_sp_packed_array_return_value(obj=obj)
-        elif return_as == "sp_array_shared_memory_view":
-            obj = self._to_dict(obj=obj)
-            return SpArraySharedMemoryView(id=self._to_str(obj=obj["id"]), num_bytes=obj["num_bytes"], offset_bytes=obj["offset_bytes"], usage_flags=self._to_str(obj=obj["usage_flags"]), name=self._to_str(obj=obj["name"]))
-        elif return_as == "sp_func_data_bundle":
-            obj = self._to_dict(obj=obj)
-            return spear.SpFuncDataBundle(packed_arrays={ k: self._to_sp_packed_array_return_value(obj=v) for k, v in obj["packed_arrays"].items() }, unreal_obj_strings=self._to_str(obj=obj["unreal_obj_strings"]), info=self._to_str(obj=obj["info"]))
-        elif return_as == "sp_property_desc":
-            obj = self._to_dict(obj=obj)
-            return SpPropertyDesc(property=obj["property"], value_ptr=obj["value_ptr"], type_id=self._to_str(obj=obj["type_id"]), notify_objects=obj["notify_objects"], notify_member_properties=obj["notify_member_properties"], notify_element_properties=obj["notify_element_properties"], notify_array_indices=obj["notify_array_indices"], notify_map_keys=self._to_str(obj=obj["notify_map_keys"]))
-        elif return_as == "sp_property_value":
-            obj = self._to_dict(obj=obj)
-            return spear.PropertyValue(value=self._to_str(obj=obj["value"]), type_id=self._to_str(obj=obj["type_id"]))
-        elif return_as == "sp_future":
-            obj = self._to_dict(obj=obj)
-            return SpFuture(future_ptr=obj["future_ptr"], type_id=self._to_str(obj=obj["type_id"]))
-        elif return_as == "sp_static_struct_desc":
-            obj = self._to_dict(obj=obj)
-            return SpStaticStructDesc(static_struct=obj["static_struct"], name=self._to_str(obj=obj["name"]))
-        elif return_as == "sp_static_class_desc":
-            obj = self._to_dict(obj=obj)
-            return self._to_sp_static_class_desc(obj=obj)
-        elif return_as == "sp_world_desc":
-            obj = self._to_dict(obj=obj)
-            return SpWorldDesc(world=obj["world"], world_id=obj["world_id"], is_editor_world=obj["is_editor_world"], is_game_world=obj["is_game_world"], is_playing=obj["is_playing"])
+    def _to_return_value(self, return_value, return_as):
+        if return_as.startswith("vector_of_"):
+            value_return_as = return_as.removeprefix("vector_of_")
+            return [ self._to_return_value(return_value=v, return_as=value_return_as) for v in return_value ]
+        elif return_as.startswith("map_of_"):
+            key_return_as, value_return_as = return_as.removeprefix("map_of_").split("_to_", 1)
+            return { self._to_return_value(return_value=k, return_as=key_return_as): self._to_return_value(return_value=v, return_as=value_return_as) for k, v in return_value.items() }
+        else:
+            converter = self._return_value_converters[return_as]
+            if converter is None:
+                return return_value
+            elif isinstance(return_value, dict):
+                return converter(return_value={ self._to_str_return_value(return_value=k): v for k, v in return_value.items() })
+            else:
+                return converter(return_value=return_value)
+
+    # Custom return value converters
+
+    def _to_sp_output_log_messages_return_value(self, return_value):
+        return SpOutputLogMessages(
+            messages=self._to_return_value(return_value=return_value["messages"], return_as="vector_of_string"),
+            num_evicted=return_value["num_evicted"])
+
+    def _to_sp_shared_memory_view_return_value(self, return_value):
+        return SpSharedMemoryView(
+            id=self._to_str_return_value(return_value=return_value["id"]),
+            num_bytes=return_value["num_bytes"],
+            offset_bytes=return_value["offset_bytes"])
+
+    def _to_sp_array_shared_memory_view_return_value(self, return_value):
+        return SpArraySharedMemoryView(
+            id=self._to_str_return_value(return_value=return_value["id"]),
+            num_bytes=return_value["num_bytes"],
+            offset_bytes=return_value["offset_bytes"],
+            usage_flags=self._to_return_value(return_value=return_value["usage_flags"], return_as="vector_of_string"),
+            name=self._to_str_return_value(return_value=return_value["name"]))
+
+    def _to_sp_packed_array_return_value(self, return_value):
+        data_source = self._to_str_return_value(return_value=return_value["data_source"])
+        dtype = _to_dtype[self._to_str_return_value(return_value=return_value["data_type"])]
+        if data_source == "Internal":
+            data = np.frombuffer(return_value["data"], dtype=dtype, count=-1).reshape(return_value["shape"])
+        elif data_source == "Shared":
+            data = np.array([], dtype=dtype)
         else:
             assert False
+        return SpPackedArray(
+            data=data,
+            data_source=data_source,
+            shape=return_value["shape"],
+            shared_memory_name=self._to_str_return_value(return_value=return_value["shared_memory_name"]))
 
-    def _to_sp_static_class_desc(self, obj):
-        obj = self._to_dict(obj=obj)
-        function_descs = {}
-        for k, v in self._to_dict(obj=obj.get("function_descs", {})).items():
-            v = self._to_dict(obj=v)
-            function_descs[self._to_str(obj=k)] = SpFunctionDesc(function=v["function"], function_name=self._to_str(obj=v["function_name"]), static_class=v["static_class"], static_class_name=self._to_str(obj=v["static_class_name"]))
-        return SpStaticClassDesc(static_class=obj["static_class"], name=self._to_str(obj=obj["name"]), derived_classes=obj.get("derived_classes", []), derived_class_names=self._to_str(obj=obj.get("derived_class_names", [])), function_descs=function_descs)
+    def _to_sp_func_data_bundle_return_value(self, return_value):
+        return SpFuncDataBundle(
+            packed_arrays=self._to_return_value(return_value=return_value["packed_arrays"], return_as="map_of_string_to_sp_packed_array"),
+            unreal_obj_strings=self._to_return_value(return_value=return_value["unreal_obj_strings"], return_as="map_of_string_to_string"),
+            info=self._to_str_return_value(return_value=return_value["info"]))
 
-    def _to_str(self, obj):
-        if isinstance(obj, bytes):
-            return obj.decode("utf-8")
-        elif isinstance(obj, list):
-            return [ self._to_str(obj=v) for v in obj ]
-        elif isinstance(obj, dict):
-            return { self._to_str(obj=k): self._to_str(obj=v) for k, v in obj.items() }
+    def _to_sp_handle_return_value(self, return_value):
+        return SpHandle(
+            ptr=return_value["ptr"],
+            object_index=return_value["object_index"],
+            object_serial_number=return_value["object_serial_number"])
+
+    def _to_sp_property_desc_return_value(self, return_value):
+        return SpPropertyDesc(
+            property=return_value["property"],
+            value_ptr=return_value["value_ptr"],
+            type_id=self._to_str_return_value(return_value=return_value["type_id"]),
+            notify_objects=self._to_return_value(return_value=return_value["notify_objects"], return_as="vector_of_sp_handle"),
+            notify_member_properties=return_value["notify_member_properties"],
+            notify_element_properties=return_value["notify_element_properties"],
+            notify_array_indices=return_value["notify_array_indices"],
+            notify_map_keys=self._to_return_value(return_value=return_value["notify_map_keys"], return_as="vector_of_string"))
+
+    def _to_sp_property_value_return_value(self, return_value):
+        return SpPropertyValue(
+            value=self._to_str_return_value(return_value=return_value["value"]),
+            type_id=self._to_str_return_value(return_value=return_value["type_id"]))
+
+    def _to_sp_func_signature_desc_return_value(self, return_value):
+        return SpFuncSignatureDesc(
+            name=self._to_str_return_value(return_value=return_value["name"]),
+            type_ids=return_value["type_ids"],
+            type_names=self._to_return_value(return_value=return_value["type_names"], return_as="vector_of_string"))
+
+    def _to_sp_future_return_value(self, return_value):
+        return SpFuture(
+            future_ptr=return_value["future_ptr"],
+            type_id=self._to_str_return_value(return_value=return_value["type_id"]))
+
+    def _to_sp_function_desc_return_value(self, return_value):
+        return SpFunctionDesc(
+            function=self._to_return_value(return_value=return_value["function"], return_as="sp_handle"),
+            function_name=self._to_str_return_value(return_value=return_value["function_name"]),
+            static_class=self._to_return_value(return_value=return_value["static_class"], return_as="sp_handle"),
+            static_class_name=self._to_str_return_value(return_value=return_value["static_class_name"]))
+
+    def _to_sp_static_struct_desc_return_value(self, return_value):
+        return SpStaticStructDesc(
+            static_struct=self._to_return_value(return_value=return_value["static_struct"], return_as="sp_handle"),
+            name=self._to_str_return_value(return_value=return_value["name"]))
+
+    def _to_sp_static_class_desc_return_value(self, return_value):
+        return SpStaticClassDesc(
+            static_class=self._to_return_value(return_value=return_value["static_class"], return_as="sp_handle"),
+            name=self._to_str_return_value(return_value=return_value["name"]),
+            derived_to_base_classes=self._to_return_value(return_value=return_value.get("derived_to_base_classes", []), return_as="vector_of_sp_handle"),
+            derived_to_base_class_names=self._to_return_value(return_value=return_value.get("derived_to_base_class_names", []), return_as="vector_of_string"),
+            function_descs=self._to_return_value(return_value=return_value.get("function_descs", {}), return_as="map_of_string_to_sp_function_desc"))
+
+    def _to_sp_world_desc_return_value(self, return_value):
+        return SpWorldDesc(
+            world=self._to_return_value(return_value=return_value["world"], return_as="sp_handle"),
+            world_id=return_value["world_id"],
+            is_editor_world=return_value["is_editor_world"],
+            is_game_world=return_value["is_game_world"])
+
+    def _to_str_return_value(self, return_value):
+        if isinstance(return_value, bytes):
+            return return_value.decode("utf-8")
         else:
-            return obj
-
-    def _to_dict(self, obj):
-        if isinstance(obj, list):
-            return [ self._to_dict(obj=v) for v in obj ]
-        elif isinstance(obj, dict):
-            return { self._to_str(obj=k): self._to_dict(obj=v) for k, v in obj.items() }
-        else:
-            return obj
-
-    def _to_sp_packed_array_return_value(self, obj):
-        obj = self._to_dict(obj=obj)
-        if self._to_str(obj=obj["data_source"]) == "Internal":
-            data = np.frombuffer(obj["data"], dtype=_to_dtype[self._to_str(obj=obj["data_type"])], count=-1).reshape(obj["shape"])
-        elif self._to_str(obj=obj["data_source"]) == "Shared":
-            data = np.array([], dtype=_to_dtype[self._to_str(obj=obj["data_type"])])
-        else:
-            assert False
-        return spear.SpPackedArray(data=data, data_source=self._to_str(obj=obj["data_source"]), shape=obj["shape"], data_type=self._to_str(obj=obj["data_type"]), shared_memory_name=self._to_str(obj=obj["shared_memory_name"]))
+            return return_value
 
 
 #
@@ -917,35 +1261,23 @@ class Client:
 class ClientStruct:
     pass
 
-class OutputLogMessages(ClientStruct):
+class SpOutputLogMessages(ClientStruct):
     def __init__(self, messages=None, num_evicted=0):
         messages = messages if messages is not None else []
         self.messages = messages
         self.num_evicted = num_evicted
 
     def __repr__(self):
-        return f"spear.OutputLogMessages(messages={len(self.messages)}, num_evicted={self.num_evicted})"
+        return f"spear.SpOutputLogMessages(messages={len(self.messages)}, num_evicted={self.num_evicted})"
 
-class SharedMemoryView(ClientStruct):
+class SpSharedMemoryView(ClientStruct):
     def __init__(self, id="", num_bytes=0, offset_bytes=0):
         self.id = id
         self.num_bytes = num_bytes
         self.offset_bytes = offset_bytes
 
     def __repr__(self):
-        return f"spear.SharedMemoryView(id={self.id}, num_bytes={self.num_bytes}, offset_bytes={self.offset_bytes})"
-
-class SpPackedArray(ClientStruct):
-    def __init__(self, data=None, data_source="Invalid", shape=None, data_type="", shared_memory_name=""):
-        shape = shape if shape is not None else []
-        self.data = data
-        self.data_source = data_source
-        self.shape = shape
-        self.data_type = data_type
-        self.shared_memory_name = shared_memory_name
-
-    def __repr__(self):
-        return f'spear.SpPackedArray(data={self.data}, data_source="{self.data_source}", shape={self.shape}, data_type="{self.data_type}", shared_memory_name="{self.shared_memory_name}")'
+        return f"spear.SpSharedMemoryView(id={self.id}, num_bytes={self.num_bytes}, offset_bytes={self.offset_bytes})"
 
 class SpArraySharedMemoryView(ClientStruct):
     def __init__(self, id="", num_bytes=0, offset_bytes=0, usage_flags=None, name="smem:invalid"):
@@ -959,6 +1291,17 @@ class SpArraySharedMemoryView(ClientStruct):
     def __repr__(self):
         return f"spear.SpArraySharedMemoryView(id={self.id}, num_bytes={self.num_bytes}, offset_bytes={self.offset_bytes}, usage_flags={self.usage_flags}, name={self.name})"
 
+class SpPackedArray(ClientStruct):
+    def __init__(self, data=None, data_source="Invalid", shape=None, shared_memory_name=""):
+        shape = shape if shape is not None else []
+        self.data = data
+        self.data_source = data_source
+        self.shape = shape
+        self.shared_memory_name = shared_memory_name
+
+    def __repr__(self):
+        return f'spear.SpPackedArray(data={self.data}, data_source="{self.data_source}", shape={self.shape}, shared_memory_name="{self.shared_memory_name}")'
+
 class SpFuncDataBundle(ClientStruct):
     def __init__(self, packed_arrays=None, unreal_obj_strings=None, info=""):
         packed_arrays = packed_arrays if packed_arrays is not None else {}
@@ -969,6 +1312,21 @@ class SpFuncDataBundle(ClientStruct):
 
     def __repr__(self):
         return f"spear.SpFuncDataBundle(packed_arrays={len(self.packed_arrays)}, unreal_obj_strings={len(self.unreal_obj_strings)}, info={len(self.info)})"
+
+class SpHandle(ClientStruct):
+    def __init__(self, ptr=0, object_index=0, object_serial_number=0):
+        self.ptr = ptr
+        self.object_index = object_index
+        self.object_serial_number = object_serial_number
+
+    def __eq__(self, other):
+        return isinstance(other, SpHandle) and (self.ptr, self.object_index, self.object_serial_number) == (other.ptr, other.object_index, other.object_serial_number)
+
+    def __hash__(self):
+        return hash((self.ptr, self.object_index, self.object_serial_number))
+
+    def __repr__(self):
+        return f"spear.SpHandle(ptr={self.ptr:#x}, object_index={self.object_index}, object_serial_number={self.object_serial_number})"
 
 class SpPropertyDesc(ClientStruct):
     def __init__(self, property=0, value_ptr=0, type_id="", notify_objects=None, notify_member_properties=None, notify_element_properties=None, notify_array_indices=None, notify_map_keys=None):
@@ -982,7 +1340,7 @@ class SpPropertyDesc(ClientStruct):
         self.notify_map_keys = notify_map_keys if notify_map_keys is not None else []
 
     def __repr__(self):
-        return f"spear.SpPropertyDesc(property={self.property}, value_ptr={self.value_ptr})"
+        return f"spear.SpPropertyDesc(property={self.property:#x}, value_ptr={self.value_ptr:#x})"
 
 class SpPropertyValue(ClientStruct):
     def __init__(self, value="", type_id=""):
@@ -1009,10 +1367,12 @@ class SpFuture(ClientStruct):
         self.type_id = type_id
 
     def __repr__(self):
-        return f'spear.SpFuture(future_ptr={self.future_ptr}, type_id="{self.type_id}")'
+        return f'spear.SpFuture(future_ptr={self.future_ptr:#x}, type_id="{self.type_id}")'
 
 class SpFunctionDesc(ClientStruct):
-    def __init__(self, function=0, function_name="", static_class=0, static_class_name=""):
+    def __init__(self, function=None, function_name="", static_class=None, static_class_name=""):
+        function = function if function is not None else SpHandle()
+        static_class = static_class if static_class is not None else SpHandle()
         self.function = function
         self.function_name = function_name
         self.static_class = static_class
@@ -1022,34 +1382,36 @@ class SpFunctionDesc(ClientStruct):
         return f"spear.SpFunctionDesc(function_name='{self.function_name}', static_class_name='{self.static_class_name}')"
 
 class SpStaticStructDesc(ClientStruct):
-    def __init__(self, static_struct=0, name=""):
+    def __init__(self, static_struct=None, name=""):
+        static_struct = static_struct if static_struct is not None else SpHandle()
         self.static_struct = static_struct
         self.name = name
 
     def __repr__(self):
-        return f"spear.SpStaticStructDesc(name='{self.name}', static_struct={self.static_struct})"
+        return f"spear.SpStaticStructDesc(name='{self.name}', static_struct={self.static_struct.ptr:#x})"
 
 class SpStaticClassDesc(ClientStruct):
-    def __init__(self, static_class=0, name="", derived_classes=None, derived_class_names=None, function_descs=None):
-        derived_classes = derived_classes if derived_classes is not None else []
-        derived_class_names = derived_class_names if derived_class_names is not None else []
+    def __init__(self, static_class=None, name="", derived_to_base_classes=None, derived_to_base_class_names=None, function_descs=None):
+        static_class = static_class if static_class is not None else SpHandle()
+        derived_to_base_classes = derived_to_base_classes if derived_to_base_classes is not None else []
+        derived_to_base_class_names = derived_to_base_class_names if derived_to_base_class_names is not None else []
         function_descs = function_descs if function_descs is not None else {}
         self.static_class = static_class
         self.name = name
-        self.derived_classes = derived_classes
-        self.derived_class_names = derived_class_names
+        self.derived_to_base_classes = derived_to_base_classes
+        self.derived_to_base_class_names = derived_to_base_class_names
         self.function_descs = function_descs
 
     def __repr__(self):
-        return f"spear.SpStaticClassDesc(name='{self.name}', static_class={self.static_class}, function_descs={len(self.function_descs)})"
+        return f"spear.SpStaticClassDesc(name='{self.name}', static_class={self.static_class.ptr:#x}, function_descs={len(self.function_descs)})"
 
 class SpWorldDesc(ClientStruct):
-    def __init__(self, world=0, world_id=-1, is_editor_world=False, is_game_world=False, is_playing=False):
+    def __init__(self, world=None, world_id=-1, is_editor_world=False, is_game_world=False):
+        world = world if world is not None else SpHandle()
         self.world = world
         self.world_id = world_id
         self.is_editor_world = is_editor_world
         self.is_game_world = is_game_world
-        self.is_playing = is_playing
 
     def __repr__(self):
-        return f"spear.SpWorldDesc(world={self.world}, world_id={self.world_id}, is_editor_world={self.is_editor_world}, is_game_world={self.is_game_world}, is_playing={self.is_playing})"
+        return f"spear.SpWorldDesc(world={self.world.ptr:#x}, world_id={self.world_id}, is_editor_world={self.is_editor_world}, is_game_world={self.is_game_world})"

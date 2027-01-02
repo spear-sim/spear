@@ -4,6 +4,7 @@
 #
 
 import argparse
+import getpass
 import os
 import P4
 import pathlib
@@ -17,7 +18,6 @@ parser.add_argument("--source-path", required=True)
 parser.add_argument("--destination-path", required=True)
 parser.add_argument("--p4-port")
 parser.add_argument("--p4-user")
-parser.add_argument("--p4-password")
 parser.add_argument("--p4-revision")
 args = parser.parse_args()
 
@@ -30,8 +30,12 @@ if __name__ == '__main__':
         p4.port = args.p4_port
     if args.p4_user is not None:
         p4.user = args.p4_user
-    if args.p4_password is not None:
-        p4.password = args.p4_password
+
+    # We prompt for the password rather than accepting it as an arg, so it doesn't appear in the shell history. If
+    # --p4-user isn't specified, or if P4PASSWD is set, then p4 uses its own defaults (e.g., P4PASSWD, P4CONFIG, or a
+    # login ticket).
+    if args.p4_user is not None and "P4PASSWD" not in os.environ:
+        p4.password = getpass.getpass(f"Perforce password for {args.p4_user}: ")
 
     revision_str = ""
     if args.p4_revision is not None:
@@ -51,8 +55,8 @@ if __name__ == '__main__':
     p4.run_login()
     p4.disconnect()
 
-    # We use print(...) here because we want to be able to run this script in situations where the spear
-    # module hasn't been installed.
+    # We use print(...) here, and we don't use the spear module anywhere in this script, because we want to be
+    # able to run this script in situations where the spear module hasn't been installed.
 
     cmd = ["info"]
     print(f'[SPEAR | download_content_from_perforce.py] Executing: {" ".join(cmd)}')
@@ -77,29 +81,32 @@ if __name__ == '__main__':
         source_full_path_tokens = pathlib.PurePosixPath(source_full_path).parts
         source_path = posixpath.join(*source_full_path_tokens[3:])
         source_file = source_full_path_tokens[-1]
-        
+
         assert source_full_path_tokens[0] == "//"
         assert source_full_path_tokens[1] == source_depot_name
         assert source_full_path_tokens[2] == source_stream_name
 
         source_base_path_tokens = pathlib.PurePosixPath(source_base_path).parts
-        source_base_dir = os.path.join(*source_base_path_tokens[:-1])
+        source_base_dir = posixpath.join(*source_base_path_tokens[:-1])
         assert source_path.startswith(source_base_dir)
 
         source_rel_path = posixpath.relpath(source_path, source_base_dir)
-        source_rel_dir = os.path.dirname(source_rel_path)
+        source_rel_dir = posixpath.dirname(source_rel_path)
         source_rel_dir_tokens = pathlib.PurePosixPath(source_rel_dir).parts
-        destination_path = os.path.join(destination_base_path, *source_rel_dir_tokens, source_file)
+        destination_path = os.path.realpath(os.path.join(destination_base_path, *source_rel_dir_tokens, source_file))
         destination_dir = os.path.dirname(destination_path)
 
         os.makedirs(destination_dir, exist_ok=True)
 
         print(f"[SPEAR | download_content_from_perforce.py] Downloading {source_full_path} -> {destination_path}")
-        
+
         cmd = ["print", "-o", destination_path, source_full_path]
         print(f'[SPEAR | download_content_from_perforce.py] Executing: {" ".join(cmd)}')
         p4.connect()
         print_results = p4.run(*cmd)
         p4.disconnect()
+
+        for k, v in print_results[0].items():
+            print(f"{k}: {v}")
 
     print("[SPEAR | download_content_from_perforce.py] Done.")

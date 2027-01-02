@@ -17,19 +17,19 @@ def get_transforms(df, transform_names):
     transforms = {}
     for transform_name in transform_names:
         transform = {
-            "translation": {
-                "x": df[f"{transform_name}_translation_x"],
-                "y": df[f"{transform_name}_translation_y"],
-                "z": df[f"{transform_name}_translation_z"]},
-            "rotation": {
-                "x": df[f"{transform_name}_rotation_x"],
-                "y": df[f"{transform_name}_rotation_y"],
-                "z": df[f"{transform_name}_rotation_z"],
-                "w": df[f"{transform_name}_rotation_w"]},
-            "scale3D": {
-                "x": df[f"{transform_name}_scale3D_x"],
-                "y": df[f"{transform_name}_scale3D_y"],
-                "z": df[f"{transform_name}_scale3D_z"]}}
+            "Translation": {
+                "X": df[f"{transform_name}_translation_x"],
+                "Y": df[f"{transform_name}_translation_y"],
+                "Z": df[f"{transform_name}_translation_z"]},
+            "Rotation": {
+                "X": df[f"{transform_name}_rotation_x"],
+                "Y": df[f"{transform_name}_rotation_y"],
+                "Z": df[f"{transform_name}_rotation_z"],
+                "W": df[f"{transform_name}_rotation_w"]},
+            "Scale3D": {
+                "X": df[f"{transform_name}_scale3D_x"],
+                "Y": df[f"{transform_name}_scale3D_y"],
+                "Z": df[f"{transform_name}_scale3D_z"]}}
         transforms[transform_name] = transform
     return transforms
 
@@ -37,7 +37,7 @@ def get_transforms(df, transform_names):
 if __name__ == "__main__":
 
     # create instance
-    config = spear.get_config(user_config_files=[os.path.realpath(os.path.join(os.path.dirname(__file__), "user_config.yaml"))])
+    config = spear.get_config(user_config_files=[spear.path.realpath(os.path.dirname(__file__), "user_config.yaml")])
     spear.configure_system(config=config)
     instance = spear.Instance(config=config)
     game = instance.get_game()
@@ -52,7 +52,7 @@ if __name__ == "__main__":
 
             character = {}
 
-            transforms_file = os.path.realpath(os.path.join(os.path.dirname(__file__), "character_poses", f"{character_desc['name']}.csv"))
+            transforms_file = spear.path.realpath(os.path.dirname(__file__), "character_poses", f"{character_desc['name']}.csv")
             character["data_frame"] = pd.read_csv(transforms_file, comment="#")
 
             # there is no point specifying a location and rotation yet, because the spawned actor won't have a
@@ -92,12 +92,12 @@ if __name__ == "__main__":
                 # that if we execute run.py in the editor, we must take care to also execute replay.py in the
                 # editor. This is why we check for "root" and "Root" below.
 
-                root_transform = {}
                 if "root" in bone_transforms.keys():
                     root_transform = bone_transforms["root"]
                 elif "Root" in bone_transforms.keys():
                     root_transform = bone_transforms["Root"]
-                args = {"NewTransform": root_transform}
+                else:
+                    assert False
                 character["actor"].K2_SetActorTransform(NewTransform=root_transform)
 
                 # set bone transforms

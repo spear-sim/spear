@@ -13,7 +13,7 @@ import spear
 if __name__ == "__main__":
 
     # create instance
-    config = spear.get_config(user_config_files=[os.path.realpath(os.path.join(os.path.dirname(__file__), "user_config.yaml"))])
+    config = spear.get_config(user_config_files=[spear.path.realpath(os.path.dirname(__file__), "user_config.yaml")])
     spear.configure_system(config=config)
     instance = spear.Instance(config=config)
     game = instance.get_game()
@@ -66,6 +66,7 @@ if __name__ == "__main__":
 
         sp_debug_manager.terminate_sp_funcs()
         sp_debug_manager.Terminate()
+        game.unreal_service.destroy_actor(actor=sp_debug_manager)
 
         # Destroy our shared memory region.
         instance.shared_memory_service.destroy_shared_memory_region(shared_memory_handle=shared_memory_handle)

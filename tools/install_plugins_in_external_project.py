@@ -16,11 +16,13 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--external-project-dir", required=True)
 args = parser.parse_args()
 
+assert os.path.exists(args.external_project_dir)
+
 
 if __name__ == "__main__":
 
-    external_project_dir = os.path.realpath(args.external_project_dir)
-    uprojects = glob.glob(os.path.realpath(os.path.join(external_project_dir, "*.uproject")))
+    external_project_dir = spear.path.realpath(args.external_project_dir)
+    uprojects = glob.glob(spear.path.realpath(external_project_dir, "*.uproject"))
     assert len(uprojects) == 1
     uproject = uprojects[0]
     uproject_dir = os.path.dirname(uproject)
@@ -31,22 +33,20 @@ if __name__ == "__main__":
 
     spear.log("Reading uproject file: ", uproject)
 
-    uproject_dict = {}
     with open(uproject) as f:
         uproject_dict = json.load(f)
 
     save = False
-    target_plugins_dir = os.path.realpath(os.path.join(os.path.dirname(__file__), "..", "cpp", "unreal_plugins")).replace("\\\\", "/").replace("\\", "/")
+    target_plugins_dir = spear.path.realpath(os.path.dirname(__file__), "..", "cpp", "unreal_plugins").replace("\\\\", "/").replace("\\", "/")
 
     if "AdditionalPluginDirectories" in uproject_dict:
         found = False
         for additional_plugins_dir in uproject_dict["AdditionalPluginDirectories"]:
-            candidate_plugins_dir = additional_plugins_dir.replace("/", os.path.sep)
-            if os.path.isabs(candidate_plugins_dir):
-                candidate_plugins_dir = candidate_plugins_dir.replace("\\\\", "/").replace("\\", "/")
-            else:
-                candidate_plugins_dir = os.path.realpath(os.path.join(uproject_dir, candidate_plugins_dir)).replace("\\\\", "/").replace("\\", "/")
-            if candidate_plugins_dir == target_plugins_dir:
+            # We compare canonical absolute paths, so that relative paths, symlinks, and different path separators
+            # don't cause us to add a duplicate entry. If additional_plugins_dir is absolute, then
+            # spear.path.realpath(...) ignores uproject_dir.
+            candidate_plugins_dir = spear.path.realpath(uproject_dir, additional_plugins_dir)
+            if candidate_plugins_dir == spear.path.realpath(target_plugins_dir):
                 spear.log("AdditionalPluginDirectories already has a matching entry: ", additional_plugins_dir)
                 found = True
                 break
@@ -71,7 +71,7 @@ if __name__ == "__main__":
     # for content-only projects that don't have any C++ code of their own)
     #
 
-    source_dir = os.path.realpath(os.path.join(external_project_dir, "Source"))
+    source_dir = spear.path.realpath(external_project_dir, "Source")
 
     if os.path.exists(source_dir):
         spear.log("Project already has a Source directory, so we assume a Target.cs and a primary game module already exist: ", source_dir)
@@ -79,15 +79,15 @@ if __name__ == "__main__":
         spear.log("Project has no Source directory, creating a minimal one so the SPEAR plugins can be built: ", source_dir)
 
         project_name = os.path.splitext(os.path.basename(uproject))[0]
-        module_dir = os.path.realpath(os.path.join(source_dir, project_name))
+        module_dir = spear.path.realpath(source_dir, project_name)
 
-        sp_target_rules_src_file = os.path.realpath(os.path.join(os.path.dirname(__file__), "..", "cpp", "unreal_projects", "SpearSim", "Source", "SpTargetRules.Target.cs"))
-        sp_target_rules_dst_file = os.path.realpath(os.path.join(source_dir, "SpTargetRules.Target.cs"))
-        game_target_file = os.path.realpath(os.path.join(source_dir, f"{project_name}.Target.cs"))
-        editor_target_file = os.path.realpath(os.path.join(source_dir, f"{project_name}Editor.Target.cs"))
-        module_build_file = os.path.realpath(os.path.join(module_dir, f"{project_name}.Build.cs"))
-        module_header_file = os.path.realpath(os.path.join(module_dir, f"{project_name}.h"))
-        module_source_file = os.path.realpath(os.path.join(module_dir, f"{project_name}.cpp"))
+        sp_target_rules_src_file = spear.path.realpath(os.path.dirname(__file__), "..", "cpp", "unreal_projects", "SpearSim", "Source", "SpTargetRules.Target.cs")
+        sp_target_rules_dst_file = spear.path.realpath(source_dir, "SpTargetRules.Target.cs")
+        game_target_file = spear.path.realpath(source_dir, f"{project_name}.Target.cs")
+        editor_target_file = spear.path.realpath(source_dir, f"{project_name}Editor.Target.cs")
+        module_build_file = spear.path.realpath(module_dir, f"{project_name}.Build.cs")
+        module_header_file = spear.path.realpath(module_dir, f"{project_name}.h")
+        module_source_file = spear.path.realpath(module_dir, f"{project_name}.cpp")
 
         os.makedirs(module_dir, exist_ok=True)
 
@@ -158,10 +158,6 @@ using UnrealBuildTool; // ReadOnlyTargetRules
 
 public class {project_name} : SpModuleRules
 {{
-    // Deliberately not passing bLinkThirdPartyLibraries: true here (see SpModuleRules.Build.cs), because this
-    // module lives inside the external project's own directory tree, not inside the SPEAR repo, so
-    // SpModuleRules can't compute a valid path to spear/third_party. This module gets everything it needs
-    // transitively through its PublicDependencyModuleNames dependency on SpCore.
     public {project_name}(ReadOnlyTargetRules target) : base(target)
     {{
         SP_LOG_CURRENT_FUNCTION();
@@ -254,12 +250,16 @@ IMPLEMENT_PRIMARY_GAME_MODULE({project_name}, {project_name}, "{project_name}");
     # update DefaultGame.ini
     #
 
-    config_dir = os.path.realpath(os.path.join(external_project_dir, "Config"))
-    default_game_ini_file = os.path.realpath(os.path.join(config_dir, "DefaultGame.ini"))
-    default_game_bak_file = os.path.realpath(os.path.join(config_dir, "DefaultGame.ini.bak"))
+    config_dir = spear.path.realpath(external_project_dir, "Config")
+    default_game_ini_file = spear.path.realpath(config_dir, "DefaultGame.ini")
+    default_game_bak_file = spear.path.realpath(config_dir, "DefaultGame.ini.bak")
     backup = False
     save = False
     sections = []
+    entries = [
+        '+DirectoriesToAlwaysCook=(Path="/SpCore")',
+        '+DirectoriesToAlwaysCook=(Path="/SpContent")']
+    entry_comment = "; auto-generated by spear/tools/install_plugins_in_external_project.py\n" # UE only allows comments on their own line
 
     if os.path.exists(default_game_ini_file):
 
@@ -282,30 +282,31 @@ IMPLEMENT_PRIMARY_GAME_MODULE({project_name}, {project_name}, "{project_name}");
         if len(section_indices) > 0:
             spear.log("Found /Script/UnrealEd.ProjectPackagingSettings section in existing INI file...")
 
-            found_entry = False
-            for section_index in section_indices:
-                for line in sections[section_index]["lines"]:
-                    line_stripped = line.partition(";")[0].strip()
-                    if line_stripped == '+DirectoriesToAlwaysCook=(Path="/SpContent")':
-                        spear.log('Found +DirectoriesToAlwaysCook=(Path="/SpContent") entry in existing section...')
-                        found_entry = True
+            for entry in entries:
+                found_entry = False
+                for section_index in section_indices:
+                    for line in sections[section_index]["lines"]:
+                        line_stripped = line.partition(";")[0].strip()
+                        if line_stripped == entry:
+                            spear.log(f"Found {entry} entry in existing section...")
+                            found_entry = True
+                            break
+                    if found_entry:
                         break
-                if found_entry:
-                    break
 
-            if not found_entry:
-                backup = True
-                save = True
-                section_index = section_indices[-1]
-                section = sections[section_index]
-                nonempty_line_indices = np.nonzero([ line.strip() != "" for line in section["lines"] ])[0]
+                if not found_entry:
+                    backup = True
+                    save = True
+                    section_index = section_indices[-1]
+                    section = sections[section_index]
+                    nonempty_line_indices = np.nonzero([ line.strip() != "" for line in section["lines"] ])[0]
 
-                if len(nonempty_line_indices) > 0:
-                    spear.log('Inserting +DirectoriesToAlwaysCook=(Path="/SpContent") entry in existing section...')
-                    section["lines"].insert(nonempty_line_indices[-1] + 1, '+DirectoriesToAlwaysCook=(Path="/SpContent") ; auto-generated by spear/tools/install_plugins_in_external_project.py\n')
-                else:
-                    spear.log('Appending +DirectoriesToAlwaysCook=(Path="/SpContent") entry to existing section...')
-                    section["lines"].append('+DirectoriesToAlwaysCook=(Path="/SpContent") ; auto-generated by spear/tools/install_plugins_in_external_project.py\n')
+                    if len(nonempty_line_indices) > 0:
+                        spear.log(f"Inserting {entry} entry in existing section...")
+                        section["lines"][nonempty_line_indices[-1] + 1:nonempty_line_indices[-1] + 1] = [entry_comment, entry + "\n"]
+                    else:
+                        spear.log(f"Appending {entry} entry to existing section...")
+                        section["lines"].extend([entry_comment, entry + "\n"])
 
         else:
             backup = True
@@ -319,7 +320,7 @@ IMPLEMENT_PRIMARY_GAME_MODULE({project_name}, {project_name}, "{project_name}");
 
             section = {
                 "heading": "/Script/UnrealEd.ProjectPackagingSettings",
-                "lines": lines_prefix + ["[/Script/UnrealEd.ProjectPackagingSettings]\n", '+DirectoriesToAlwaysCook=(Path="/SpContent") ; auto-generated by spear/tools/install_plugins_in_external_project.py\n']}
+                "lines": lines_prefix + ["[/Script/UnrealEd.ProjectPackagingSettings]\n"] + [ line for entry in entries for line in [entry_comment, entry + "\n"] ]}
             sections.append(section)
 
     else:
@@ -329,7 +330,7 @@ IMPLEMENT_PRIMARY_GAME_MODULE({project_name}, {project_name}, "{project_name}");
 
         section = {
             "heading": "/Script/UnrealEd.ProjectPackagingSettings",
-            "lines": ["[/Script/UnrealEd.ProjectPackagingSettings]\n", '+DirectoriesToAlwaysCook=(Path="/SpContent") ; auto-generated by spear/tools/install_plugins_in_external_project.py\n']}
+            "lines": ["[/Script/UnrealEd.ProjectPackagingSettings]\n"] + [ line for entry in entries for line in [entry_comment, entry + "\n"] ]}
         sections.append(section)
 
     if backup:

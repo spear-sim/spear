@@ -5,13 +5,11 @@
 
 # Before running this file, rename user_config.yaml.example -> user_config.yaml and modify it with appropriate paths for your system.
 
-import argparse
 import numpy as np
 import os
 import pandas as pd
 import shutil
 import spear
-import sys
 
 
 num_camera_poses_per_scene = 50
@@ -19,21 +17,21 @@ camera_pose_location_offset = np.array([[0.0, 0.0, 180.0]])
 
 scene_desc = \
 {
-    "name": "apartment_0000",
+    "name": "apartment_0000"
 }
 
 
 if __name__ == "__main__":
 
     # create output dir
-    camera_poses_dir = os.path.realpath(os.path.join(os.path.dirname(__file__), "camera_poses"))
+    camera_poses_dir = spear.path.realpath(os.path.dirname(__file__), "camera_poses")
     if os.path.exists(camera_poses_dir):
         spear.log("Directory exists, removing: ", camera_poses_dir)
         shutil.rmtree(camera_poses_dir, ignore_errors=True)
     os.makedirs(camera_poses_dir, exist_ok=True)
 
     # create instance
-    config = spear.get_config(user_config_files=[os.path.realpath(os.path.join(os.path.dirname(__file__), "user_config.yaml"))])
+    config = spear.get_config(user_config_files=[spear.path.realpath(os.path.dirname(__file__), "user_config.yaml")])
     spear.configure_system(config=config)
     instance = spear.Instance(config=config)
     game = instance.get_game()
@@ -42,9 +40,8 @@ if __name__ == "__main__":
 
     with instance.begin_frame():
 
-        sp_navigation_system_v1 = game.get_unreal_object(uclass="USpNavigationSystemV1")
-        navigation_system = sp_navigation_system_v1.GetNavigationSystem()
-        navigation_data = sp_navigation_system_v1.GetNavDataForAgentName(NavigationSystem=navigation_system, AgentName="Default")
+        navigation_system = game.cdo.USpNavigationSystemV1.GetNavigationSystem()
+        navigation_data = game.cdo.USpNavigationSystemV1.GetNavDataForAgentName(NavigationSystem=navigation_system, AgentName="Default")
 
         # sample random points
         points = game.navigation_service.get_random_points(navigation_data=navigation_data, num_points=num_camera_poses_per_scene)
@@ -52,9 +49,9 @@ if __name__ == "__main__":
         camera_locations = points + camera_pose_location_offset
 
         # generate random pitch, yaw, roll values
-        pitch_values = np.random.uniform(low=0.0, high=0.0, size=num_camera_poses_per_scene)
+        pitch_values = np.zeros(num_camera_poses_per_scene)
         yaw_values   = np.random.uniform(low=-180.0, high=180.0, size=num_camera_poses_per_scene)
-        roll_values  = np.random.uniform(low=0.0, high=0.0, size=num_camera_poses_per_scene)
+        roll_values  = np.zeros(num_camera_poses_per_scene)
 
         # store poses in a csv file
         df = pd.DataFrame(
@@ -68,7 +65,7 @@ if __name__ == "__main__":
                 "rotation_roll":  roll_values})
 
         # write to a csv file
-        camera_poses_file = os.path.realpath(os.path.join(camera_poses_dir, f"{scene_desc['name']}.csv"))
+        camera_poses_file = spear.path.realpath(camera_poses_dir, f"{scene_desc['name']}.csv")
         df.to_csv(camera_poses_file, index=False)
 
     with instance.end_frame():

@@ -3,7 +3,8 @@
 # Copyright (c) 2022 Intel. Licensed under the MIT License <http://opensource.org/licenses/MIT>.
 #
 
-# Before running this file, rename user_config.yaml.example -> user_config.yaml and modify it with appropriate paths for your system.
+# Before running this file, copy user_config.yaml.example to a directory of your choice, rename to user_config.yaml, and modify it with appropriate paths for your system.
+# Then pass it in using --config-files, e.g., --config-files path/to/user_config.yaml
 
 import argparse
 import json
@@ -20,6 +21,7 @@ parser.add_argument("--when-finished", default="force_close") # iterating over s
 args = parser.parse_args()
 
 assert args.when_finished in ["keep_open", "close", "force_close"]
+assert os.path.exists(args.tasks_file)
 
 
 def merge_tasks(tasks):
@@ -63,9 +65,10 @@ if __name__ == "__main__":
         initial_task = merge_tasks(tasks=[default_task, raw_tasks[0]])
 
         # get config
-        user_config_files = [os.path.realpath(os.path.join(os.path.dirname(__file__), "user_config.yaml"))]
         if args.config_files is not None:
-            user_config_files = user_config_files + args.config_files
+            user_config_files = [ spear.path.realpath(config_file) for config_file in args.config_files ]
+        else:
+            user_config_files = []
         config = spear.get_config(user_config_files=user_config_files)
 
         # modify config params
@@ -90,7 +93,6 @@ if __name__ == "__main__":
             editor = instance.get_editor()
 
         with instance.begin_frame():
-            kismet_system_library = editor.get_unreal_object(uclass="UKismetSystemLibrary")
             level_editor_subsystem = editor.unreal_service.get_editor_subsystem(uclass="ULevelEditorSubsystem")
             unreal_editor_subsystem = editor.unreal_service.get_editor_subsystem(uclass="UUnrealEditorSubsystem")
         with instance.end_frame():
@@ -101,7 +103,7 @@ if __name__ == "__main__":
             # get task with default values
             task = merge_tasks(tasks=[default_task, raw_task])
 
-            spear.log(f"Task:")
+            spear.log("Task:")
             print_task(task=task, raw_task=raw_task, prefix="    ")
 
             # optionally load a map if it is specified and it is different from current map.
@@ -113,11 +115,11 @@ if __name__ == "__main__":
                 with instance.begin_frame():
                     pass
                 with instance.end_frame():
-                    editor.invalidate() # need to call invalidate() before calling OpenLevel()
-                    level_editor_subsystem.LoadLevel(AssetPath=map_path)
+                    with editor.invalidate():
+                        level_editor_subsystem.LoadLevel(AssetPath=map_path)
 
-                # Calling LoadLevel invalidates the old editor object, so get a new one here. This call will block
-                # until the new editor object is ready.
+                # Calling LoadLevel destroys the old editor world, so get the editor object again here to bind it
+                # to the new editor world. This call will block until the new editor world is ready.
 
                 if "wait_for_engine_idle" in task and not task["wait_for_engine_idle"]:
                     editor = instance.get_editor(wait_for_engine_idle=False)
@@ -127,7 +129,7 @@ if __name__ == "__main__":
                 # make sure the requested map was actually loaded.
                 with instance.begin_frame():
                     editor_world = unreal_editor_subsystem.GetEditorWorld()
-                    editor_world_name = kismet_system_library.GetObjectName(Object=editor_world)
+                    editor_world_name = editor.cdo.UKismetSystemLibrary.GetObjectName(Object=editor_world)
                 with instance.end_frame():
                     pass
 
@@ -139,28 +141,25 @@ if __name__ == "__main__":
             if "script" in task:
                 script = task["script"]
 
-            if "args" in task:
-                args_string = task["args"]
-            else:
-                args_string = ""
+                if "args" in task:
+                    args_string = task["args"]
+                else:
+                    args_string = ""
 
-            if "across_frames" in task:
-                assert "script" in task
-                across_frames = task["across_frames"]
-            else:
-                across_frames = False
+                if "across_frames" in task:
+                    across_frames = task["across_frames"]
+                else:
+                    across_frames = False
 
-            if "script" in task:
                 if across_frames:
-                    with instance.begin_frame():
-                        editor.python_service.execute_file_across_frames(file=script, args_string=args_string, execution_scope="Private")
-                    with instance.end_frame():
-                        pass
+                    editor.python_service.execute_file_across_frames(file=script, args_string=args_string, execution_scope="Private")
                 else:
                     with instance.begin_frame():
                         editor.python_service.execute_file(file=script, args_string=args_string, execution_scope="Private")
                     with instance.end_frame():
                         pass
+            else:
+                assert "across_frames" not in task
 
         # Give the editor a bit of extra time before shutting down to prevent data races with the PakPlatformFile
         # system, which can cause the editor to hang after iterating over scenes.

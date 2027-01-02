@@ -5,12 +5,12 @@
 
 #pragma once
 
-#include <Containers/Array.h>                // TArray
-#include <Containers/ArrayView.h>            // MakeArrayView
+#include <Containers/Array.h>     // TArray
+#include <Containers/ArrayView.h> // MakeArrayView
 #include <Kismet/BlueprintFunctionLibrary.h>
-#include <LandscapeSubsystem.h>              // ULandscapeSubsystem
-#include <Math/Vector.h>                     // FVector
-#include <UObject/ObjectMacros.h>            // GENERATED_BODY, UCLASS, UFUNCTION
+#include <LandscapeSubsystem.h>   // ULandscapeSubsystem
+#include <Math/Vector.h>          // FVector
+#include <UObject/ObjectMacros.h> // GENERATED_BODY, UCLASS, UFUNCTION
 
 #include "SpCore/Assert.h"
 

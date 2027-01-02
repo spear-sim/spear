@@ -7,18 +7,10 @@
 
 #include <stdint.h> // uint16_t
 
+#include <chrono> // std::chrono::duration, std::chrono::steady_clock, std::chrono::time_point
 #include <limits> // std::numeric_limits
 #include <memory> // std::unique_ptr
-
-#include <boost/predef.h> // BOOST_OS_LINUX, BOOST_OS_MACOS
-
-#if BOOST_OS_MACOS || BOOST_OS_LINUX
-    #include <fcntl.h>      // FD_CLOEXEC, F_GETFD, F_SETFD, fcntl
-    #include <netinet/in.h> // AF_INET, ntohs, sockaddr_in
-    #include <sys/socket.h> // getsockname, sockaddr, socklen_t
-    #include <sys/stat.h>   // S_ISSOCK, fstat, stat
-    #include <unistd.h>     // _SC_OPEN_MAX, sysconf
-#endif
+#include <thread> // std::this_thread::sleep_for
 
 #include "SpCore/Config.h"
 
@@ -31,7 +23,7 @@ public:
     RpcService()
     {
         SP_LOG_CURRENT_FUNCTION();
-        SP_LOG("    Creating RPC server...");
+        SP_LOG("Creating RPC server...");
 
         // Create RPC server, allocate port, but don't launch yet. We defer launching the server until the
         // first beginFrame() to give all other services a chance to bind their entry points. As long as all
@@ -39,32 +31,48 @@ public:
         // services will be available as soon as an RPC client connects.
 
         int rpc_server_port = 30000;
+        double create_rpc_server_max_time_seconds   = 30.0;
+        double create_rpc_server_sleep_time_seconds = 1.0;
         if (Config::isInitialized()) {
             rpc_server_port = Config::get<int>("SP_SERVICES.RPC_SERVICE.RPC_SERVER_PORT");
+            create_rpc_server_max_time_seconds = Config::get<double>("SP_SERVICES.RPC_SERVICE.CREATE_RPC_SERVER_MAX_TIME_SECONDS");
+            create_rpc_server_sleep_time_seconds = Config::get<double>("SP_SERVICES.RPC_SERVICE.CREATE_RPC_SERVER_SLEEP_TIME_SECONDS");
         }
 
         SP_ASSERT(rpc_server_port >= 0 && rpc_server_port <= std::numeric_limits<uint16_t>::max());
+        SP_ASSERT(create_rpc_server_max_time_seconds >= 0.0);
+        SP_ASSERT(create_rpc_server_sleep_time_seconds > 0.0);
 
-        try {
-            rpc_server_ = std::make_unique<RpcServer>(static_cast<uint16_t>(rpc_server_port));
-            SP_ASSERT(rpc_server_);
-            preventChildProcessFromInheritingPortFileDescriptor(rpc_server_port);
-        } catch (...) {
+        // If the port is already in use, we retry until it becomes available. This is useful when switching projects
+        // in the Unreal Editor, because the editor launches the new project in FUnrealEdMisc::OnExit(), which is called
+        // before the old project releases the port in SpServices::enginePreExitHandler().
+
+        std::chrono::time_point<std::chrono::steady_clock> start_time = std::chrono::steady_clock::now();
+        std::chrono::duration<double> sleep_time(create_rpc_server_sleep_time_seconds);
+
+        SP_LOG("Attempting to create an RPC server on port ", rpc_server_port, " for up to ", create_rpc_server_max_time_seconds, " seconds, retrying every ", create_rpc_server_sleep_time_seconds, " seconds...");
+
+        bool success = tryCreateRpcServer(rpc_server_port);
+        double elapsed_time_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start_time).count();
+        while (!success && elapsed_time_seconds < create_rpc_server_max_time_seconds) {
+            std::this_thread::sleep_for(sleep_time);
+            success = tryCreateRpcServer(rpc_server_port);
+            elapsed_time_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start_time).count();
+        }
+
+        if (!success) {
             SP_LOG("    ERROR: Couldn't create an RPC server. The Unreal Editor might be open already, or there might be another SPEAR executable running in the background. Close the Unreal Editor and other SPEAR executables, or change SP_SERVICES.RPC_SERVICE.RPC_SERVER_PORT to a different unused port, and try launching again.");
             SP_ASSERT(false);
         }
+
+        SP_LOG("Finished waiting to create an RPC server, which succeeded after ", elapsed_time_seconds, " seconds.");
     }
 
     ~RpcService() override
     {
         SP_LOG_CURRENT_FUNCTION();
-        SP_LOG("    Destroying RPC server...");
+        SP_LOG("Destroying RPC server...");
 
-        // Destroy the RPC server. This should be done before destroying our other services. Otherwise, the
-        // RPC server might attempt to call a service's entry points after the service has been destroyed.
-        // Many of our services bind entry points that capture a pointer back to the service itself, so we
-        // need to make sure that these entry points are not called after the services that bound them have
-        // been destroyed.
         SP_ASSERT(rpc_server_);
         rpc_server_->closeSessions();
         rpc_server_->stop();
@@ -83,60 +91,22 @@ protected:
         // Launch RPC server.
         if (!initialized_) {
             SP_LOG_CURRENT_FUNCTION();
-            SP_LOG("    Launching RPC server...");
+            SP_LOG("Launching RPC server...");
             rpc_server_->asyncRun();
             initialized_ = true;
         }
     }
 
 private:
-    void preventChildProcessFromInheritingPortFileDescriptor(int port)
+    bool tryCreateRpcServer(int rpc_server_port)
     {
-        // rpclib opens its listening socket without FD_CLOEXEC, so if this process later spawns a child
-        // via posix_spawn/fork+exec (e.g., Unreal Editor's "Switch Project" flow spawns a new editor
-        // process while this one is still alive), the child inherits a live duplicate of our socket, and
-        // the OS keeps the port bound even after we shut down cleanly. Find the fd bound to our port and
-        // mark only that one close-on-exec.
-        #if BOOST_OS_MACOS || BOOST_OS_LINUX
-            long max_fd = sysconf(_SC_OPEN_MAX);
-            SP_LOG("    sysconf reports the maximum file descriptor ID is ", max_fd, ".");
-            SP_ASSERT(max_fd > 0 && max_fd <= 2*1000*1000); // largest value observed on Linux was roughly 1,000,000
-            SP_LOG("    Attempting to find file descriptor that matches port ", port, ", searching IDs [3, ", max_fd, "]...");
-
-            bool found = false;
-            for (int fd = 3; fd < max_fd; fd++) {
-                struct stat statbuf;
-                if (fstat(fd, &statbuf) != 0 || !S_ISSOCK(statbuf.st_mode)) {
-                    continue;
-                }
-
-                struct sockaddr_in addr;
-                socklen_t addr_len = sizeof(addr);
-                if (getsockname(fd, reinterpret_cast<struct sockaddr*>(&addr), &addr_len) != 0) {
-                    continue;
-                }
-
-                if (addr.sin_family == AF_INET && ntohs(addr.sin_port) == static_cast<uint16_t>(port)) {
-                    SP_LOG("    Found file descriptor ", fd, ".");
-                    found = true;
-
-                    int flags = fcntl(fd, F_GETFD);
-                    if (flags != -1 && !(flags & FD_CLOEXEC)) {
-                        SP_LOG("    Setting FD_CLOEXEC flag on file descriptor ", fd, ".");
-                        fcntl(fd, F_SETFD, flags | FD_CLOEXEC);
-                    } else {
-                        SP_LOG("    File descriptor ", fd, " already has FD_CLOEXEC flag set.");
-                    }
-
-                    break; // found our listening socket; nothing else to check
-                }
-            }
-
-            if (!found) {
-                SP_LOG("    Couldn't find file descriptor.");
-                SP_ASSERT(false);
-            }
-        #endif
+        try {
+            rpc_server_ = std::make_unique<RpcServer>(static_cast<uint16_t>(rpc_server_port));
+            SP_ASSERT(rpc_server_);
+            return true;
+        } catch (...) {
+            return false;
+        }
     }
 
     bool initialized_ = false;

@@ -48,7 +48,10 @@ public:
         // will be duplicated by default. Each message will get printed once internally by SP_LOG and then
         // again by an internal Linux-only printf() statement in Unreal. In order to avoid this duplication
         // on Linux, a user must pass -nostdout. We include this command-line argument by default on all
-        // platforms in default_config.spear.yaml, but it only has an effect on Linux.
+        // platforms in default_config.spear.yaml, but it only has an effect on Linux. Similarly, on macOS and
+        // Linux, Unreal's FOutputDeviceDebug echoes every message to the terminal (via NSLog(...) on macOS
+        // and via stderr on Linux), so we also pass -nodebugoutput by default on these platforms. On Windows,
+        // FOutputDeviceDebug writes to an attached debugger via OutputDebugString(...), so we leave it enabled.
         //
         // Because we print all non-SPEAR-originating Unreal messages to stdout by default in this Serialize(...)
         // function, it means there is no reason for a user to pass in -stdout (or -fullstdoutlogoutput),
@@ -122,11 +125,11 @@ public:
         messages_.push_back(message_str);
     }
 
-    OutputLogMessages flush()
+    SpOutputLogMessages flush()
     {
         std::lock_guard<std::mutex> lock(mutex_);
 
-        OutputLogMessages output_log_messages;
+        SpOutputLogMessages output_log_messages;
         output_log_messages.messages_ = Std::toVector<std::string>(messages_);
         output_log_messages.num_evicted_ = num_evicted_;
 
@@ -150,8 +153,9 @@ void OutputLog::requestInitialize()
     SP_ASSERT(!g_std_output_device);
     SP_ASSERT(!g_buffered_output_device);
 
-    SP_LOG("    Initializing StdOutputDevice...");
+    SP_LOG("Initializing StdOutputDevice...");
     g_std_output_device = std::make_unique<StdOutputDevice>();
+    SP_ASSERT(g_std_output_device);
     GLog->AddOutputDevice(g_std_output_device.get());
 
     bool enable_buffered_output_device = true;
@@ -164,8 +168,9 @@ void OutputLog::requestInitialize()
 
     if (enable_buffered_output_device) {
         SP_ASSERT(buffered_output_device_num_messages > 0);
-        SP_LOG("    Initializing BufferedOutputDevice...");
+        SP_LOG("Initializing BufferedOutputDevice...");
         g_buffered_output_device = std::make_unique<BufferedOutputDevice>(buffered_output_device_num_messages);
+        SP_ASSERT(g_buffered_output_device);
         GLog->AddOutputDevice(g_buffered_output_device.get());
     }
 }
@@ -173,23 +178,23 @@ void OutputLog::requestInitialize()
 void OutputLog::terminate()
 {
     if (g_buffered_output_device) {
-        SP_LOG("    Terminating BufferedOutputDevice...");
+        SP_LOG("Terminating BufferedOutputDevice...");
         GLog->RemoveOutputDevice(g_buffered_output_device.get());
         g_buffered_output_device = nullptr;
     }
 
     if (g_std_output_device) {
-        SP_LOG("    Terminating StdOutputDevice...");
+        SP_LOG("Terminating StdOutputDevice...");
         GLog->RemoveOutputDevice(g_std_output_device.get());
         g_std_output_device = nullptr;
     }
 }
 
-OutputLogMessages OutputLog::flush()
+SpOutputLogMessages OutputLog::flush()
 {
     if (g_buffered_output_device != nullptr) {
         return g_buffered_output_device->flush();
     } else {
-        return OutputLogMessages();
+        return SpOutputLogMessages();
     }
 }

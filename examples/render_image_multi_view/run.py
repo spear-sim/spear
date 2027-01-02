@@ -1,14 +1,17 @@
+#
+# Copyright (c) 2025 The SPEAR Development Team. Licensed under the MIT License <http://opensource.org/licenses/MIT>.
+# Copyright (c) 2022 Intel. Licensed under the MIT License <http://opensource.org/licenses/MIT>.
+#
+
 # Before running this file, rename user_config.yaml.example -> user_config.yaml and modify it with appropriate paths for your system.
 
 # Before running this example, you should have a good understanding of the example in render_image/run.py
 
-import cv2
 import imageio_ffmpeg
-import math
 import numpy as np
 import os
+import shutil
 import spear
-import subprocess
 
 
 num_frames = 300
@@ -22,22 +25,25 @@ camera_rotator = {"Pitch": -20.0, "Yaw": 20.0, "Roll": 0.0}
 frame_rate = 30
 crf = 23
 
-rotator = {"Pitch": 0.0, "Yaw": 20.0, "Roll": 0.0}
+trajectory_rotator = {"Pitch": 0.0, "Yaw": 20.0, "Roll": 0.0}
 p_world_init = spear.math.to_numpy_array_from_spear_vector(spear_vector=camera_location, as_matrix=True)
-R_world_from_actor = spear.math.to_numpy_matrix_from_spear_rotator(spear_rotator=rotator, as_matrix=True)
+R_world_from_actor = spear.math.to_numpy_matrix_from_spear_rotator(spear_rotator=trajectory_rotator, as_matrix=True)
 
 
 if __name__ == "__main__":
 
     # create instance
-    config = spear.get_config(user_config_files=[os.path.realpath(os.path.join(os.path.dirname(__file__), "user_config.yaml"))])
+    config = spear.get_config(user_config_files=[spear.path.realpath(os.path.dirname(__file__), "user_config.yaml")])
     spear.configure_system(config=config)
     instance = spear.Instance(config=config)
     game = instance.get_game()
 
-    images_dir = os.path.join(os.path.dirname(os.path.realpath(__file__)), "images")
-    if not os.path.exists(images_dir):
-        os.makedirs(images_dir)
+    # create output dir
+    images_dir = spear.path.realpath(os.path.dirname(__file__), "images")
+    if os.path.exists(images_dir):
+        spear.log("Directory exists, removing: ", images_dir)
+        shutil.rmtree(images_dir, ignore_errors=True)
+    os.makedirs(images_dir, exist_ok=True)
 
     # initialize actors and components
     with instance.begin_frame():
@@ -70,14 +76,8 @@ if __name__ == "__main__":
     with instance.end_frame():
         pass
 
-    # let temporal anti-aliasing etc accumulate additional information across multiple frames, and inserting
-    # an extra frame or two can fix occasional render-to-texture initialization issues (advances a minimum of
-    # 4 frames)
+    # waits for the engine to be completely idle, advances a minimum of 4 frames, recommended after spawning a camera sensor
     game.async_loading_service.wait_for_engine_idle()
-
-    # let temporal anti-aliasing etc accumulate additional information across multiple frames, and
-    # inserting an extra frame or two can fix occasional render-to-texture initialization issues
-    instance.step(num_frames=45)
 
     for f in range(num_frames):
         with instance.begin_frame():
@@ -92,18 +92,17 @@ if __name__ == "__main__":
             bp_multi_view_camera_sensor.K2_SetActorLocation(NewLocation=spear.math.to_spear_vector_from_numpy_array(numpy_array=p_world))
 
         with instance.end_frame():
-            canvas = np.zeros((component_height*num_rows, component_width*num_cols, 4), dtype=np.uint8)
+            canvas = np.zeros((component_height*num_rows, component_width*num_cols, 3), dtype=np.uint8)
             for c, component_name in enumerate(component_names):
                 component = components[component_name]
-                i = int(c % num_cols)
-                j = int(c / num_cols)
+                i = c % num_cols
+                j = c // num_cols
                 data_bundle = component.read_pixels()
-                data = data_bundle["arrays"]["data"]
+                data = data_bundle["arrays"]["data"][:,:,[0,1,2]] # native BGR (drop alpha)
                 canvas[component_height*j : component_height*(j+1), component_width*i : component_width*(i+1)] = data
 
-        image_file = os.path.join(images_dir, f"{f:04}.png")
-        spear.log("Saving image: ", image_file)
-        cv2.imwrite(image_file, canvas)
+        image_file = spear.path.realpath(images_dir, f"{f:04}.png")
+        spear.image.save_image(image=canvas, image_file=image_file)
 
     with instance.begin_frame():
         pass
@@ -117,19 +116,18 @@ if __name__ == "__main__":
     # Combine the rendered images into a video. We call the ffmpeg binary bundled with the imageio-ffmpeg package, so
     # no system ffmpeg installation is required. The images are named by their zero-padded frame index, which ffmpeg
     # reads as a numbered sequence.
-    video_file = os.path.join(os.path.dirname(os.path.realpath(__file__)), "video.mp4")
+    video_file = spear.path.realpath(os.path.dirname(__file__), "video.mp4")
     ffmpeg_executable = imageio_ffmpeg.get_ffmpeg_exe()
     cmd = [
         ffmpeg_executable, "-y", "-loglevel", "warning",
         "-framerate", str(frame_rate),
         "-start_number", "0",
-        "-i", os.path.join(images_dir, "%04d.png"),
+        "-i", spear.path.realpath(images_dir, "%04d.png"),
         "-c:v", "libx264",
         "-crf", str(crf),
         "-pix_fmt", "yuv420p",
         video_file]
     spear.log("Writing video file: ", video_file)
-    spear.log("Executing: ", " ".join(cmd))
-    subprocess.run(cmd, check=True)
+    spear.tools.run_cmd(cmd=cmd)
 
     spear.log("Done.")

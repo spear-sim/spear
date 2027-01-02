@@ -9,6 +9,7 @@
 
 #include <GameFramework/SpectatorPawn.h>
 #include <UObject/ObjectMacros.h> // GENERATED_BODY, UCLASS, UPROPERTY
+#include <UObject/ObjectPtr.h>    // TObjectPtr
 
 #include "SpCore/Boost.h"
 
@@ -23,7 +24,7 @@ class ASpSpectatorPawn : public ASpectatorPawn
     GENERATED_BODY()
 public:
     ASpSpectatorPawn();
-    ~ASpSpectatorPawn() = default;
+    ~ASpSpectatorPawn() override;
 
     // ASpectatorPawn interface
     void BeginPlay() override;
@@ -31,13 +32,13 @@ public:
 
 private:
     UPROPERTY(VisibleAnywhere, Category="SPEAR")
-    USpStableNameComponent* SpStableNameComponent = nullptr;
+    TObjectPtr<USpStableNameComponent> SpStableNameComponent = nullptr;
 
     UPROPERTY(VisibleAnywhere, Category="SPEAR")
-    USpectatorPawnMovement* SpectatorPawnMovement = nullptr;
+    TObjectPtr<USpectatorPawnMovement> SpectatorPawnMovement = nullptr;
 
     boost::circular_buffer<double> previous_time_deltas_;
     std::chrono::time_point<std::chrono::high_resolution_clock> previous_time_point_;
-    bool previous_is_benchmarking_ = false;
+    bool previous_benchmarking_ = false;
     float previous_max_speed_ = -1.0f;
 };

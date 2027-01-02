@@ -13,9 +13,11 @@ import time
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--pipeline-dir", required=True)
-parser.add_argument("--user-config-files", nargs="*", default=[])
+parser.add_argument("--config-files", nargs="*", default=[])
 parser.add_argument("--view-selection-mode", default="proportional")
 args = parser.parse_args()
+
+assert os.path.exists(args.pipeline_dir)
 
 # "proportional" selects a view at each location by sampling proportionally to the number of segments it sees;
 # "argmax" (useful for debugging) deterministically selects the view that sees the most segments.
@@ -39,7 +41,8 @@ max_pitch_degrees = 30.0
 camera_resolution = 256
 camera_fov_degrees = 90.0
 
-# The golden ratio, used to spread the candidate views' azimuths evenly around the sphere (see get_candidate_view_rotations).
+# The golden ratio, used to spread the candidate views' azimuths evenly around the sphere (see
+# get_candidate_view_rotations).
 golden_ratio = (1.0 + np.sqrt(5.0))/2.0
 
 
@@ -47,9 +50,9 @@ def process_scene():
 
     # Read the planned paths computed by generate_free_space_paths.py. Each path is a sequence of points sampled
     # uniformly in time along it, with the corresponding normalized times in [0, 1].
-    free_space_paths_file = os.path.realpath(os.path.join(args.pipeline_dir, "free_space_paths", "free_space_paths.h5"))
-    assert os.path.exists(free_space_paths_file)
+    free_space_paths_file = spear.path.realpath(args.pipeline_dir, "free_space_paths", "free_space_paths.h5")
     spear.log("Reading free-space paths file: ", free_space_paths_file)
+    assert os.path.exists(free_space_paths_file)
     with h5py.File(free_space_paths_file, "r") as f:
         path_points = f["path_points"][:]
         path_point_times = f["path_point_times"][:]
@@ -58,15 +61,15 @@ def process_scene():
     candidate_view_rotations = get_candidate_view_rotations()
 
     # Launch SPEAR and get the game-scoped services. The user-provided config files specify how to launch the game
-    # offscreen and which scene to open (the scene must be the one this export directory was generated from).
-    config = spear.get_config(user_config_files=[ os.path.realpath(user_config_file) for user_config_file in args.user_config_files ])
+    # offscreen and which scene to open (the scene must be the one this pipeline directory was generated from).
+    config = spear.get_config(user_config_files=[ spear.path.realpath(config_file) for config_file in args.config_files ])
     spear.configure_system(config=config)
     instance = spear.Instance(config=config)
     game = instance.get_game()
 
     # Spawn a camera sensor and configure its segmentation capture component (a square perspective render at our
     # resolution and field of view). The segmentation service must be initialized before the component so that the
-    # rendered object-ids pass contains valid per-component-material segment ids.
+    # rendered proxy IDs pass contains valid per-component-material segment ids.
     with instance.begin_frame():
 
         # The default behavior of SegmentationService is to automatically update its internal segmentation book-keeping
@@ -78,7 +81,7 @@ def process_scene():
 
         camera_sensor_uclass = game.unreal_service.load_class(uclass="AActor", name="/SpContent/Blueprints/BP_CameraSensor.BP_CameraSensor_C")
         camera_sensor = game.unreal_service.spawn_actor(uclass=camera_sensor_uclass)
-        segmentation_component = game.unreal_service.get_component_by_name(actor=camera_sensor, component_name="DefaultSceneRoot.sp_object_ids_uint8_", uclass="USpSceneCaptureComponent2D")
+        segmentation_component = game.unreal_service.get_component_by_name(actor=camera_sensor, component_name="DefaultSceneRoot.sp_proxy_ids_uint8", uclass="USpSceneCaptureComponent2D")
         segmentation_component.Width = camera_resolution
         segmentation_component.Height = camera_resolution
         segmentation_component.ProjectionType = "Perspective"
@@ -106,7 +109,7 @@ def process_scene():
             location = locations[location_index]
 
             # Render each candidate view from this location and count the number of distinct segments it sees (a
-            # segment is a component-material pair; each is a distinct nonzero id in the rendered object-ids pass).
+            # segment is a component-material pair; each is a distinct nonzero id in the rendered proxy IDs pass).
             num_segments = np.zeros(num_candidate_views)
             render_start_time = time.time()
             for view_index in range(num_candidate_views):
@@ -116,8 +119,8 @@ def process_scene():
                         NewRotation=spear.math.to_spear_rotator_from_numpy_matrix(numpy_matrix=candidate_view_rotations[view_index]),
                         bSweep=False, bTeleport=True)
                 with instance.end_frame():
-                    object_ids_bgra_uint8_image = segmentation_component.read_pixels()["arrays"]["data"]
-                    raw_id_image = spear.rendering.get_object_ids_bgra_uint8_as_uint32(object_ids_bgra_uint8=object_ids_bgra_uint8_image)
+                    proxy_ids_bgra_uint8_image = segmentation_component.read_pixels()["arrays"]["data"]
+                    raw_id_image = spear.image.get_proxy_ids_bgra_uint8_as_uint32(proxy_ids_bgra_uint8=proxy_ids_bgra_uint8_image)
                     num_segments[view_index] = np.count_nonzero(np.unique(raw_id_image))
 
             # The rate at which we rendered the candidate views (one rendered frame each), for basic throughput info.
@@ -155,18 +158,18 @@ def process_scene():
         game.segmentation_service.terminate()
     instance.close()
 
-    # Save the chosen camera keyframes for each path as a normalized time and a camera-to-world rotation matrix per location. Each rotation
-    # matrix maps points (as column vectors) from camera space to world space, following the Unreal convention that
-    # the camera's +X is its look direction, +Y is its right direction, and +Z is its up direction (so the matrix's
-    # columns are those three directions in world space). The camera position at each location is recoverable from
-    # the path itself at the corresponding normalized time.
-    free_space_dir = os.path.realpath(os.path.join(args.pipeline_dir, "free_space_camera_keyframes"))
-    free_space_camera_keyframes_file = os.path.realpath(os.path.join(free_space_dir, "free_space_camera_keyframes.h5"))
+    # Save the chosen camera keyframes for each path as a normalized time and a camera-to-world rotation matrix per
+    # location. Each rotation matrix maps points (as column vectors) from camera space to world space, following the
+    # Unreal convention that the camera's +X is its look direction, +Y is its right direction, and +Z is its up
+    # direction (so the matrix's columns are those three directions in world space). The camera position at each
+    # location is recoverable from the path itself at the corresponding normalized time.
+    free_space_dir = spear.path.realpath(args.pipeline_dir, "free_space_camera_keyframes")
+    free_space_camera_keyframes_file = spear.path.realpath(free_space_dir, "free_space_camera_keyframes.h5")
     spear.log("Writing free-space camera keyframes file: ", free_space_camera_keyframes_file)
     os.makedirs(free_space_dir, exist_ok=True)
     with h5py.File(free_space_camera_keyframes_file, "w") as f:
         f.create_dataset("camera_keyframe_times", data=camera_keyframe_times)
-        f.create_dataset("camera_keyframe_orientations", data=camera_keyframe_rotations)
+        f.create_dataset("camera_keyframe_rotations", data=camera_keyframe_rotations)
 
     spear.log("Done.")
 

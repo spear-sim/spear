@@ -15,6 +15,8 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--pipeline-dir", required=True)
 args = parser.parse_args()
 
+assert os.path.exists(args.pipeline_dir)
+
 np.random.seed(0)
 
 # Maximum absolute roll (in degrees) added to each keyframe's camera orientation. A roll in [-max_roll_degrees,
@@ -28,18 +30,18 @@ def process_scene():
     # Read the planned paths (positions sampled uniformly in time along each path, with their normalized times) and
     # the camera keyframes (a camera-to-world rotation matrix at each of a sparse set of normalized times along each
     # path) computed by generate_free_space_paths.py and generate_free_space_camera_keyframes.py.
-    free_space_paths_file = os.path.realpath(os.path.join(args.pipeline_dir, "free_space_paths", "free_space_paths.h5"))
-    free_space_camera_keyframes_file = os.path.realpath(os.path.join(args.pipeline_dir, "free_space_camera_keyframes", "free_space_camera_keyframes.h5"))
-    assert os.path.exists(free_space_paths_file)
-    assert os.path.exists(free_space_camera_keyframes_file)
+    free_space_paths_file = spear.path.realpath(args.pipeline_dir, "free_space_paths", "free_space_paths.h5")
+    free_space_camera_keyframes_file = spear.path.realpath(args.pipeline_dir, "free_space_camera_keyframes", "free_space_camera_keyframes.h5")
     spear.log("Reading free-space paths file: ", free_space_paths_file)
+    assert os.path.exists(free_space_paths_file)
     spear.log("Reading free-space camera keyframes file: ", free_space_camera_keyframes_file)
+    assert os.path.exists(free_space_camera_keyframes_file)
     with h5py.File(free_space_paths_file, "r") as f:
         path_points = f["path_points"][:]
         path_point_times = f["path_point_times"][:]
     with h5py.File(free_space_camera_keyframes_file, "r") as f:
         camera_keyframe_times = f["camera_keyframe_times"][:]
-        camera_keyframe_rotations = f["camera_keyframe_orientations"][:]
+        camera_keyframe_rotations = f["camera_keyframe_rotations"][:]
     assert path_points.shape[0] == camera_keyframe_rotations.shape[0]
 
     num_keyframes = camera_keyframe_rotations.shape[1]
@@ -51,7 +53,7 @@ def process_scene():
     # are rotations (not free vectors) and is smooth -- continuous in both angular velocity and acceleration -- rather
     # than the piecewise-constant angular velocity of spherical linear interpolation, which would change the camera's
     # rotation rate abruptly at each keyframe.
-    camera_rotations = []
+    camera_path_rotations = []
     for path_index in range(path_points.shape[0]):
 
         # Apply a random roll about each keyframe's look (+X) direction. Composing each keyframe rotation on the right
@@ -62,23 +64,23 @@ def process_scene():
         # Interpolate the keyframe rotations to the path sample times with a cubic rotation spline. The keyframe times
         # span the whole path from 0 to 1, so every sample time lies within the interpolation range.
         interpolated_rotations = scipy.spatial.transform.RotationSpline(camera_keyframe_times[path_index], keyframe_rotations)(path_point_times[path_index])
-        camera_rotations.append(interpolated_rotations.as_matrix())
+        camera_path_rotations.append(interpolated_rotations.as_matrix())
 
-    camera_rotations = np.array(camera_rotations)
+    camera_path_rotations = np.array(camera_path_rotations)
 
     # Save each camera path ready to visualize and render: the position and camera-to-world rotation matrix at each
     # sample, along with the sample's normalized time. The positions and times are the planned path's; the rotations
     # are the interpolated camera orientations. Each rotation matrix maps points (as column vectors) from camera space
     # to world space, following the Unreal convention that the camera's +X is its look direction, +Y its right, and
     # +Z its up (so the matrix's columns are those three directions in world space).
-    free_space_dir = os.path.realpath(os.path.join(args.pipeline_dir, "free_space_camera_paths"))
-    free_space_camera_paths_file = os.path.realpath(os.path.join(free_space_dir, "free_space_camera_paths.h5"))
+    free_space_dir = spear.path.realpath(args.pipeline_dir, "free_space_camera_paths")
+    free_space_camera_paths_file = spear.path.realpath(free_space_dir, "free_space_camera_paths.h5")
     spear.log("Writing free-space camera paths file: ", free_space_camera_paths_file)
     os.makedirs(free_space_dir, exist_ok=True)
     with h5py.File(free_space_camera_paths_file, "w") as f:
         f.create_dataset("camera_path_times", data=path_point_times)
         f.create_dataset("camera_path_positions", data=path_points)
-        f.create_dataset("camera_path_orientations", data=camera_rotations)
+        f.create_dataset("camera_path_rotations", data=camera_path_rotations)
 
     spear.log("Done.")
 

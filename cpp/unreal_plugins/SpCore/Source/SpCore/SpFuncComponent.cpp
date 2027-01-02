@@ -18,16 +18,10 @@
 #include "SpCore/Std.h"
 #include "SpCore/Unreal.h"
 
-void USpFuncComponent::OnComponentCreated()
+void USpFuncComponent::PostInitProperties()
 {
-    UActorComponent::OnComponentCreated();
-    SpFuncComponentPtr = Unreal::toFString(Std::toStringFromPtr(this));
-}
-
-void USpFuncComponent::PostLoad()
-{
-    UActorComponent::PostLoad();
-    SpFuncComponentPtr = Unreal::toFString(Std::toStringFromPtr(this));
+    USceneComponent::PostInitProperties();
+    SpFuncComponentPtr = Unreal::toFString(Std::toStringFromPtr(this)); // PostInitProperties() can be called off the game thread, so we can't call UnrealUtils::toStringFromPtr(...)
 }
 
 void USpFuncComponent::BeginPlay()
@@ -80,7 +74,7 @@ std::map<std::string, SpArraySharedMemoryView> USpFuncComponent::getSharedMemory
     return shared_memory_views_;
 }
 
-SpFuncDataBundle USpFuncComponent::callFunc(const std::string& func_name, SpFuncDataBundle& args) const
+SpFuncDataBundle USpFuncComponent::callFunc(const std::string& func_name, SpFuncDataBundle& args)
 {
     return funcs_.call(func_name, args);
 }

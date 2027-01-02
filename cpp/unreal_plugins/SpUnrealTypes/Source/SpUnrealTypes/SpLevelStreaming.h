@@ -5,9 +5,12 @@
 
 #pragma once
 
+#include <Containers/UnrealString.h> // FString
+#include <Engine/Level.h>
 #include <Engine/LevelStreaming.h>
 #include <Kismet/BlueprintFunctionLibrary.h>
-#include <UObject/ObjectMacros.h> // GENERATED_BODY, UCLASS, UFUNCTION
+#include <UObject/ObjectMacros.h>    // GENERATED_BODY, UCLASS, UFUNCTION
+#include <UObject/Package.h>
 
 #include "SpCore/Assert.h"
 
@@ -26,9 +29,49 @@ public:
     }
 
     UFUNCTION(BlueprintCallable, Category="SPEAR")
+    static bool ShouldBeLoaded(ULevelStreaming* LevelStreaming)
+    {
+        SP_ASSERT(LevelStreaming);
+        return LevelStreaming->ShouldBeLoaded();
+    }
+
+    UFUNCTION(BlueprintCallable, Category="SPEAR")
     static bool ShouldBeVisible(ULevelStreaming* LevelStreaming)
     {
         SP_ASSERT(LevelStreaming);
         return LevelStreaming->ShouldBeVisible();
+    }
+
+    UFUNCTION(BlueprintCallable, Category="SPEAR")
+    static bool IsLevelLoaded(ULevelStreaming* LevelStreaming)
+    {
+        SP_ASSERT(LevelStreaming);
+        return LevelStreaming->IsLevelLoaded();
+    }
+
+    UFUNCTION(BlueprintCallable, Category="SPEAR")
+    static bool IsLevelVisible(ULevelStreaming* LevelStreaming)
+    {
+        SP_ASSERT(LevelStreaming);
+        return LevelStreaming->IsLevelVisible();
+    }
+
+    UFUNCTION(BlueprintCallable, Category="SPEAR")
+    static FString GetWorldAssetPackageName(ULevelStreaming* LevelStreaming)
+    {
+        SP_ASSERT(LevelStreaming);
+        return LevelStreaming->GetWorldAssetPackageName();
+    }
+
+    // Returns an empty string if the level isn't loaded.
+    UFUNCTION(BlueprintCallable, Category="SPEAR")
+    static FString GetLoadedLevelPackageName(ULevelStreaming* LevelStreaming)
+    {
+        SP_ASSERT(LevelStreaming);
+        ULevel* level = LevelStreaming->GetLoadedLevel();
+        if (!level) {
+            return FString();
+        }
+        return level->GetPackage()->GetName();
     }
 };

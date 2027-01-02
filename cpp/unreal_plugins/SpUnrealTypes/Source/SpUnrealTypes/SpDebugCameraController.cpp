@@ -29,6 +29,8 @@ ASpDebugCameraController::~ASpDebugCameraController()
 
 void ASpDebugCameraController::PostInitializeComponents()
 {
+    SP_LOG_CURRENT_FUNCTION();
+
     // skip ADebugCameraController::PostInitializeComponents() because we don't want to initialize the default debug camera HUD
     APlayerController::PostInitializeComponents();
 

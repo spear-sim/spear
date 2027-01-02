@@ -6,6 +6,7 @@
 #include "SpCore/Config.h"
 
 #include <filesystem>
+#include <mutex> // std::lock_guard, std::recursive_mutex
 
 #include <Containers/UnrealString.h> // FString
 #include <Misc/CommandLine.h>
@@ -24,6 +25,7 @@
 //
 
 YAML::Node g_config_node;
+std::recursive_mutex g_config_mutex;
 
 void Config::requestInitialize()
 {
@@ -31,26 +33,31 @@ void Config::requestInitialize()
     FString config_file;
     if (FParse::Value(FCommandLine::Get(), Unreal::toTCharPtr("-sp-config-file="), config_file)) {
         std::string config_file_str = Unreal::toStdString(config_file);
-        SP_LOG("    Found config file via the -sp-config-file command-line argument...");
+        SP_LOG("Found config file via the -sp-config-file command-line argument...");
         initialize(config_file_str);
     }
 }
 
 void Config::initialize(const std::string& config_file)
 {
-    SP_LOG("    Initializing config system from file: ", config_file);
+    SP_LOG("Initializing config system from file: ", config_file);
+
+    std::lock_guard<std::recursive_mutex> lock(g_config_mutex);
     g_config_node = YAML::LoadFile(config_file);
     s_initialized_ = true;
 }
 
 void Config::terminate()
 {
-    SP_LOG("    Terminating config system...");
+    SP_LOG("Terminating config system...");
+
+    std::lock_guard<std::recursive_mutex> lock(g_config_mutex);
     g_config_node.reset();
     s_initialized_ = false;
 }
 
 bool Config::isInitialized()
 {
+    std::lock_guard<std::recursive_mutex> lock(g_config_mutex);
     return s_initialized_;
 }

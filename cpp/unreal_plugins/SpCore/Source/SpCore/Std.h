@@ -3,6 +3,10 @@
 // Copyright (c) 2022 Intel. Licensed under the MIT License <http://opensource.org/licenses/MIT>.
 //
 
+//
+// This header participates in SP_PLATFORM_PURE builds.
+//
+
 #pragma once
 
 #include <stddef.h> // size_t
@@ -13,6 +17,7 @@
 #include <concepts>    // std::convertible_to, std::same_as
 #include <cstdlib>     // std::strtoull
 #include <cstring>     // std::memcpy
+#include <functional>  // std::mem_fn
 #include <initializer_list>
 #include <iterator>    // std::back_inserter, std::ranges::distance
 #include <map>
@@ -21,32 +26,21 @@
                        // std::ranges::sized_range, std::ranges::size, std::views::keys, std::views::transform
 #include <set>
 #include <span>
-#include <string>      // std::equal
+#include <string>
 #include <type_traits> // std::is_empty, std::is_trivially_constructible, std::is_trivially_copyable, std::is_trivially_destructible, std::remove_cvref_t,
                        // std::underlying_type_t
 #include <utility>     // std::forward, std::make_pair, std::move, std::pair
 #include <vector>
 
-#include <boost/predef.h> // BOOST_COMP_CLANG, BOOST_COMP_MSVC, BOOST_OS_LINUX
-
-#include <HAL/Platform.h> // SPCORE_API
+#include <boost/predef.h> // BOOST_COMP_CLANG, BOOST_COMP_MSVC
 
 #include "SpCore/Assert.h"
 #include "SpCore/Boost.h"
+#include "SpCore/Platform.h"
 
 // TODO: remove platform-specific include
 #if BOOST_COMP_MSVC
     #include <format>
-#endif
-
-#if BOOST_OS_LINUX
-    #ifdef __cplusplus
-        #define SP_EXTERN_C extern "C"
-    #else
-        #define SP_EXTERN_C
-    #endif
-    SP_EXTERN_C SPCORE_API long int __isoc23_sscanf(const char *str, const char *format, ...);
-    SP_EXTERN_C SPCORE_API long int __isoc23_strtol(const char* str, char** endptr, int base);
 #endif
 
 // These operators are needed so an enum class can be used like an integer to represent bit flags. Note that operator|| and operator! are needed for SP_ASSERT
@@ -55,6 +49,19 @@
     static TEnum operator &(TEnum lhs, TEnum rhs) { return static_cast<TEnum>(static_cast<std::underlying_type_t<TEnum>>(lhs) & static_cast<std::underlying_type_t<TEnum>>(rhs)); }; \
     static bool operator ||(TEnum lhs, bool rhs)  { return static_cast<std::underlying_type_t<TEnum>>(lhs) || rhs; };                                                                \
     static bool operator !(TEnum val)             { return !static_cast<std::underlying_type_t<TEnum>>(val); };
+
+// Returns a function object that accesses member, which is a protected member of class_name, on any class_name object.
+// If member is a member variable, the function object returns a reference to it, e.g., SP_ACCESS_PROTECTED_MEMBER(USceneCaptureComponent, ViewStates)(scene_capture_component).
+// If member is a member function, the function object calls it, e.g., SP_ACCESS_PROTECTED_MEMBER(APawn, SetupPlayerInputComponent)(pawn, input_component).
+// The local Accessor class makes member public via a using-declaration, so we can form a pointer to it, whose type
+// refers to class_name rather than Accessor. So the function object only requires its first argument to point to a
+// class_name object, and member functions still dispatch virtually to the most derived override. Accessor is never
+// instantiated, and default arguments aren't available through the function object.
+#define SP_ACCESS_PROTECTED_MEMBER(class_name, member)                     \
+    ([]() -> auto {                                                        \
+        struct Accessor : public class_name { using class_name::member; }; \
+        return std::mem_fn(&Accessor::member);                             \
+    }())
 
 //
 // Helper concepts
@@ -101,11 +108,11 @@ concept CVectorValuesAreConvertibleFrom =
     CVector<TDestVector> &&
     CConvertibleFrom<typename TDestVector::value_type, TSrcValue>;
 
-template <typename TDestVector, typename TSrcVectorValues>
+template <typename TDestVector, typename TSrcVector>
 concept CVectorValuesAreConvertibleFromVector =
     CVector<TDestVector> &&
-    CVector<TSrcVectorValues> &&
-    CConvertibleFrom<typename TDestVector::value_type, typename TSrcVectorValues::value_type>;
+    CVector<TSrcVector> &&
+    CConvertibleFrom<typename TDestVector::value_type, typename TSrcVector::value_type>;
 
 //
 // Map (e.g., std::map) concepts
@@ -136,10 +143,11 @@ concept CMapKeysAreConvertibleFrom =
     CMap<TDestMap> &&
     CConvertibleFrom<typename TDestMap::key_type, TSrcKey>;
 
-template <typename TDestMap, typename TSrcVectorKeys>
+template <typename TDestMap, typename TSrcVector>
 concept CMapKeysAreConvertibleFromVector =
     CMap<TDestMap> &&
-    CConvertibleFrom<typename TDestMap::key_type, typename TSrcVectorKeys::value_type>;
+    CVector<TSrcVector> &&
+    CConvertibleFrom<typename TDestMap::key_type, typename TSrcVector::value_type>;
 
 template <typename TDestMap, typename TSrcValue>
 concept CMapValuesAreConvertibleFrom =
@@ -175,7 +183,7 @@ concept CMapKeysAndValuesAreConvertibleFromMap =
 template <typename TSet>
 concept CSet =
     std::ranges::range<TSet> &&
-    requires (TSet map) {
+    requires (TSet set) {
         typename TSet::iterator;
         typename TSet::key_type;
         typename TSet::value_type;
@@ -195,10 +203,11 @@ concept CSetKeysAreConvertibleFrom =
     CSet<TDestSet> &&
     CConvertibleFrom<typename TDestSet::key_type, TSrcKey>;
 
-template <typename TDestSet, typename TSrcVectorKeys>
+template <typename TDestSet, typename TSrcVector>
 concept CSetKeysAreConvertibleFromVector =
     CSet<TDestSet> &&
-    CConvertibleFrom<typename TDestSet::key_type, typename TSrcVectorKeys::value_type>;
+    CVector<TSrcVector> &&
+    CConvertibleFrom<typename TDestSet::key_type, typename TSrcVector::value_type>;
 
 //
 // std utility functions
@@ -239,16 +248,6 @@ public:
     static bool contains(const std::string& string, const std::string& substring)
     {
         return string.find(substring) != std::string::npos;
-    }
-
-    static bool startsWith(const std::string& string, const std::string& prefix)
-    {
-        return std::equal(prefix.begin(), prefix.end(), string.begin());
-    }
-
-    static bool endsWith(const std::string& string, const std::string& suffix)
-    {
-        return std::equal(suffix.rbegin(), suffix.rend(), string.rbegin());
     }
 
     static std::vector<std::string> tokenize(const std::string& string, const std::string& separators)
@@ -413,9 +412,9 @@ public:
         return std::ranges::find(vector, value) != vector.end();
     }
 
-    template <typename TVector, typename TValues> requires
-        CVectorValuesAreConvertibleFromVector<TVector, TValues>
-    static std::vector<bool> contains(const TVector& vector, const TValues& values)
+    template <typename TVector, typename TVectorOfValues> requires
+        CVectorValuesAreConvertibleFromVector<TVector, TVectorOfValues>
+    static std::vector<bool> contains(const TVector& vector, const TVectorOfValues& values)
     {
         return toVector<bool>(values | std::views::transform([&vector](const auto& value) { return contains(vector, value); }));
     }
@@ -487,12 +486,12 @@ public:
         return counts;
     }
 
-    template <typename TVectorKeys, typename TVectorValues> requires
-        CVector<TVectorKeys> && CVector<TVectorValues>
-    static auto zip(const TVectorKeys& keys, const TVectorValues& values)
+    template <typename TVectorOfKeys, typename TVectorOfValues> requires
+        CVector<TVectorOfKeys> && CVector<TVectorOfValues>
+    static auto zip(const TVectorOfKeys& keys, const TVectorOfValues& values)
     {
-        using TKey = typename TVectorKeys::value_type;
-        using TValue = typename TVectorValues::value_type;
+        using TKey = typename TVectorOfKeys::value_type;
+        using TValue = typename TVectorOfValues::value_type;
 
         SP_ASSERT(keys.size() == values.size());
         int num_elements = keys.size();
@@ -514,17 +513,16 @@ public:
         return map.contains(key);
     }
 
-    template <typename TMap, typename TVectorKeys> requires
-        CMapKeysAreConvertibleFromVector<TMap, TVectorKeys> &&
-        CVector<TVectorKeys>
-    static std::vector<bool> containsKeys(const TMap& map, const TVectorKeys& keys)
+    template <typename TMap, typename TVectorOfKeys> requires
+        CMapKeysAreConvertibleFromVector<TMap, TVectorOfKeys>
+    static std::vector<bool> containsKeys(const TMap& map, const TVectorOfKeys& keys)
     {
         return contains(Std::keys(map), keys); // need fully qualified Std::keys(...) because keys is a local variable
     }
 
-    template <typename TMap, typename TVectorKeys> requires
-        CMapKeysAreConvertibleFromVector<TMap, TVectorKeys>
-    static auto at(const TMap& map, const TVectorKeys& keys)
+    template <typename TMap, typename TVectorOfKeys> requires
+        CMapKeysAreConvertibleFromVector<TMap, TVectorOfKeys>
+    static auto at(const TMap& map, const TVectorOfKeys& keys)
     {
         using TValue = typename TMap::mapped_type;
 
@@ -533,10 +531,10 @@ public:
         return toVector<TValue>(keys | std::views::transform([&map](const auto& key) { return map.at(key); }));
     }
 
-    template <typename TMap, typename TVectorKeys, typename TDefaultValue> requires
-        CMapKeysAreConvertibleFromVector<TMap, TVectorKeys> &&
+    template <typename TMap, typename TVectorOfKeys, typename TDefaultValue> requires
+        CMapKeysAreConvertibleFromVector<TMap, TVectorOfKeys> &&
         CMapValuesAreConvertibleFrom<TMap, TDefaultValue>
-    static auto at(const TMap& map, const TVectorKeys& keys, const TDefaultValue& def)
+    static auto at(const TMap& map, const TVectorOfKeys& keys, const TDefaultValue& def)
     {
         // not necessarily the same as TDefaultValue, e.g., if we pass in nullptr
         using TValue = typename TMap::mapped_type;
@@ -608,10 +606,9 @@ public:
         SP_ASSERT(num_elements_removed == 1);
     }
 
-    template <typename TMap, typename TVectorKeys> requires
-        CMapKeysAreConvertibleFromVector<TMap, TVectorKeys> &&
-        CVector<TVectorKeys>
-    static void remove(TMap& map, const TVectorKeys& keys)
+    template <typename TMap, typename TVectorOfKeys> requires
+        CMapKeysAreConvertibleFromVector<TMap, TVectorOfKeys>
+    static void remove(TMap& map, const TVectorOfKeys& keys)
     {
         for (auto& key : keys) {
             remove(map, key);
@@ -672,10 +669,9 @@ public:
         set.erase(key);
     }
 
-    template <typename TSet, typename TVectorKeys> requires
-        CSetKeysAreConvertibleFromVector<TSet, TVectorKeys> &&
-        CVector<TVectorKeys>
-    static void remove(TSet& set, const TVectorKeys& keys)
+    template <typename TSet, typename TVectorOfKeys> requires
+        CSetKeysAreConvertibleFromVector<TSet, TVectorOfKeys>
+    static void remove(TSet& set, const TVectorOfKeys& keys)
     {
         for (auto& key : keys) {
             remove(set, key);

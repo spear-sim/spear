@@ -11,6 +11,12 @@ if spear.__can_import_unreal__:
     import unreal
 
 
+#
+# EngineService sits above the client and below the EntryPointCaller types (see python/spear/utils/func_utils.py). It is
+# responsible for validating frame and editor transaction state before calling entry points, but it does not perform
+# any type conversions. Args and return values are passed between the client and the EntryPointCaller types unchanged.
+#
+
 class EngineService():
     def __init__(self, client, config):
 
@@ -19,9 +25,11 @@ class EngineService():
 
         self._frame_state = None
         self._editor_transaction_state = None
+        self._is_server_local = None
         self._byte_order = None
-        self.entry_point_signature_descs = None
+        self._application_instance_key = None
 
+        self.entry_point_signature_descs = None
 
     def initialize(self):
         assert self._frame_state is None or self._frame_state == "idle" or self._frame_state == "error"
@@ -38,12 +46,18 @@ class EngineService():
         if self.entry_point_signature_descs is None:
             self.entry_point_signature_descs = self._client.get_entry_point_signature_descs()
 
+        if self._is_server_local is None:
+            self._is_server_local = self._client.is_server_local()
+
         if self._byte_order is None:
-            byte_order = self._client.call("engine_globals_service.call_sync_on_worker_thread.get_byte_order")
+            byte_order = self._client.call("engine_service.call_sync_on_worker_thread.get_byte_order")
             if byte_order == sys.byteorder:
                 self._byte_order = "native"
             else:
                 self._byte_order = byte_order
+
+        if self._application_instance_key is None:
+            self._application_instance_key = self._client.call("engine_service.call_sync_on_worker_thread.get_application_instance_key")
 
     def terminate(self):
         assert self._frame_state is not None
@@ -53,13 +67,33 @@ class EngineService():
 
 
     #
-    # Helper functions to support initializing a spear.Instance
+    # Low-level entry points that can be called before initialize() or after terminate()
     #
+
+    def ping(self):
+        return self._client.call("engine_service.call_sync_on_worker_thread.ping")
+
+    def get_current_process_id(self):
+        return self._client.call("engine_service.call_sync_on_worker_thread.get_current_process_id")
+
+    def request_exit(self, force):
+        self._client.call("engine_service.call_sync_on_worker_thread.request_exit", force)
+
+    #
+    # Helper functions to support initializing a spear.Instance and other low-level functionality in services
+    #
+
+    def is_server_local(self):
+        assert self._is_server_local is not None
+        return self._is_server_local
 
     def get_byte_order(self):
         assert self._byte_order is not None
         return self._byte_order
 
+    def get_application_instance_key(self):
+        assert self._application_instance_key is not None
+        return self._application_instance_key
 
     #
     # These functions advance the server by one or more complete frames, where each frame is an empty
@@ -121,7 +155,7 @@ class EngineService():
                 spear.log(f"ERROR: Don't know how to recover from frame state '{self._frame_state}'")
                 assert False
 
-        success = False
+        inside_critical_section = False
 
         # if we're currently in the idle state, we need to call begin_frame_impl()
         if self._frame_state == "idle":
@@ -129,14 +163,14 @@ class EngineService():
 
             # try calling begin_frame_impl()
             try:
-                success = self._begin_frame_impl()
+                inside_critical_section = self._begin_frame_impl()
             except Exception as e:
                 spear.log("Exception: ", e)
                 spear.log("ERROR: We might or might not be in a critical section, but we don't know how to get out of it from here. Giving up...")
                 self._frame_state = "error"
                 raise
 
-            if not success:
+            if not inside_critical_section:
                 spear.log("ERROR: Server error state detected when calling _begin_frame_impl(), but we do not appear to be in a critical section.")
                 self._frame_state = "error"
                 assert False
@@ -240,16 +274,16 @@ class EngineService():
         assert self._editor_transaction_state == "idle"
         self._editor_transaction_state = "request_editor_transaction"
 
-        success = False
+        inside_critical_section = False
 
         try:
-            success = self._begin_editor_transaction_impl()
+            inside_critical_section = self._begin_editor_transaction_impl()
         except Exception as e:
             spear.log("Exception: ", e)
             self._editor_transaction_state = "error"
             raise
 
-        if not success:
+        if not inside_critical_section:
             spear.log("ERROR: Server error state detected when calling _begin_editor_transaction_impl().")
             self._editor_transaction_state = "error"
             assert False
@@ -262,6 +296,8 @@ class EngineService():
             self._editor_transaction_state = "executing_editor_post_transaction"
         except Exception as e:
             spear.log("Exception: ", e)
+            spear.log("ERROR: Attempting to exit critical section by calling _end_editor_transaction_impl()...")
+            self._end_editor_transaction_impl()
             self._editor_transaction_state = "error"
             raise
 
@@ -281,7 +317,7 @@ class EngineService():
             self._editor_transaction_state = "error"
             assert False
 
-        unreal.SpEngineService.execute_editor_post_transaction()
+        unreal.SpEngineServiceUtils.execute_editor_post_transaction()
 
         assert self._editor_transaction_state == "executing_editor_post_transaction"
         self._editor_transaction_state = "idle"
@@ -354,10 +390,11 @@ class EngineService():
             spear.log(f'ERROR: self._frame_state == "{self._frame_state}"')
 
             if self._frame_state == "executing_frame":
-                spear.log("ERROR: Attempting to exit critical section by calling _end_frame_impl()...")
-                self._end_frame_impl()
-                self._frame_state = "error"
+                if not spear.__can_import_unreal__:
+                    spear.log("ERROR: Attempting to exit critical section by calling _end_frame_impl()...")
+                    self._end_frame_impl()
 
+            self._frame_state = "error"
             assert False
 
     def _validate_editor_transaction_state_for_worker_thread_work(self):

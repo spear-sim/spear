@@ -3,87 +3,209 @@
 // Copyright (c) 2022 Intel. Licensed under the MIT License <http://opensource.org/licenses/MIT>.
 //
 
+//
+// This header participates in SP_PLATFORM_PURE builds.
+//
+
 #pragma once
 
+#include <stddef.h> // size_t
+#include <stdint.h> // int64_t, uint8_t, uint64_t
+
 #include <map>
+#include <span>
 #include <string>
 #include <vector>
 
-#include <Delegates/IDelegateInstance.h> // FDelegateHandle
+#include "SpCore/SpTypes.h"
 
-class FProperty;
-class UClass;
-class UFunction;
-class UStruct;
-class UWorld;
+#include "SpServices/Platform.h"
+
+#if SP_PLATFORM_SERVER
+    #include <Delegates/IDelegateInstance.h> // FDelegateHandle
+#elif SP_PLATFORM_CLIENT
+    #include <nanobind/ndarray.h>
+#else
+    #error
+#endif
 
 //
-// SpFuncSignatureDesc is a helper structs for tracking the function signatures of RPC entry points.
+// This header defines types that are exchanged between the server and the client via msgpack. Each type has a server
+// definition and a mirrored client definition, and the two definitions must remain compatible with each other according
+// to the msgpack adaptors in SpServices/MsgpackAdaptors.h. We place each pair of definitions next to each other so
+// they're easier to keep in sync. If a type has the same definition on the server and the client, we define it in an
+// SP_PLATFORM_SERVER || SP_PLATFORM_CLIENT block to indicate that it is a mirrored type. Any type that is only needed
+// by one side is defined in the corresponding SP_PLATFORM_SERVER or SP_PLATFORM_CLIENT block. See SpCore/SpTypes.h for
+// lower-level mirrored types.
 //
 
-struct SpFuncSignatureDesc
-{
-    std::string name_;
-    std::vector<int> type_ids_;
-    std::vector<std::string> type_names_;
-};
+//
+// SpFuncSignatureDesc is a helper struct for tracking the function signatures of RPC entry points.
+//
+
+#if SP_PLATFORM_SERVER || SP_PLATFORM_CLIENT
+    struct SpFuncSignatureDesc
+    {
+        std::string name_;
+        std::vector<int> type_ids_;
+        std::vector<std::string> type_names_;
+    };
+#else
+    #error
+#endif
 
 //
 // SpFuture is a weakly typed wrapper around an std::future<T>, with sufficient metadata to ensure that it is
 // being cast correctly when casting back to a particular type.
 //
 
-struct SpFuture
-{
-    void* future_ptr_ = nullptr;
-    std::string type_id_;
-};
+#if SP_PLATFORM_SERVER
+    struct SpFuture
+    {
+        void* future_ptr_ = nullptr;
+        std::string type_id_;
+    };
+#elif SP_PLATFORM_CLIENT
+    struct SpFuture
+    {
+        uint64_t future_ptr_ = 0;
+        std::string type_id_;
+    };
+#else
+    #error
+#endif
 
 //
 // SpFunctionDesc stores metadata about a UFunction.
 //
 
-struct SpFunctionDesc
-{
-    UFunction* function_ = nullptr;
-    std::string function_name_;
-    UClass* static_class_ = nullptr;
-    std::string static_class_name_;
-};
+#if SP_PLATFORM_SERVER || SP_PLATFORM_CLIENT
+    struct SpFunctionDesc
+    {
+        SpHandle function_;
+        std::string function_name_;
+        SpHandle static_class_;
+        std::string static_class_name_;
+    };
+#else
+    #error
+#endif
 
 //
 // SpStaticStructDesc stores reflection metadata for a UScriptStruct.
 //
 
-struct SpStaticStructDesc
-{
-    UStruct* static_struct_ = nullptr;
-    std::string name_;
-};
+#if SP_PLATFORM_SERVER || SP_PLATFORM_CLIENT
+    struct SpStaticStructDesc
+    {
+        SpHandle static_struct_;
+        std::string name_;
+    };
+#else
+    #error
+#endif
 
 //
 // SpStaticClassDesc stores reflection metadata for a UClass.
 //
 
-struct SpStaticClassDesc
-{
-    UClass* static_class_ = nullptr;
-    std::string name_;
-    std::vector<UClass*> derived_classes_;
-    std::vector<std::string> derived_class_names_;
-    std::map<std::string, SpFunctionDesc> function_descs_;
-};
+#if SP_PLATFORM_SERVER || SP_PLATFORM_CLIENT
+    struct SpStaticClassDesc
+    {
+        SpHandle static_class_;
+        std::string name_;
+        std::vector<SpHandle> derived_to_base_classes_; // includes the class itself
+        std::vector<std::string> derived_to_base_class_names_;
+        std::map<std::string, SpFunctionDesc> function_descs_;
+    };
+#else
+    #error
+#endif
 
 //
 // SpWorldDesc stores the state of a tracked UWorld.
 //
 
-struct SpWorldDesc
-{
-    UWorld* world_ = nullptr;
-    int64_t world_id_ = -1;
-    bool is_editor_world_ = false;
-    bool is_game_world_ = false;
-    bool is_playing_ = false;
-    FDelegateHandle world_begin_play_handle_;
-};
+#if SP_PLATFORM_SERVER
+    struct SpWorldDesc
+    {
+        SpHandle world_;
+        int64_t world_id_ = -1;
+        bool is_editor_world_ = false;
+        bool is_game_world_ = false;
+        bool is_initialized_internal_ = false; // not exposed to Python
+        bool is_registered_internal_ = false;  // not exposed to Python
+        FDelegateHandle world_begin_play_handle_;
+    };
+#elif SP_PLATFORM_CLIENT
+    struct SpWorldDesc
+    {
+        SpHandle world_;
+        int64_t world_id_ = -1;
+        bool is_editor_world_ = false;
+        bool is_game_world_ = false;
+    };
+#else
+    #error
+#endif
+
+//
+// The server definitions of SpPackedArray and SpFuncDataBundle are in SpCore/SpTypes.h. The client definitions
+// depend on nanobind, so they are defined here instead.
+//
+
+#if SP_PLATFORM_CLIENT
+    struct SpPackedArray
+    {
+        nanobind::ndarray<nanobind::numpy> data_;
+        std::string data_source_ = "Invalid";
+        std::vector<size_t> shape_;
+        std::string shared_memory_name_;
+    };
+
+    struct SpFuncDataBundle
+    {
+        std::map<std::string, SpPackedArray> packed_arrays_;
+        std::map<std::string, std::string> unreal_obj_strings_;
+        std::string info_;
+    };
+#endif
+
+//
+// SpPackedArrayView and SpFuncDataBundleView are client-only types that provide zero-copy views into msgpack
+// data received from the server. They can be converted to SpPackedArray and SpFuncDataBundle respectively.
+//
+
+#if SP_PLATFORM_CLIENT
+    struct SpPackedArrayView
+    {
+        std::span<uint8_t> view_;
+        std::string data_source_ = "Invalid";
+        std::vector<size_t> shape_;
+        std::string shared_memory_name_;
+        std::string data_type_;
+    };
+
+    struct SpFuncDataBundleView
+    {
+        std::map<std::string, SpPackedArrayView> packed_array_views_;
+        std::map<std::string, std::string> unreal_obj_strings_;
+        std::string info_;
+    };
+#endif
+
+//
+// SpClientBase is the base class for the Client class in python_ext. It contains the client's configuration flags,
+// so they can be accessed by code that can't include python_ext/cpp/client.h, e.g., MsgpackUtils::convert(...).
+//
+
+#if SP_PLATFORM_CLIENT
+    struct SpClientBase
+    {
+        bool force_return_aligned_arrays_ = false;
+        bool suppress_default_logging_    = false;
+        bool verbose_rpc_calls_           = false;
+        bool verbose_allocations_         = false;
+        bool verbose_exceptions_          = false; // owner should set to true once a connection to the server is established
+    };
+#endif

@@ -5,12 +5,15 @@
 
 #pragma once
 
-#include <Engine/GameViewportClient.h>
+#include <Components/SceneCaptureComponent.h> // FEngineShowFlagsSetting
+#include <Containers/Array.h>                 // TArray
+#include <Engine/GameViewportClient.h>        // UGameViewportClient
 #include <Kismet/BlueprintFunctionLibrary.h>
-#include <Math/Vector2D.h>
-#include <UObject/ObjectMacros.h> // GENERATED_BODY, UCLASS, UFUNCTION
+#include <Math/Vector2D.h>                    // FVector2D
+#include <UObject/ObjectMacros.h>             // GENERATED_BODY, UCLASS, UFUNCTION
 
 #include "SpCore/Assert.h"
+#include "SpCore/Unreal.h"
 
 #include "SpGameViewportClient.generated.h"
 
@@ -24,5 +27,33 @@ public:
     {
         SP_ASSERT(GameViewportClient);
         GameViewportClient->GetViewportSize(ViewportSize);
+    }
+
+    UFUNCTION(BlueprintCallable, Category="SPEAR")
+    static bool GetDisableWorldRendering(UGameViewportClient* GameViewportClient)
+    {
+        SP_ASSERT(GameViewportClient);
+        return GameViewportClient->bDisableWorldRendering;
+    }
+
+    UFUNCTION(BlueprintCallable, Category="SPEAR")
+    static void SetDisableWorldRendering(UGameViewportClient* GameViewportClient, bool bDisableWorldRendering)
+    {
+        SP_ASSERT(GameViewportClient);
+        GameViewportClient->bDisableWorldRendering = bDisableWorldRendering;
+    }
+
+    UFUNCTION(BlueprintCallable, Category="SPEAR")
+    static TArray<FEngineShowFlagsSetting> GetEngineShowFlags(UGameViewportClient* GameViewportClient)
+    {
+        SP_ASSERT(GameViewportClient);
+        return Unreal::getEngineShowFlagsSettings(GameViewportClient->EngineShowFlags);
+    }
+
+    UFUNCTION(BlueprintCallable, Category="SPEAR")
+    static void SetEngineShowFlags(UGameViewportClient* GameViewportClient, const TArray<FEngineShowFlagsSetting>& EngineShowFlagsSettings)
+    {
+        SP_ASSERT(GameViewportClient);
+        Unreal::setEngineShowFlags(GameViewportClient->EngineShowFlags, EngineShowFlagsSettings);
     }
 };

@@ -4,16 +4,14 @@
 #
 
 import argparse
-import cv2
-import numpy as np
 import os
 import shutil
 import spear
 
 
 parser = argparse.ArgumentParser()
-parser.add_argument("--skip-save-images", action="store_true")
 parser.add_argument("--skip-read-pixels", action="store_true")
+parser.add_argument("--skip-save-images", action="store_true")
 args = parser.parse_args()
 
 num_frames_for_drone_update = 15
@@ -22,33 +20,23 @@ component_descs = \
 [
     {
         "name": "final_tone_curve_hdr",
-        "long_name": "DefaultSceneRoot.final_tone_curve_hdr_",
-        "visualize_func": lambda data : data[:,:,[0,1,2]] # native BGR (drop alpha)
+        "long_name": "DefaultSceneRoot.final_tone_curve_hdr",
+        "visualize_func": lambda data : data
     }
 ]
-
-# save an image for each component using the component's visualizer function
-def save_images(images_dir, frame_index):
-    assert not args.skip_save_images
-    for component_desc in component_descs:
-        data = component_desc["data"]
-        image_file = os.path.realpath(os.path.join(images_dir, component_desc["name"], f"{frame_index:04d}.png"))
-        image = component_desc["visualize_func"](data=data)
-        spear.log("Saving image: ", image_file)
-        cv2.imwrite(image_file, image)
 
 
 if __name__ == "__main__":
 
     # create output dirs
     if not args.skip_read_pixels and not args.skip_save_images:
-        images_dir = os.path.realpath(os.path.join(os.path.dirname(__file__), "images", "light"))
+        images_dir = spear.path.realpath(os.path.dirname(__file__), "images", "light")
         if os.path.exists(images_dir):
             spear.log("Directory exists, removing: ", images_dir)
             shutil.rmtree(images_dir, ignore_errors=True)
         os.makedirs(images_dir, exist_ok=True)
         for component_desc in component_descs:
-            os.makedirs(os.path.realpath(os.path.join(images_dir, component_desc["name"])), exist_ok=True)
+            os.makedirs(spear.path.realpath(images_dir, component_desc["name"]), exist_ok=True)
 
     # create instance
     instance = spear.Instance()
@@ -56,11 +44,8 @@ if __name__ == "__main__":
 
     with instance.begin_frame():
 
-        # get UGameplayStatics
-        gameplay_statics = game.get_unreal_object(uclass="UGameplayStatics")
-
         # get player controller
-        player_controller = gameplay_statics.GetPlayerController(PlayerIndex=0)
+        player_controller = game.cdo.UGameplayStatics.GetPlayerController(PlayerIndex=0)
 
         # get and configure drone
         drone = player_controller.K2_GetPawn()
@@ -92,7 +77,7 @@ if __name__ == "__main__":
 
         assert final_tone_curve_hdr_component is not None
 
-        # configure components to match the viewport (width, height, FOV, post-processing settings, etc)
+        # configure components to match the viewport (width, height, FOV, etc)
         viewport_desc = game.viewport_service.get_current_viewport_desc()
         components = [ desc["component"] for desc in component_descs ]
         game.viewport_service.align_camera_with_viewport(camera_sensor=bp_camera_sensor, camera_components=components, viewport_desc=viewport_desc, widths=1280, heights=720)
@@ -115,14 +100,14 @@ if __name__ == "__main__":
     #
 
     with instance.begin_frame():
-        gameplay_statics.SetGamePaused(bPaused=False)
+        game.cdo.UGameplayStatics.SetGamePaused(bPaused=False)
         light.K2_SetActorRotation(NewRotation={"Pitch": 0.0, "Yaw": 25.0, "Roll": -130.0}) # set light direction
     with instance.end_frame():
-        gameplay_statics.SetGamePaused(bPaused=True)
+        game.cdo.UGameplayStatics.SetGamePaused(bPaused=True)
 
     for _ in range(num_frames_for_drone_update):
         with instance.begin_frame():
-            gameplay_statics.SetGamePaused(bPaused=False)
+            game.cdo.UGameplayStatics.SetGamePaused(bPaused=False)
 
             # inject input
             instance.enhanced_input_service.inject_input_for_actor(
@@ -133,11 +118,11 @@ if __name__ == "__main__":
                 input_action_instance={"TriggerEvent": "Triggered", "LastTriggeredWorldTime": 0.0, "ElapsedProcessedTime": 0.01, "ElapsedTriggeredTime": 0.01})
 
         with instance.end_frame():
-            gameplay_statics.SetGamePaused(bPaused=True)
+            game.cdo.UGameplayStatics.SetGamePaused(bPaused=True)
 
     # set camera pose
     with instance.begin_frame():
-        gameplay_statics.SetGamePaused(bPaused=False)
+        game.cdo.UGameplayStatics.SetGamePaused(bPaused=False)
         viewport_desc = game.viewport_service.get_current_viewport_desc(only_get_pose=True)
         game.viewport_service.align_camera_with_viewport(camera_sensor=bp_camera_sensor, camera_components=components, viewport_desc=viewport_desc, only_align_pose=True)
     with instance.end_frame():
@@ -157,7 +142,7 @@ if __name__ == "__main__":
 
     for i in range(0, -181, -1):
         with instance.begin_frame():
-            gameplay_statics.SetGamePaused(bPaused=False)
+            game.cdo.UGameplayStatics.SetGamePaused(bPaused=False)
 
             # set light direction
             rotation = {"Pitch": float(i), "Yaw": 25.0, "Roll": -130.0}
@@ -171,25 +156,25 @@ if __name__ == "__main__":
                     data_bundle = component_desc["component"].read_pixels()
                     component_desc["data"] = data_bundle["arrays"]["data"]
 
-            gameplay_statics.SetGamePaused(bPaused=True)
+            game.cdo.UGameplayStatics.SetGamePaused(bPaused=True)
 
         if not args.skip_read_pixels and not args.skip_save_images:
-            save_images(images_dir=images_dir, frame_index=frame_index)
+            spear.image.save_images(component_descs=component_descs, images_dir=images_dir, frame_index=frame_index)
             frame_index = frame_index + 1
 
         # give cached lighting data structures and auto-exposure etc a chance to update
         for _ in range(3):
             with instance.begin_frame():
-                gameplay_statics.SetGamePaused(bPaused=False)
+                game.cdo.UGameplayStatics.SetGamePaused(bPaused=False)
             with instance.end_frame():
-                gameplay_statics.SetGamePaused(bPaused=True)
+                game.cdo.UGameplayStatics.SetGamePaused(bPaused=True)
 
     #
     # unpause now that we're finished controlling the light
     #
 
     with instance.begin_frame():
-        gameplay_statics.SetGamePaused(bPaused=False)
+        game.cdo.UGameplayStatics.SetGamePaused(bPaused=False)
     with instance.end_frame():
         pass
 

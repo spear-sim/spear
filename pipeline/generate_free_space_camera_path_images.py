@@ -4,9 +4,7 @@
 #
 
 import argparse
-import cv2
 import h5py
-import numpy as np
 import os
 import spear
 import time
@@ -14,9 +12,11 @@ import time
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--pipeline-dir", required=True)
-parser.add_argument("--user-config-files", nargs="*", default=[])
 parser.add_argument("--preview", action="store_true")
+parser.add_argument("--config-files", nargs="*", default=[])
 args = parser.parse_args()
+
+assert os.path.exists(args.pipeline_dir)
 
 # The final rendered images are 1080p, with a horizontal field of view (in degrees) matching the one used to choose
 # the camera orientations in generate_free_space_camera_keyframes.py.
@@ -52,16 +52,16 @@ def process_scene():
 
     # Read the camera paths computed by generate_free_space_camera_paths.py: a camera position and a camera-to-world
     # rotation matrix at each of a dense set of samples along each path.
-    free_space_camera_paths_file = os.path.realpath(os.path.join(args.pipeline_dir, "free_space_camera_paths", "free_space_camera_paths.h5"))
-    assert os.path.exists(free_space_camera_paths_file)
+    free_space_camera_paths_file = spear.path.realpath(args.pipeline_dir, "free_space_camera_paths", "free_space_camera_paths.h5")
     spear.log("Reading free-space camera paths file: ", free_space_camera_paths_file)
+    assert os.path.exists(free_space_camera_paths_file)
     with h5py.File(free_space_camera_paths_file, "r") as f:
         camera_path_positions = f["camera_path_positions"][:]
-        camera_path_orientations = f["camera_path_orientations"][:]
+        camera_path_rotations = f["camera_path_rotations"][:]
 
     # Launch SPEAR and get the game-scoped services. The user-provided config files specify how to launch the game
-    # offscreen and which scene to open (the scene must be the one this export directory was generated from).
-    config = spear.get_config(user_config_files=[ os.path.realpath(user_config_file) for user_config_file in args.user_config_files ])
+    # offscreen and which scene to open (the scene must be the one this pipeline directory was generated from).
+    config = spear.get_config(user_config_files=[ spear.path.realpath(config_file) for config_file in args.config_files ])
     spear.configure_system(config=config)
     instance = spear.Instance(config=config)
     game = instance.get_game()
@@ -71,7 +71,7 @@ def process_scene():
     with instance.begin_frame():
         camera_sensor_uclass = game.unreal_service.load_class(uclass="AActor", name="/SpContent/Blueprints/BP_CameraSensor.BP_CameraSensor_C")
         camera_sensor = game.unreal_service.spawn_actor(uclass=camera_sensor_uclass)
-        capture_component = game.unreal_service.get_component_by_name(actor=camera_sensor, component_name="DefaultSceneRoot.final_tone_curve_hdr_", uclass="USpSceneCaptureComponent2D")
+        capture_component = game.unreal_service.get_component_by_name(actor=camera_sensor, component_name="DefaultSceneRoot.final_tone_curve_hdr", uclass="USpSceneCaptureComponent2D")
         capture_component.Width = image_width
         capture_component.Height = image_height
         capture_component.ProjectionType = "Perspective"
@@ -81,18 +81,19 @@ def process_scene():
     with instance.end_frame():
         pass
 
-    # Wait for the engine to finish loading, and step a couple of frames to let the render targets initialize, before rendering.
+    # Wait for the engine to finish loading, and step a couple of frames to let the render targets initialize, before
+    # rendering.
     game.async_loading_service.wait_for_engine_idle()
     instance.step(num_frames=2)
 
-    images_dir = os.path.realpath(os.path.join(args.pipeline_dir, "free_space_camera_path_images", images_dir_prefix))
+    images_dir = spear.path.realpath(args.pipeline_dir, "free_space_camera_path_images", images_dir_prefix)
     os.makedirs(images_dir, exist_ok=True)
 
     # Render an image at each sample of each camera path, saving each path's images to its own subdirectory.
     num_frames = camera_path_positions.shape[1]
     for path_index in range(camera_path_positions.shape[0]):
 
-        path_images_dir = os.path.realpath(os.path.join(images_dir, f"{path_index:04}"))
+        path_images_dir = spear.path.realpath(images_dir, f"{path_index:04}")
         os.makedirs(path_images_dir, exist_ok=True)
 
         spear.log(f"Rendering {num_warmup_frames} warm-up frames for path {path_index}...")
@@ -100,7 +101,7 @@ def process_scene():
         with instance.begin_frame():
             camera_sensor.K2_SetActorLocationAndRotation(
                 NewLocation=spear.math.to_spear_vector_from_numpy_array(numpy_array=camera_path_positions[path_index][0]),
-                NewRotation=spear.math.to_spear_rotator_from_numpy_matrix(numpy_matrix=camera_path_orientations[path_index][0]),
+                NewRotation=spear.math.to_spear_rotator_from_numpy_matrix(numpy_matrix=camera_path_rotations[path_index][0]),
                 bSweep=False, bTeleport=True)
         with instance.end_frame():
             pass
@@ -114,14 +115,12 @@ def process_scene():
             with instance.begin_frame():
                 camera_sensor.K2_SetActorLocationAndRotation(
                     NewLocation=spear.math.to_spear_vector_from_numpy_array(numpy_array=camera_path_positions[path_index][frame_index]),
-                    NewRotation=spear.math.to_spear_rotator_from_numpy_matrix(numpy_matrix=camera_path_orientations[path_index][frame_index]),
+                    NewRotation=spear.math.to_spear_rotator_from_numpy_matrix(numpy_matrix=camera_path_rotations[path_index][frame_index]),
                     bSweep=False, bTeleport=True)
             with instance.end_frame():
-                # The final-tone-curve component renders a BGRA uint8 image, which OpenCV writes directly as a PNG.
-                image = capture_component.read_pixels()["arrays"]["data"]
-            image_file = os.path.realpath(os.path.join(path_images_dir, f"{frame_index:04}.png"))
-            spear.log("Saving image: ", image_file)
-            cv2.imwrite(image_file, image)
+                image = capture_component.read_pixels()["arrays"]["data"][:,:,[0,1,2]] # native BGR (drop alpha)
+            image_file = spear.path.realpath(path_images_dir, f"{frame_index:04}.png")
+            spear.image.save_image(image=image, image_file=image_file)
 
         frames_per_second = num_frames/(time.time() - render_start_time)
         spear.log(f"Rendered {num_frames} images for path {path_index} ({frames_per_second:.1f} FPS).")

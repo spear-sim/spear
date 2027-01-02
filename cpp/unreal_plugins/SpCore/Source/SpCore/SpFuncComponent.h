@@ -5,7 +5,7 @@
 
 #pragma once
 
-#include <functional>  // std::function
+#include <functional> // std::function
 #include <map>
 #include <string>
 #include <vector>
@@ -18,28 +18,22 @@
 
 #include "SpCore/FuncRegistry.h"
 #include "SpCore/SpArray.h"
+#include "SpCore/SpTypes.h"
 
 #include "SpFuncComponent.generated.h"
 
-// SpFuncDataBundle is intended as a high-level helper struct that can be used as the argument to, and the
-// return value from, an SpFunc. We choose to make this a struct so it will be easier to add fields if
-// necessary, without needing to explicitly update the signature of every SpFunc.
-struct SpFuncDataBundle
-{
-    std::map<std::string, SpPackedArray> packed_arrays_;
-    std::map<std::string, std::string> unreal_obj_strings_;
-    std::string info_;
-};
-
-// We need meta=(BlueprintSpawnableComponent) for the component to show up when using the "+Add" button in the editor.
-UCLASS(ClassGroup="SPEAR", HideCategories=(Activation, AssetUserData, Collision, Cooking, LOD, Navigation, Physics, Rendering, Tags), meta=(BlueprintSpawnableComponent))
+// USpFuncComponent is always created in its parent's constructor, so it is Transient and isn't saved, and it doesn't
+// have meta=(BlueprintSpawnableComponent), so it can't be added with the "+Add" button in the editor. Its properties
+// are still displayed when its parent is selected, because UPROPERTYs that point to components are instanced.
+UCLASS(Transient, ClassGroup="SPEAR", HideCategories=(Activation, AssetUserData, Collision, Cooking, LOD, Navigation, Physics, Rendering, Tags))
 class SPCORE_API USpFuncComponent : public USceneComponent
 {
     GENERATED_BODY()
 public:
+    // UObject interface
+    void PostInitProperties() override;
+
     // UActorComponent interface
-    void OnComponentCreated() override;
-    void PostLoad() override;
     void BeginPlay() override;
     void EndPlay(const EEndPlayReason::Type end_play_reason) override;
 
@@ -52,16 +46,16 @@ public:
     // typically called by code that wants to call an SpFunc
     std::vector<std::string> getFuncNames() const;
     std::map<std::string, SpArraySharedMemoryView> getSharedMemoryViews() const;
-    SpFuncDataBundle callFunc(const std::string& func_name, SpFuncDataBundle& args) const;
+    SpFuncDataBundle callFunc(const std::string& func_name, SpFuncDataBundle& args);
 
 private:
-    UPROPERTY(VisibleAnywhere, Category="SPEAR")
+    UPROPERTY(Transient, VisibleAnywhere, Category="SPEAR")
     FString SpFuncComponentPtr;
 
-    UPROPERTY(VisibleAnywhere, Category="SPEAR")
+    UPROPERTY(Transient, VisibleAnywhere, Category="SPEAR")
     TArray<FString> FuncNames;
 
-    UPROPERTY(VisibleAnywhere, Category="SPEAR")
+    UPROPERTY(Transient, VisibleAnywhere, Category="SPEAR")
     TArray<FString> SharedMemoryViewNames;
 
     FuncRegistry<SpFuncDataBundle, SpFuncDataBundle&> funcs_;

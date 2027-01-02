@@ -25,20 +25,21 @@ component_common_desc = \
     "capture_source": unreal.SceneCaptureSource.SCS_FINAL_TONE_CURVE_HDR,
     "show_flag_settings": [unreal.EngineShowFlagsSetting(show_flag_name="TemporalAA", enabled=True)],
     "dynamic_global_illumination_method": unreal.DynamicGlobalIlluminationMethod.LUMEN,
-    "reflection_method": unreal.ReflectionMethod.LUMEN
+    "reflection_method": unreal.ReflectionMethod.LUMEN,
+    "lumen_surface_cache_resolution": 1.0
 }
 
 component_descs = \
 [
-    { "name": "final_tone_curve_hdr_00_", "location": unreal.Vector(x=0, y=-40, z=-40) },
-    { "name": "final_tone_curve_hdr_01_", "location": unreal.Vector(x=0, y=0,   z=-40) },
-    { "name": "final_tone_curve_hdr_02_", "location": unreal.Vector(x=0, y=+40, z=-40) },
-    { "name": "final_tone_curve_hdr_10_", "location": unreal.Vector(x=0, y=-40, z=0)   },
-    { "name": "final_tone_curve_hdr_11_", "location": unreal.Vector(x=0, y=0,   z=0)   },
-    { "name": "final_tone_curve_hdr_12_", "location": unreal.Vector(x=0, y=+40, z=0)   },
-    { "name": "final_tone_curve_hdr_20_", "location": unreal.Vector(x=0, y=-40, z=+40) },
-    { "name": "final_tone_curve_hdr_21_", "location": unreal.Vector(x=0, y= 0,  z=+40) },
-    { "name": "final_tone_curve_hdr_22_", "location": unreal.Vector(x=0, y=+40, z=+40) }
+    { "name": "final_tone_curve_hdr_00", "location": unreal.Vector(x=0, y=-40, z=-40) },
+    { "name": "final_tone_curve_hdr_01", "location": unreal.Vector(x=0, y=0,   z=-40) },
+    { "name": "final_tone_curve_hdr_02", "location": unreal.Vector(x=0, y=+40, z=-40) },
+    { "name": "final_tone_curve_hdr_10", "location": unreal.Vector(x=0, y=-40, z=0)   },
+    { "name": "final_tone_curve_hdr_11", "location": unreal.Vector(x=0, y=0,   z=0)   },
+    { "name": "final_tone_curve_hdr_12", "location": unreal.Vector(x=0, y=+40, z=0)   },
+    { "name": "final_tone_curve_hdr_20", "location": unreal.Vector(x=0, y=-40, z=+40) },
+    { "name": "final_tone_curve_hdr_21", "location": unreal.Vector(x=0, y= 0,  z=+40) },
+    { "name": "final_tone_curve_hdr_22", "location": unreal.Vector(x=0, y=+40, z=+40) }
 ]
 
 asset_registry = unreal.AssetRegistryHelpers.get_asset_registry()
@@ -72,7 +73,7 @@ if __name__ == "__main__":
     assert isinstance(blueprint_subobject_descs[1]["object"], unreal.SceneComponent) # the 1st entry must be the root component in this case because there are only 2 entries
 
     # create SpStableNameComponent
-    component_name = "sp_stable_name_component_"
+    component_name = "sp_stable_name_component"
     spear.log("Creating component: ", component_name)
     parent_data_handle = blueprint_subobject_descs[0]["data_handle"] # actor
     sp_stable_name_component_desc = spear.editor.add_new_subobject_to_blueprint_asset(
@@ -82,22 +83,22 @@ if __name__ == "__main__":
         subobject_class=unreal.SpStableNameComponent)
 
     # create SpSceneCaptureComponent2Ds
-    for i, component_desc in enumerate(component_descs):
+    for component_desc in component_descs:
 
         component_name = component_desc["name"]
-        spear.log("Creating component: ", component_desc["name"])
+        spear.log("Creating component: ", component_name)
         parent_data_handle = blueprint_subobject_descs[1]["data_handle"] # root component
         sp_scene_capture_component_2d_desc = spear.editor.add_new_subobject_to_blueprint_asset(
             blueprint_asset=blueprint_asset,
             parent_data_handle=parent_data_handle,
-            subobject_name=component_desc["name"],
+            subobject_name=component_name,
             subobject_class=unreal.SpSceneCaptureComponent2D)
 
         sp_scene_capture_component_2d = sp_scene_capture_component_2d_desc["object"]
 
         # SpSceneCaptureComponent2D properties
 
-        sp_scene_capture_component_2d.set_editor_property(name="relative_location", value=component_desc["location"])
+        sp_scene_capture_component_2d.set_relative_location(new_location=component_desc["location"], sweep=False, teleport=False)
 
         sp_scene_capture_component_2d.set_editor_property(name="width", value=component_common_desc["width"])
         sp_scene_capture_component_2d.set_editor_property(name="height", value=component_common_desc["height"])
@@ -111,11 +112,13 @@ if __name__ == "__main__":
 
         # PostProcessingSettings properties
 
-        post_process_settings = sp_scene_capture_component_2d.get_editor_property(name="post_process_settings")
+        post_process_settings = sp_scene_capture_component_2d.get_editor_property(name="post_process_settings") # returns a reference, so edits persist on the parent
         post_process_settings.set_editor_property(name="override_dynamic_global_illumination_method", value=True)
         post_process_settings.set_editor_property(name="dynamic_global_illumination_method", value=component_common_desc["dynamic_global_illumination_method"])
         post_process_settings.set_editor_property(name="override_reflection_method", value=True)
         post_process_settings.set_editor_property(name="reflection_method", value=component_common_desc["reflection_method"])
+        post_process_settings.set_editor_property(name="override_lumen_surface_cache_resolution", value=True)
+        post_process_settings.set_editor_property(name="lumen_surface_cache_resolution", value=component_common_desc["lumen_surface_cache_resolution"])
 
     # compile blueprint
     unreal.BlueprintEditorLibrary.compile_blueprint(blueprint=blueprint_asset)

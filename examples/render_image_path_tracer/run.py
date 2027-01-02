@@ -6,13 +6,11 @@
 # Before running this file, rename user_config.yaml.example -> user_config.yaml and modify it with appropriate paths for your system.
 
 import argparse
-import cv2
-import numpy as np
 import os
 import shutil
 import spear
 
-component_name = "final_tone_curve_hdr_"
+component_name = "final_tone_curve_hdr"
 
 user_scene_texture_names = [
     "PathTracingAlbedo",
@@ -23,22 +21,22 @@ user_scene_texture_names = [
 ]
 
 visualize_funcs = {
-    "data":                        lambda data : data[:,:,[2,1,0]], # BGRA to RGB
-    "PathTracingAlbedo":           lambda data : np.clip(data[:,:,[0,1,2]], 0.0, 1.0),
-    "PathTracingDenoisedRadiance": lambda data : np.clip(data[:,:,[0,1,2]], 0.0, 1.0),
-    "PathTracingNormal":           lambda data : np.clip((1.0 + data[:,:,[0,1,2]])/2.0, 0.0, 1.0),
-    "PathTracingRadiance":         lambda data : np.clip(data[:,:,[0,1,2]], 0.0, 1.0),
-    "PathTracingVariance":         lambda data : (data[:,:,0] - np.min(data[:,:,0])) / (np.max(data[:,:,0]) - np.min(data[:,:,0]) + 1e-8),
-    "SceneDepth":                  lambda data : np.clip((data[:,:,0] - np.min(data[:,:,0])) / np.minimum((np.max(data[:,:,0]) - np.min(data[:,:,0])), 750.0), 0.0, 1.0) # normalize to max depth of 750 cm
+    "data":                        lambda data : data,
+    "PathTracingAlbedo":           lambda data : data,
+    "PathTracingDenoisedRadiance": lambda data : data,
+    "PathTracingNormal":           lambda data : spear.image.normalize(data=data, min=-1.0, max=1.0),
+    "PathTracingRadiance":         lambda data : data,
+    "PathTracingVariance":         lambda data : spear.image.normalize(data=data[:,:,0]),
+    "SceneDepth":                  lambda data : spear.image.normalize(data=data[:,:,0], min=0.0, max=750.0) # normalize to max depth of 750 cm
 }
 
 parser = argparse.ArgumentParser()
+parser.add_argument("--teaser", action="store_true")
 parser.add_argument("--denoiser", default="")
+parser.add_argument("--filter-width", type=float, default=3.0)
 parser.add_argument("--num-bounces", type=int, default=8)
 parser.add_argument("--num-frames", type=int, default=256)
 parser.add_argument("--num-warmup-frames", type=int, default=4)
-parser.add_argument("--filter-width", type=float, default=3.0)
-parser.add_argument("--teaser", action="store_true")
 args = parser.parse_args()
 
 assert args.denoiser in ["", "nne", "oidn"]
@@ -69,20 +67,26 @@ if denoiser:
 if __name__ == "__main__":
 
     # create output dir
-    images_dir = os.path.realpath(os.path.join(os.path.dirname(__file__), "images"))
+    images_dir = spear.path.realpath(os.path.dirname(__file__), "images")
     if os.path.exists(images_dir):
         spear.log("Directory exists, removing: ", images_dir)
         shutil.rmtree(images_dir, ignore_errors=True)
     os.makedirs(images_dir, exist_ok=True)
 
     # create instance
-    config = spear.get_config(user_config_files=[os.path.realpath(os.path.join(os.path.dirname(__file__), "user_config.yaml"))])
+    config = spear.get_config(user_config_files=[spear.path.realpath(os.path.dirname(__file__), "user_config.yaml")])
     spear.configure_system(config=config)
     instance = spear.Instance(config=config)
     game = instance.get_game()
 
     # initialize actors and components
     with instance.begin_frame():
+
+        # Pause the game, because anything moving in the scene (e.g., animated actors, or materials that depend on
+        # the game time) would reset the path tracer's accumulated samples and cause the sample index asserts below
+        # to fail. We restore the user's pause state at the end of this example.
+        game_paused = game.cdo.UGameplayStatics.IsGamePaused()
+        game.cdo.UGameplayStatics.SetGamePaused(bPaused=True)
 
         # force high-res textures for captured images
         game.console_service.set_cvar(name="r.Streaming.FramesForFullUpdate", value=0)
@@ -115,11 +119,11 @@ if __name__ == "__main__":
         game.console_service.set_cvar(name="r.PathTracing.FilterWidth", value=args.filter_width)
 
         # spawn camera sensor and get the final_tone_curve_hdr component
-        bp_camera_sensor_uclass = game.unreal_service.load_class(uclass="AActor", name=f"/SpContent/Blueprints/BP_CameraSensorPathTracer_UST.BP_CameraSensorPathTracer_UST_C")
+        bp_camera_sensor_uclass = game.unreal_service.load_class(uclass="AActor", name="/SpContent/Blueprints/BP_CameraSensorPathTracer_UST.BP_CameraSensorPathTracer_UST_C")
         bp_camera_sensor = game.unreal_service.spawn_actor(uclass=bp_camera_sensor_uclass)
         component = game.unreal_service.get_component_by_name(actor=bp_camera_sensor, component_name=f"DefaultSceneRoot.{component_name}", uclass="USpSceneCaptureComponent2D")
 
-        # configure the final_tone_curve_hdr component to match the viewport (width, height, FOV, post-processing settings, etc)
+        # configure the final_tone_curve_hdr component to match the viewport (width, height, FOV, etc)
         viewport_desc = game.viewport_service.get_current_viewport_desc()
         game.viewport_service.align_camera_with_viewport(camera_sensor=bp_camera_sensor, camera_components=component, viewport_desc=viewport_desc, widths=width, heights=height)
 
@@ -129,12 +133,10 @@ if __name__ == "__main__":
         component.Initialize()
         component.initialize_sp_funcs()
 
-        sp_scene_view_state_interface = game.get_unreal_object(uclass="USpSceneViewStateInterface")
-
-    with instance.end_frame(single_step=True):
+    with instance.end_frame():
         pass
 
-    # inserting an extra frame or two can fix occasional render-to-texture initialization issues (advances a minimum of 4 frames)
+    # waits for the engine to be completely idle, advances a minimum of 4 frames, recommended after spawning a camera sensor
     game.async_loading_service.wait_for_engine_idle()
 
     spear.log("Rendering warm-up frames...")
@@ -167,7 +169,7 @@ if __name__ == "__main__":
     assert sample_count > 0
 
     while sample_index < sample_count:
-        spear.log("Rendering frame: ", frame_index, " (sample ", sample_index, " of ", sample_count, ")")
+        spear.log(f"Rendering frame: {frame_index} (sample {sample_index} of {sample_count})")
         previous_sample_index = sample_index
 
         with instance.begin_frame():
@@ -180,11 +182,15 @@ if __name__ == "__main__":
             # samples against this component's persistent view state, so without this reset, sample_index would
             # start ahead of 0 below.
             if frame_index == 0:
-                assert sample_count == sp_scene_view_state_interface.GetPathTracingSampleCount(ViewState=view_state)
+                assert sample_count == game.cdo.USpSceneViewStateInterface.GetPathTracingSampleCount(ViewState=view_state)
                 component.RequestPathTracerReset()
 
         with instance.end_frame(single_step=True):
-            sample_index = sp_scene_view_state_interface.GetPathTracingSampleIndex(ViewState=view_state)
+            view_states = component.GetViewStates() # view states aren't guaranteed to be valid across begin_frame() and end_frame() blocks
+            assert len(view_states) == 1
+            view_state = view_states[0]
+
+            sample_index = game.cdo.USpSceneViewStateInterface.GetPathTracingSampleIndex(ViewState=view_state)
             assert previous_sample_index <= sample_index
             assert sample_index <= previous_sample_index + 1
 
@@ -206,24 +212,17 @@ if __name__ == "__main__":
         data_bundle = component.read_pixels()
 
     for name, data in data_bundle["arrays"].items():
-        image_file = os.path.realpath(os.path.join(images_dir, f"{component_name}.{name}.png"))
-        image = visualize_funcs[name](data=data)
-        if image.dtype != np.uint8:
-            image = (np.clip(image, 0.0, 1.0)*255.0).astype(np.uint8)
-        if image.ndim == 3:
-            image = image[:, :, [2,1,0]] # RGB -> BGR
-        elif image.ndim == 2:
-            image = cv2.applyColorMap(image, cv2.COLORMAP_VIRIDIS) # match matplotlib's default colormap for single-channel images
-        spear.log("Saving image: ", image_file)
-        cv2.imwrite(image_file, image)
+        image_file = spear.path.realpath(images_dir, f"{component_name}.{name}.png")
+        spear.image.save_image(image=visualize_funcs[name](data=data), image_file=image_file)
 
-    # terminate actors and components
+    # terminate actors and components, restore the user's pause state
     with instance.begin_frame():
         pass
     with instance.end_frame():
         component.terminate_sp_funcs()
         component.Terminate()
         game.unreal_service.destroy_actor(actor=bp_camera_sensor)
+        game.cdo.UGameplayStatics.SetGamePaused(bPaused=game_paused)
 
     instance.close()
 
